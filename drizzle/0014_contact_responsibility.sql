@@ -1,0 +1,1 @@
+ALTER TABLE contacts ADD COLUMN responsibility TEXT NOT NULL DEFAULT '';

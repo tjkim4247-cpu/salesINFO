@@ -1,0 +1,958 @@
+'use strict';
+
+const main = document.querySelector('main');
+const dialog = document.querySelector('dialog');
+const feedback = document.querySelector('#feedback');
+const profile = document.querySelector('#profile');
+const sidebar = document.querySelector('#sidebar');
+const referenceGroup = sidebar.querySelector('[data-nav-group="reference"]');
+const routes = {
+  overview: '영업 현황', workday: '오늘 할 일', leads: '리드', accounts: '고객사', pipeline: '파이프라인',
+  tickets: '지원 티켓', activities: '활동', analysis: 'Salesforce 기능 분석',
+  intake: '웹 문의', quotes: '견적·승인', alerts: '응답 기한 알림',
+  followups: '후속 업무', contracts: '계약·갱신', reports: '운영 리포트', weekly: '주간 영업회의', admin: '운영 관리', staff: '사용자 관리', login: '이메일 로그인',
+  enrollment: '가입 관리', 'contact-duties': '담당 업무 마스터', 'contact-positions': '직책 마스터',
+  'catalog-items': '품목 마스터', 'catalog-categories': '품목 분류 마스터', 'catalog-units': '판매 단위 마스터',
+  'catalog-prices': '단가 관리', 'catalog-history': '전체 품목 변경 이력', 'inquiry-routing': '웹 문의 배정 규칙',
+  'quote-email-templates': '견적 이메일 템플릿',
+  signup: '가입 신청', 'signup-pending': '가입 신청 접수',
+  ...Object.fromEntries(Object.entries(businessFlows).map(([route, flow]) => [route, flow.title])),
+};
+const filters = { overview: '', leads: '', leadOwner: '', pipeline: '', tickets: '', ticketOwner: '', activities: '', salesProgressCompany: '', salesProgressRecord: '' };
+const number = new Intl.NumberFormat('ko-KR');
+const seoulClock = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' });
+const leadSources = ['웹 문의', '이메일', '전화', '소개', '전시회', 'CSV 가져오기', '기타'];
+const ticketSources = ['웹 문의', '이메일', '전화', '채팅', '기타'];
+let data = { accounts: [], deals: [], leads: [], tickets: [], activities: [], members: [], inactiveMembers: [], quotes: [], quoteEvents: [], quoteDeliveries: [], inquiryRoutes: [], alerts: [], contracts: [], followups: [], contactDuties: [], contactPositions: [], catalogItems: [], user: null };
+let workspaceState = 'loading';
+let workspaceLoads = 0;
+let renderedRoute = '';
+let accountQuery = '';
+let reportingMonth = '';
+let boardView = 'board';
+let analysisGroup = '';
+let analysisQuery = '';
+let toastTimer;
+let dialogTrigger;
+
+function notify(message, tone = 'info', output = dialog.open ? dialog.querySelector('[data-dialog-feedback]') : feedback) {
+  output.dataset.tone = tone;
+  output.textContent = message;
+  if (output === feedback) {
+    clearTimeout(toastTimer);
+    if (tone !== 'pending') toastTimer = setTimeout(() => { feedback.textContent = ''; }, 5500);
+  }
+}
+
+function actionFeedbackFor(element) {
+  return element.closest('form')?.querySelector('[data-form-feedback]') || element.closest('dialog')?.querySelector('[data-dialog-feedback]');
+}
+
+function beginPendingAction(button, pendingLabel = '저장 중…') {
+  const label = button.textContent;
+  const output = actionFeedbackFor(button);
+  if (output) notify(pendingLabel, 'pending', output);
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  button.dataset.pending = '';
+  button.textContent = pendingLabel;
+  return () => {
+    button.textContent = label;
+    delete button.dataset.pending;
+    button.removeAttribute('aria-busy');
+    button.disabled = false;
+    if (output?.dataset.tone === 'pending') output.textContent = '';
+  };
+}
+
+function showActionError(slot, error) {
+  if (slot?.isConnected && (!slot.closest('dialog') || dialog.open)) slot.textContent = error.message;
+  else notify(error.message, 'error', feedback);
+}
+
+function showDialogSave(form, refreshed, showResult, message) {
+  const sameDialog = form.isConnected && dialog.open;
+  if (sameDialog) {
+    if (refreshed) showResult();
+    else dialog.close();
+  }
+  const output = sameDialog && refreshed ? dialog.querySelector('[data-dialog-feedback]') : feedback;
+  notify(refreshed ? message : `${message} 화면을 새로고침해 최신 내용을 확인해 주세요.`, 'success', output);
+}
+
+async function api(path, payload) {
+  const response = await fetch(path, payload ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  } : { cache: 'no-store' });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = new Error(body?.error || '서버에 연결하지 못했습니다. 다시 시도해 주세요.');
+    error.status = response.status;
+    throw error;
+  }
+  if (path === '/api/followups' && payload) broadcastFollowupChange();
+  return body;
+}
+
+async function refreshWorkspace() {
+  workspaceLoads++;
+  try {
+    data = await api('/api/workspace');
+    workspaceState = 'ready';
+    render();
+    return true;
+  } catch (error) {
+    if (error.status === 401 || error.status === 403 || !data.user) {
+      workspaceState = error.status === 401 ? 'signed-out' : error.status === 403 ? 'forbidden' : 'error';
+      if (dialog.open) dialog.close();
+      render();
+    }
+    notify(error.message, 'error');
+    return false;
+  } finally {
+    workspaceLoads--;
+  }
+}
+
+function escapeHtml(value = '') {
+  const characters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(value ?? '').replace(/[&<>"']/g, character => characters[character]);
+}
+
+function currentRoute() {
+  const [route] = location.hash.slice(1).split('?', 1);
+  return Object.hasOwn(routes, route) ? route : 'overview';
+}
+
+function shortDate(date) {
+  if (!date) return '—';
+  const [, month, day] = date.slice(0, 10).split('-').map(Number);
+  return `${month}월 ${day}일${date.length > 10 ? ` ${date.slice(11, 16)}` : ''}`;
+}
+
+function fullDate(date) {
+  return date ? `${date.slice(0, 4)}년 ${shortDate(date)}` : '—';
+}
+
+function shiftCalendarDate(value, days) {
+  const date = new Date(`${value}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function calendarMonday(date) {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return shiftCalendarDate(date, -((weekday + 6) % 7));
+}
+
+function calendarDateRange(start, end) {
+  const year = start.slice(0, 4);
+  const endYear = end.slice(0, 4);
+  return `${year}년 ${shortDate(start)}–${year === endYear ? '' : `${endYear}년 `}${shortDate(end)}`;
+}
+
+function money(amount) {
+  if (amount < 10000) return `${number.format(amount)}만원`;
+  const remainder = amount % 10000;
+  return `${number.format(Math.floor(amount / 10000))}억${remainder ? ` ${number.format(remainder)}만` : ''}원`;
+}
+
+function overviewAmount(amount) {
+  return money(amount).split(' ').map(part => `<span class="overview-amount-part">${part}</span>`).join(' ');
+}
+
+const now = () => seoulClock.format(new Date()).replace(' ', 'T');
+const day = () => now().slice(0, 10);
+const account = id => data.accounts.find(item => item.id === id);
+const customer = id => account(id)?.name || '고객사 미지정';
+const owners = () => data.members.map(item => ({ value: item.id, label: item.name }));
+const ownerName = id => data.members.find(item => item.id === id)?.name || data.inactiveMembers.find(item => item.id === id)?.name || '담당자 미지정';
+const canEdit = item => hasTeamEdit() || item.owner === data.user?.id;
+const shortId = id => `${id.split('-')[0]}-${id.split('-')[1].slice(0, 8)}`;
+const responseDue = ticket => !ticket.firstResponseAt && ticket.status !== '해결';
+const openDeals = list => list.filter(deal => !['수주', '실주'].includes(deal.stage));
+const unresolved = list => list.filter(ticket => ticket.status !== '해결');
+const total = list => list.reduce((sum, deal) => sum + deal.amount, 0);
+const byOwner = (list, owner) => owner ? list.filter(item => item.owner === owner) : list;
+const titleDate = date => escapeHtml(shortDate(date));
+const activeClass = active => active ? ' aria-pressed="true"' : ' aria-pressed="false"';
+
+function options(list, selected, emptyLabel) {
+  const blank = emptyLabel ? `<option value="">${escapeHtml(emptyLabel)}</option>` : '';
+  return blank + list.map(item => {
+    const { value, label } = typeof item === 'string' ? { value: item, label: item } : item;
+    return `<option value="${escapeHtml(value)}"${selected === value ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+}
+
+function select(name, list, value, attributes = '', blank = '') {
+  return `<select class="select" name="${name}" ${attributes}>${options(list, value, blank)}</select>`;
+}
+
+function action(name, label, className = '', id = '') {
+  return `<button type="button" class="button ${className}" data-action="${name}" data-id="${escapeHtml(id)}">${label}</button>`;
+}
+
+function recordLink(kind, id, label) {
+  return `<button type="button" class="row-link" data-action="${kind}" data-id="${escapeHtml(id)}">${escapeHtml(label)}</button>`;
+}
+
+function badge(label) {
+  const tone = ['긴급', '실주', '응답 지연', '기한 경과', '반려'].includes(label) ? 'red'
+    : ['높음', '업무 확장', '승인 대기', '기한 임박'].includes(label) ? 'amber'
+      : ['신규', '접수', '상담', '협상', '처리 중', '연락 중', '운영 필수'].includes(label) ? 'blue'
+        : ['수주', '해결', '승인', '전환 완료', '확정본'].includes(label) ? 'success'
+          : ['제안', '검토 완료'].includes(label) ? 'violet' : '';
+  return `<span class="badge ${tone}">${escapeHtml(label)}</span>`;
+}
+
+function heading(name, caption, actions = '', kicker = '') {
+  return `<div class="page-heading"><div>${kicker ? `<span class="date-label">${kicker}</span>` : ''}<h1>${name}</h1><p>${caption}</p></div><div class="toolbar">${actions}</div></div>`;
+}
+
+function panelHead(title, caption, link = '') {
+  return `<div class="panel-head"><div><h2>${title}</h2><p class="panel-caption">${caption}</p></div>${link}</div>`;
+}
+
+function metric(label, value, note, icon, hero = false) {
+  return `<article class="metric${hero ? ' hero-metric' : ''}"><span class="metric-label"><span class="metric-icon" aria-hidden="true">${icon}</span>${label}</span><strong class="metric-value">${value}</strong><span class="metric-note">${note}</span></article>`;
+}
+
+function table(columns, rows, empty = '표시할 기록이 없습니다.') {
+  if (!rows.length) return `<p class="empty">${empty}</p>`;
+  const head = columns.map(column => `<th scope="col">${column}</th>`).join('');
+  const body = rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('');
+  return `<div class="table-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function dealTable(deals) {
+  return table(['영업 기회', '단계', '거래 금액', '마감 예정', '담당자'], deals.map(deal => [
+    `${recordLink('deal', deal.id, deal.name)}<span class="row-sub">${escapeHtml(customer(deal.accountId))}</span>`,
+    badge(deal.stage), money(deal.amount), titleDate(deal.close), escapeHtml(ownerName(deal.owner)),
+  ]));
+}
+
+function overviewDate(value, format = shortDate) {
+  return value ? `<time datetime="${escapeHtml(value)}">${escapeHtml(format(value))}</time>` : '—';
+}
+
+function overviewResponseList(tickets, clock) {
+  if (!tickets.length) return '<p class="empty">첫 응대를 기다리는 티켓이 없습니다.</p>';
+  return `<ol class="overview-record-list">${tickets.map(ticket => `<li>
+    <button type="button" class="overview-response-row" data-action="ticket" data-id="${escapeHtml(ticket.id)}">
+      <strong class="overview-record-title">${escapeHtml(ticket.title)}</strong>
+      <span class="overview-record-customer">${escapeHtml(customer(ticket.accountId))}</span>
+      <span class="overview-response-meta">
+        <span class="overview-response-due">응답 기한 ${overviewDate(ticket.due)}</span>
+        <span class="overview-response-badges">${badge(ticket.priority)} ${badge(ticket.due && ticket.due <= clock ? '응답 지연' : '응답 대기')}</span>
+      </span>
+    </button>
+  </li>`).join('')}</ol>`;
+}
+
+function overviewDueDeals(deals) {
+  if (!deals.length) return '<p class="empty">표시할 기록이 없습니다.</p>';
+  return `<ol class="overview-record-list">${deals.map(deal => `<li class="overview-deal-row">
+    <div class="overview-deal-name">
+      ${recordLink('deal', deal.id, deal.name)}
+      <span class="overview-record-customer">${escapeHtml(customer(deal.accountId))}</span>
+    </div>
+    <div class="overview-deal-assignment">
+      ${badge(deal.stage)}
+      <span class="overview-deal-owner">담당 ${escapeHtml(ownerName(deal.owner))}</span>
+    </div>
+    <dl class="overview-deal-values">
+      <div><dt>거래 금액</dt><dd>${overviewAmount(deal.amount)}</dd></div>
+      <div><dt>마감일</dt><dd>${overviewDate(deal.close, fullDate)}</dd></div>
+    </dl>
+  </li>`).join('')}</ol>`;
+}
+
+function overview() {
+  const owner = filters.overview;
+  const all = byOwner(data.deals, owner);
+  const deals = openDeals(all);
+  const leads = byOwner(data.leads, owner).filter(lead => lead.status === '신규');
+  const tickets = unresolved(byOwner(data.tickets, owner));
+  const firstResponse = tickets.filter(responseDue).sort((a, b) => a.due.localeCompare(b.due));
+  const totals = stages.slice(0, 4).map(stage => {
+    const matches = deals.filter(deal => deal.stage === stage.name);
+    return { ...stage, amount: total(matches), count: matches.length };
+  });
+  const peak = Math.max(1, ...totals.map(stage => stage.amount));
+  const weighted = Math.round(totals.reduce((sum, stage) => sum + stage.amount * stage.probability / 100, 0));
+  const month = reportingMonth || day().slice(0, 7);
+  const monthLabel = `${month.slice(0, 4)}년 ${Number(month.slice(5))}월`;
+  const won = all.filter(deal => deal.stage === '수주' && deal.closedAt?.startsWith(month));
+  const top = heading('영업 현황', '진행 중인 거래와 응대가 필요한 고객을 확인하세요.',
+    `${select('overview', owners(), owner, 'data-filter aria-label="담당자 범위"', '전체 담당자')}<input class="select month-input" type="month" name="reportingMonth" value="${month}" data-month aria-label="수주액 집계 월"><a class="button" href="#workday">오늘 할 일</a>${action('new-lead', '+ 리드 등록', 'primary')}`, `${shortDate(day())} · 한국 시간`);
+  const chart = totals.map(stage => `<li class="chart-row">
+    <span class="chart-stage">${stage.name} <small class="chart-count">${number.format(stage.count)}건</small></span>
+    <strong class="chart-amount">${overviewAmount(stage.amount)}</strong>
+    <div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--bar-color:${stage.color};--bar-width:${stage.amount / peak * 100}%"></div></div>
+  </li>`).join('');
+  const dueDeals = deals.toSorted((a, b) => a.close.localeCompare(b.close)).slice(0, 5);
+  const gettingStarted = !data.leads.length && !data.accounts.length && !data.deals.length && !data.tickets.length
+    ? `<section class="panel empty-start"><h2>첫 고객 기록을 시작하세요</h2><p>신규 문의는 리드로 등록하고, 기존 거래처는 고객사에서 추가할 수 있습니다.</p>${action('new-lead', '리드 등록', 'primary')} ${action('new-account', '고객사 등록')}</section>` : '';
+  return `<section class="overview-hero" aria-label="영업 현황 및 필터">${top}</section>
+    ${gettingStarted}
+    <section class="metrics overview-metrics" aria-label="영업 및 지원 요약">
+      ${metric('진행 중 파이프라인', overviewAmount(total(deals)), `열린 거래 ${number.format(deals.length)}건 합계`, '◧', true)}
+      ${metric('월간 수주액', overviewAmount(total(won)), `${monthLabel} 수주 ${number.format(won.length)}건`, '◎')}
+      ${metric('신규 리드', `${number.format(leads.length)}건`, '첫 연락을 기다리는 고객', '⊕')}
+      ${metric('미해결 티켓', `${number.format(tickets.length)}건`, `긴급 ${number.format(tickets.filter(ticket => ticket.priority === '긴급').length)}건`, '◇')}
+    </section>
+    <div class="dashboard-grid">
+      <section class="panel">
+        ${panelHead('단계별 파이프라인', '진행 중 거래 · 예상 계약 금액', '<a class="button text" href="#pipeline">보드 보기</a>')}
+        <ol class="chart" aria-label="단계별 거래 금액">${chart}</ol>
+        <div class="forecast"><span title="진행 거래 금액에 발굴 15%, 상담 30%, 제안 50%, 협상 75%를 곱한 합계입니다.">가중 매출 전망 · 단계 확률 적용</span><strong>${overviewAmount(weighted)}</strong></div>
+      </section>
+      <section class="panel overview-response-panel">
+        ${panelHead('첫 응대 대기', '첫 응대 전 티켓 · 응답 기한순', '<a class="button text" href="#tickets">티켓 보기</a>')}
+        ${overviewResponseList(firstResponse.slice(0, 3), now())}
+      </section>
+    </div>
+    ${dashboardWork(owner)}
+    <section class="panel overview-deals-panel">
+      ${panelHead('마감이 가까운 거래', '진행 중 거래 · 예상 마감일순', '<a class="button text" href="#pipeline">전체 거래</a>')}
+      ${overviewDueDeals(dueDeals)}
+    </section>`;
+}
+
+function leadPage() {
+  const matches = byOwner(data.leads, filters.leadOwner).filter(item => !filters.leads || item.status === filters.leads);
+  const controls = `${select('leadOwner', owners(), filters.leadOwner, 'data-filter aria-label="리드 담당자"', '전체 담당자')}${select('leads', [...leadStates, '전환 완료'], filters.leads, 'data-filter aria-label="리드 상태"', '모든 상태')}`;
+  return heading('리드', '신규 문의를 응대하고 검토가 끝난 리드를 영업 기회로 전환하세요.', action('new-lead', '+ 리드 등록', 'primary')) +
+    `<section class="panel"><div class="view-top"><span class="muted">리드 ${matches.length}건</span><div class="filters">${controls}</div></div>${table(['고객 / 회사', '유입 경로', '상태', '담당자', '접수일', '다음 연락일'], matches.map(item => [
+      `${recordLink('lead', item.id, item.name)}<span class="row-sub">${escapeHtml(item.company)}</span>`, escapeHtml(item.topic ? `${item.source} · ${item.topic}` : item.source), badge(item.status), escapeHtml(ownerName(item.owner)), titleDate(item.date.slice(0, 10)), `${titleDate(item.followUp)}${item.followUp && item.followUp < day() && !item.dealId ? ` ${badge('기한 경과')}` : ''}`,
+    ]))}</section>`;
+}
+
+function accountPage() {
+  return heading('고객사', '고객사별 연락처, 거래, 지원 티켓과 활동 기록을 확인하세요.', action('new-account', '+ 고객사 등록', 'primary')) +
+    `<section class="panel"><div class="view-top"><span class="muted">고객사 ${data.accounts.length}곳</span><input class="filter-search" type="search" data-input="account-search" value="${escapeHtml(accountQuery)}" placeholder="고객사·연락처 검색" aria-label="고객사 및 연락처 검색"></div><div id="account-results">${accountResults()}</div></section>`;
+}
+
+function accountResults() {
+  const query = accountQuery.trim().toLocaleLowerCase();
+  const list = data.accounts.filter(item => [item.name, item.industry, ...accountSearchFields(item)].join(' ').toLocaleLowerCase().includes(query));
+  return table(['고객사', '업종', '대표 연락처', '진행 거래', '미해결 티켓', '담당자'], list.map(item => [
+      recordLink('account', item.id, item.name), escapeHtml(item.industry || '—'), escapeHtml(item.contact),
+      `${openDeals(data.deals.filter(deal => deal.accountId === item.id)).length}건`, `${unresolved(data.tickets.filter(ticket => ticket.accountId === item.id)).length}건`, escapeHtml(ownerName(item.owner)),
+    ]), '조건에 맞는 고객사가 없습니다.');
+}
+
+function pipelinePage() {
+  const list = byOwner(data.deals, filters.pipeline);
+  const lanes = stages.map(stage => {
+    const matches = list.filter(deal => deal.stage === stage.name);
+    const cards = matches.map(deal => `<button class="deal-card" data-action="deal" data-id="${deal.id}"><strong>${escapeHtml(deal.name)}</strong><small>${escapeHtml(customer(deal.accountId))}</small><strong class="deal-amount">${money(deal.amount)}</strong><small>${titleDate(deal.close)} · ${escapeHtml(ownerName(deal.owner))}</small></button>`).join('');
+    return `<section class="lane" style="--stage-color:${stage.color}"><div class="lane-head"><strong>${stage.name}</strong><span>${matches.length}건</span></div>${cards || '<p class="empty">거래 없음</p>'}</section>`;
+  }).join('');
+  return heading('파이프라인', '거래 카드를 열어 단계, 예상 금액과 다음 조치를 관리하세요.', action('new-deal', '+ 거래 등록', 'primary')) +
+    `<div class="board-controls"><div class="filters"><button class="button" data-action="board"${activeClass(boardView === 'board')}>보드</button><button class="button" data-action="list"${activeClass(boardView === 'list')}>목록</button></div>${select('pipeline', owners(), filters.pipeline, 'data-filter aria-label="거래 담당자"', '전체 담당자')}</div>${boardView === 'board' ? `<div class="board">${lanes}</div>` : `<section class="panel">${dealTable(list)}</section>`}`;
+}
+
+function ticketsPage() {
+  const filter = filters.tickets;
+  const scoped = byOwner(data.tickets, filters.ticketOwner);
+  const matches = filter === '미해결' ? unresolved(scoped) : scoped.filter(item => !filter || (filter === '응답 지연' ? responseDue(item) && item.due <= now() : item.status === filter));
+  const list = matches.sort((a, b) => a.due.localeCompare(b.due));
+  const controls = `${select('ticketOwner', owners(), filters.ticketOwner, 'data-filter aria-label="티켓 담당자"', '전체 담당자')}${select('tickets', ['미해결', '응답 지연', ...ticketStates], filter, 'data-filter aria-label="티켓 상태"', '모든 상태')}`;
+  return heading('지원 티켓', '고객 문의를 접수하고 상태와 응답 기한을 관리하세요.', action('new-ticket', '+ 티켓 접수', 'primary')) +
+    `<section class="panel"><div class="view-top"><span class="muted">티켓 ${list.length}건</span><div class="filters">${controls}</div></div>${table(['문의 제목', '우선순위', '상태', '응답 기한', '첫 응대', '담당자'], list.map(item => [
+      `${recordLink('ticket', item.id, item.title)}<span class="row-sub">${escapeHtml(customer(item.accountId))} · ${shortId(item.id)}</span>`, badge(item.priority), badge(item.status), titleDate(item.due), item.firstResponseAt ? `${titleDate(item.firstResponseAt)}${item.firstResponseAt.slice(0, 16) > (item.firstResponseDue || item.due) ? ` ${badge('기한 경과')}` : ''}` : badge(item.due <= now() ? '응답 지연' : '대기'), escapeHtml(ownerName(item.owner)),
+    ]))}</section>`;
+}
+
+function activitiesPage() {
+  const list = byOwner(data.activities, filters.activities).slice().sort((a, b) => b.date.localeCompare(a.date));
+  return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? '<a class="button" href="/api/export" download>데이터 내보내기</a>' : '') +
+    `<section class="panel"><div class="view-top"><span class="muted">활동 ${list.length}건</span>${select('activities', owners(), filters.activities, 'data-filter aria-label="활동 기록자"', '전체 기록자')}</div>${table(['유형', '내용', '고객사', '기록자', '기록 시각'], list.map(item => [
+      escapeHtml(item.type), escapeHtml(item.text), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(item.date),
+    ]))}</section>`;
+}
+
+function sources(links) {
+  return links.map(([label, key]) => `<a class="source-link" href="${researchSources[key]}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`).join(' ');
+}
+
+function featureResults() {
+  const query = analysisQuery.trim().toLocaleLowerCase();
+  const matches = featureGroups.filter(item => (!analysisGroup || item.group === analysisGroup) && `${item.title} ${item.summary} ${item.items.flat().join(' ')}`.toLocaleLowerCase().includes(query));
+  return matches.map(item => `<details class="feature"${query ? ' open' : ''}><summary><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.summary)}</small></summary>${table(['기능', 'Salesforce 제공 기능', '자체 CRM 적용안', '구현 단계'], item.items.map(row => row.map((cell, index) => index === 3 ? badge(cell) : escapeHtml(cell))))}<div class="feature-sources">${sources(item.links)}</div></details>`).join('') || '<p class="empty">검색 조건에 맞는 제품군이 없습니다.</p>';
+}
+
+function analysisPage() {
+  const groups = ['', '영업·지원', '업무 확장', '플랫폼·운영'];
+  const controls = groups.map(group => `<button class="button" data-action="analysis-group" data-id="${group}"${activeClass(group === analysisGroup)}>${group || '전체'}</button>`).join('');
+  return heading('Salesforce 기능 분석', '공개 제품군의 기능과 salesINFO 적용 범위를 비교합니다.', '', '2026년 12월 13일 조사') +
+    `<div class="analysis-intro"><p>15개 제품 영역의 비교 자료입니다. <strong>MVP</strong> 표시가 있는 기능은 이 워크스페이스에서 사용할 수 있습니다. Salesforce 에디션과 애드온은 공식 비교 자료에서 확인할 수 있습니다.</p><div>${sources([['전체 제품 목록', 'portfolio'], ['세일즈 에디션 비교', 'salesPlans'], ['공식 서비스 목록', 'operations']])}</div></div>${benchmarkPanel()}<div class="analysis-tools"><div class="filters">${controls}</div><input class="filter-search" type="search" data-input="analysis" value="${escapeHtml(analysisQuery)}" placeholder="제품 또는 기능 검색" aria-label="제품 또는 기능 검색"></div><section class="groups" id="feature-results" aria-label="Salesforce 기능 매핑">${featureResults()}</section>`;
+}
+
+const views = { overview, workday: workdayPage, leads: leadPage, accounts: accountPage, pipeline: pipelinePage, tickets: ticketsPage, activities: activitiesPage, analysis: analysisPage, intake: intakePage, quotes: quotesPage, alerts: alertsPage, followups: followupsPage, contracts: contractsPage, reports: reportsPage, weekly: weeklyMeetingPage, admin: adminPage, staff: staffPage, enrollment: enrollmentPage,
+  'contact-duties': () => referenceMasterPage('duty'), 'contact-positions': () => referenceMasterPage('position'),
+  'catalog-categories': () => referenceMasterPage('category'), 'catalog-units': () => referenceMasterPage('unit'),
+  'catalog-items': catalogItemsPage, 'catalog-prices': () => catalogItemsPage(true), 'catalog-history': catalogHistoryPage,
+  'inquiry-routing': inquiryRoutingPage,
+  'quote-email-templates': sharedQuoteTemplatesPage,
+  ...Object.fromEntries(Object.keys(businessFlows).map(route => [route, businessFlowPage])),
+};
+
+function render() {
+  const route = currentRoute();
+  const loginView = ['login', 'signup', 'signup-pending'].includes(route) || Boolean(emailAccessLink()) || workspaceState === 'signed-out' || workspaceState === 'forbidden';
+  document.body.classList.toggle('auth-surface', loginView);
+  const showAdminNavigation = !loginView && workspaceState === 'ready' && data.user?.role === 'admin';
+  for (const entry of sidebar.querySelectorAll('[data-admin-only]')) entry.hidden = !showAdminNavigation;
+  renderWorkspaceMenuTabs(route, !loginView && workspaceState === 'ready' ? data.user : null);
+  if (loginView) {
+    renderedRoute = '';
+    document.title = '이메일 로그인 | salesINFO';
+    profile.replaceChildren();
+    main.innerHTML = emailLoginScreen();
+    return;
+  }
+  document.title = `${routes[route]} | salesINFO`;
+  document.querySelector('#crumb-group').textContent = showAdminNavigation && referenceGroup.querySelector(`a[href="#${route}"]`) ? '기준정보' : '워크스페이스';
+  document.querySelector('#crumb').textContent = routes[route];
+  document.querySelectorAll('.sidebar nav a').forEach(link => {
+    if (link.getAttribute('href') === `#${route}`) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  document.querySelector('.search-button').disabled = workspaceState !== 'ready';
+  updateAlertBadge();
+  if (workspaceState === 'loading') {
+    main.innerHTML = '<p class="page-status" role="status">salesINFO 워크스페이스를 불러오는 중입니다.</p>';
+    return;
+  }
+  if (workspaceState !== 'ready') {
+    profile.replaceChildren();
+    main.innerHTML = heading('워크스페이스에 연결할 수 없습니다', '연결을 다시 확인해 주세요.', action('refresh', '다시 불러오기', 'primary'));
+    return;
+  }
+  const { user } = data;
+  const signOut = user.auth === 'email' ? '<button class="profile-signout" type="button" data-action="email-signout" aria-label="로그아웃" title="로그아웃">로그아웃</button>'
+    : '<a class="profile-signout" target="_top" href="/signout-with-chatgpt?return_to=/" aria-label="로그아웃" title="로그아웃">로그아웃</a>';
+  profile.innerHTML = `<span class="initial" aria-hidden="true" title="${escapeHtml(user.name)}">${escapeHtml([...user.name][0])}</span><div><strong>${escapeHtml(user.name)}</strong><small>${staffRoleLabels[user.role]}</small>${signOut}</div>`;
+  const histories = route === renderedRoute ? openedFollowupHistories(main) : new Map();
+  main.innerHTML = views[route]();
+  restoreFollowupHistories(main, histories);
+  if (renderedRoute !== route) {
+    main.querySelector('.overview-hero, .page-heading')?.classList.add('view-enter');
+    if (route === 'overview') main.querySelector('.chart')?.classList.add('chart-enter');
+    renderedRoute = route;
+  }
+  if (route === 'admin' && data.user.role === 'admin') refreshAdminStatus();
+  if (route === 'staff' && data.user.role === 'admin') refreshStaffDirectory();
+  if (route === 'enrollment' && data.user.role === 'admin') refreshEnrollment();
+  if (route === 'weekly') loadWeeklyMeeting();
+  if (route === 'quotes') drawQuoteResults();
+  if (route === 'catalog-history') loadCatalogHistory(main.querySelector('[data-catalog-history]'));
+  if (route === 'quote-email-templates') refreshSharedQuoteTemplates();
+}
+
+function openDialog(title, subtitle, body) {
+  if (!dialog.open) dialogTrigger = document.activeElement;
+  dialog.innerHTML = `<header class="dialog-header"><div><h2 id="dialog-title" tabindex="-1">${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="icon-button" type="button" data-action="close" aria-label="닫기">×</button><div class="action-feedback dialog-feedback" data-dialog-feedback role="status"></div></header><div class="dialog-body">${body}</div>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  dialog.querySelector('#dialog-title').focus();
+}
+
+function form(kind, id, content, submit = '저장') {
+  const version = id ? getRecord(kind === 'new-deal' ? 'lead' : kind.slice(7), id)?.version : '';
+  return `<form data-form="${kind}" data-id="${escapeHtml(id)}" data-version="${version}"><div class="form-grid">${content}</div><p class="form-error" role="alert"></p><div class="form-end">${action('close', '닫기')}<button class="button primary" type="submit">${submit}</button></div></form>`;
+}
+
+function field(label, input, full = false) {
+  return `<label${full ? ' class="full"' : ''}>${label}${input}</label>`;
+}
+
+function input(name, value = '', attributes = '') {
+  return `<input name="${name}" value="${escapeHtml(value)}" ${attributes}>`;
+}
+
+const companyOptions = () => data.accounts.map(item => ({ value: item.id, label: item.name }));
+function ownerField(owner) {
+  const options = hasTeamEdit() ? owners() : [{ label: data.user.name, value: data.user.id }];
+  const selected = owner || data.user.id;
+  const active = options.some(option => option.value === selected);
+  return field('담당자', select('owner', options, active ? selected : '', 'required', active ? '' : '담당자 다시 지정'));
+}
+const memo = (label, name, value = '') => field(label, `<textarea name="${name}" maxlength="1000">${escapeHtml(value)}</textarea>`, true);
+
+function leadFields(item = {}) {
+  return [field('회사명', input('company', item.company, 'required maxlength="65"')), field('이름', input('name', item.name, 'required maxlength="65"')),
+    field('이메일', input('email', item.email, 'type="email" maxlength="120"')),
+    field('유입 경로', select('source', leadSources, item.source || '웹 문의')),
+    field('다음 연락일', input('followUp', item.followUp, 'type="date"')), ownerField(item.owner),
+    item.id ? field('상태', select('status', leadStates, item.status)) : '', memo('문의 내용', 'note', item.note),
+  ].join('');
+}
+
+function newLead() {
+  openDialog('리드 등록', '', form('new-lead', '', leadFields(), '리드 저장'));
+}
+
+function contactPositionSelect(name, id, savedName, extraContact = false) {
+  const items = data.contactPositions.filter(position => position.active || position.id === id)
+    .map(position => ({ value: position.id, label: position.active ? position.name : `${position.name} (사용 중지)` }));
+  if (!id && savedName) items.unshift({ value: 'saved', label: `${savedName} (기존 직책)` });
+  const selected = id || (savedName ? 'saved' : '');
+  const attributes = extraContact ? `data-contact-value="positionId" data-default-value="${escapeHtml(selected)}"` : '';
+  return select(name, items, selected, attributes, '선택 안 함');
+}
+
+function accountContactRow(contact = {}) {
+  const key = escapeHtml(contact.contactKey || '');
+  const dutyId = contact.dutyId || '';
+  const duties = data.contactDuties.filter(duty => duty.active || duty.id === dutyId)
+    .map(duty => ({ value: duty.id, label: duty.active ? duty.name : `${duty.name} (사용 중지)` }));
+  return `<div class="account-contact-row" data-account-contact="${key}" role="group" aria-label="${key ? `${escapeHtml(contact.name)} 추가 연락처` : '새 추가 연락처'}">
+    <div class="form-grid">
+      ${field('이름', input('extraContactName', contact.name, 'required maxlength="65" data-contact-value="name"'))}
+      ${field('직책', contactPositionSelect('extraContactPosition', contact.positionId, contact.position, true))}
+      ${field('이메일', input('extraContactEmail', contact.email, 'type="email" maxlength="120" data-contact-value="email"'))}
+      ${field('연락처', input('extraContactPhone', contact.phone, 'type="tel" maxlength="60" data-contact-value="phone"'))}
+      ${field('담당 업무', select('extraContactDuty', duties, dutyId, `data-contact-value="dutyId" data-default-value="${escapeHtml(dutyId)}"`, '선택 안 함'), true)}
+      ${field('메모', `<textarea name="extraContactMemo" maxlength="1000" data-contact-value="memo">${escapeHtml(contact.memo)}</textarea>`, true)}
+    </div>
+    ${key ? '' : action('remove-account-contact', '입력 행 제거', 'text')}
+  </div>`;
+}
+
+function accountContactsEditor(contacts = []) {
+  return `<section class="account-contacts full" aria-labelledby="account-contacts-title">
+    <div class="account-contacts-head"><h3 class="subhead" id="account-contacts-title">추가 연락처</h3>${action('add-account-contact', '+ 연락처 추가')}</div>
+    <p class="panel-caption">연락처는 고객사 정보와 함께 저장됩니다.</p>
+    ${data.contactDuties.some(duty => duty.active) ? '' : '<p class="panel-caption">담당 업무를 선택하려면 기준정보의 담당 업무 마스터에 항목을 등록하세요.</p>'}
+    <div data-account-contact-list>${contacts.map(accountContactRow).join('')}</div>
+  </section>`;
+}
+
+function editedAccountContacts(list) {
+  return Array.from(list.querySelectorAll('[data-account-contact]')).flatMap(row => {
+    const originalKey = row.dataset.accountContact;
+    const inputs = Array.from(row.querySelectorAll('[data-contact-value]'));
+    if (originalKey && inputs.every(input => input.value.trim() === (input.defaultValue ?? input.dataset.defaultValue).trim())) return [];
+    const contact = Object.fromEntries(inputs.map(input => [input.dataset.contactValue, input.value.trim()]));
+    return [{ ...contact, originalKey }];
+  });
+}
+
+function accountSearchFields(item) {
+  return [item.contact, item.email, item.contactPosition, item.contactPhone, ...(item.extraContacts || []).flatMap(contact => [contact.name, contact.email, contact.responsibility, contact.position, contact.phone])];
+}
+
+function accountFields(item = {}) {
+  return [field('회사명', input('name', item.name, 'required maxlength="65"')), field('업종', input('industry', item.industry, 'maxlength="50"')),
+    field('대표 연락처 이름', input('contact', item.contact, 'required maxlength="65"')), field('이메일', input('email', item.email, 'type="email" maxlength="120"')),
+    field('대표 연락처 직책', contactPositionSelect('contactPositionId', item.contactPositionId, item.contactPosition)),
+    field('대표 연락처 전화번호', input('contactPhone', item.contactPhone, 'type="tel" maxlength="60"')), ownerField(item.owner),
+    accountContactsEditor(item.extraContacts),
+  ].join('');
+}
+
+function newAccount() {
+  openDialog('고객사 등록', '', form('new-account', '', accountFields(), '고객사 저장'));
+}
+
+function newDeal(id = '') {
+  const lead = data.leads.find(item => item.id === id && item.status !== '전환 완료');
+  if (!lead && !data.accounts.length) {
+    openDialog('고객사를 먼저 등록해 주세요', '', `<p class="panel-caption">거래를 연결할 고객사가 필요합니다.</p><div class="form-end">${action('new-account', '고객사 등록', 'primary')}</div>`);
+    return;
+  }
+  const firstContact = lead && data.followups.some(item => item.originKey === `intake:${lead.id}` && item.status === '대기');
+  openDialog(lead ? '리드를 영업 기회로 전환' : '거래 등록', lead ? `${lead.company} · ${lead.name}` : '', form('new-deal', lead?.id || '', [
+    field('거래명', input('name', lead ? `${lead.company} 신규 도입`.slice(0, 80) : '', 'required maxlength="80"'), true),
+    lead ? '' : field('고객사', select('accountId', companyOptions(), '', 'required', '고객사 선택')),
+    ownerField(lead?.owner), field('예상 계약 금액 (만원)', input('amount', '', 'required type="number" min="1" max="99999999" step="1"')),
+    field('예상 마감일', input('close', '', 'required type="date"')), field('다음 조치', input('next', '', 'maxlength="140"'), true),
+    firstContact ? '<label class="check-field full"><input type="checkbox" name="completeFirstContact" value="yes">고객에게 첫 연락을 완료했습니다</label>' : '',
+  ].join(''), lead ? '전환 및 거래 등록' : '거래 저장'));
+}
+
+function newTicket() {
+  if (!data.accounts.length) {
+    openDialog('고객사를 먼저 등록해 주세요', '', `<p class="panel-caption">지원 티켓을 연결할 고객사가 필요합니다.</p><div class="form-end">${action('new-account', '고객사 등록', 'primary')}</div>`);
+    return;
+  }
+  openDialog('지원 티켓 접수', '', form('new-ticket', '', [
+    field('문의 제목', input('title', '', 'required maxlength="80"'), true),
+    field('고객사', select('accountId', companyOptions(), '', 'required', '고객사 선택')), ownerField(),
+    ticketContractField(''),
+    field('우선순위', select('priority', priorities, '보통')), field('접수 채널', select('source', ticketSources, '웹 문의')),
+    field('응답 기한 (한국 시간)', input('due', '', 'required type="datetime-local"')), memo('문의 내용', 'note'),
+  ].join(''), '티켓 저장'));
+}
+
+function timeline(list, entryAction = () => '') {
+  if (!list.length) return '<p class="panel-caption">등록된 활동이 없습니다.</p>';
+  const rows = list.slice().sort((a, b) => b.date.localeCompare(a.date)).map(item => `<li><small>${escapeHtml(item.type)} · ${escapeHtml(ownerName(item.owner))} · ${titleDate(item.date)}</small><span>${escapeHtml(item.text)}</span>${entryAction(item)}</li>`).join('');
+  return `<ul class="timeline">${rows}</ul>`;
+}
+
+function recordHistory(kind, item) {
+  const list = data.activities.filter(log => kind === 'account' ? log.accountId === item.id : log.recordId === item.id);
+  const add = canEdit(item) ? `<form class="note-form" data-form="activity" data-kind="${kind}" data-id="${item.id}">${field('유형', select('type', ['메모', '전화', '이메일', '미팅'], '메모'))}${field('활동 내용', input('text', '', 'required maxlength="350"'))}<p class="form-error full" role="alert"></p><button class="button" type="submit">활동 추가</button></form>` : '';
+  return `${recordFollowups(kind, item)}<section class="section-stack"><h3 class="subhead">활동 이력</h3>${timeline(list)}${add}</section>`;
+}
+
+function facts(entries) {
+  return `<dl class="facts">${entries.map(([key, value]) => `<div><dt>${key}</dt><dd>${escapeHtml(value || '—')}</dd></div>`).join('')}</dl>`;
+}
+
+function showLead(item) {
+  const editable = canEdit(item) && !item.dealId;
+  const detail = editable ? form('update-lead', item.id, leadFields(item)) : facts([['이메일', item.email], ['유입 경로', item.source], ['상태', item.status], ['담당자', ownerName(item.owner)], ['다음 연락일', shortDate(item.followUp)], ['문의 내용', item.note]]);
+  const convert = item.dealId ? recordLink('deal', item.dealId, '전환된 거래 보기') : editable ? action('convert', '영업 기회로 전환', 'primary', item.id) : '';
+  openDialog(item.name, `${item.company} · ${shortId(item.id)}${item.topic ? ` · ${item.topic}` : ''}`, `${detail}${convert ? `<div class="form-end">${convert}</div>` : ''}${recordHistory('lead', item)}`);
+}
+
+function showAccount(item) {
+  const deals = data.deals.filter(deal => deal.accountId === item.id);
+  const tickets = data.tickets.filter(ticket => ticket.accountId === item.id);
+  const editable = canEdit(item);
+  const detail = editable ? form('update-account', item.id, accountFields(item)) : facts([['업종', item.industry], ['대표 연락처', item.contact], ['대표 이메일', item.email],
+    ['대표 연락처 직책', item.contactPosition], ['대표 연락처 전화번호', item.contactPhone], ['담당자', ownerName(item.owner)]]);
+  const extra = editable ? '' : accountContactsReadOnly(item.extraContacts || []);
+  openDialog(item.name, `${item.industry || '업종 미지정'} · ${shortId(item.id)}`, `${detail}${extra}${relatedContracts('account', item)}<section class="section-stack"><h3 class="subhead">영업 기회 · ${deals.length}건</h3>${table(['거래명', '단계', '금액'], deals.map(deal => [recordLink('deal', deal.id, deal.name), badge(deal.stage), money(deal.amount)]))}</section><section class="section-stack"><h3 class="subhead">지원 티켓 · ${tickets.length}건</h3>${table(['문의 제목', '상태'], tickets.map(ticket => [recordLink('ticket', ticket.id, ticket.title), badge(ticket.status)]))}</section>${recordHistory('account', item)}`);
+}
+
+function accountContactsReadOnly(contacts) {
+  if (!contacts.length) return '';
+  return `<section class="section-stack account-contacts-readonly">
+    <h3 class="subhead">추가 연락처</h3>
+    ${contacts.map(contact => `<article class="account-contact-row"><h4>${escapeHtml(contact.name)}</h4>
+      ${facts([['직책', contact.position], ['담당 업무', contact.responsibility], ['이메일', contact.email], ['연락처', contact.phone]])}
+      ${contact.memo ? `<p class="note"><strong>메모</strong><br>${escapeHtml(contact.memo)}</p>` : ''}
+    </article>`).join('')}
+  </section>`;
+}
+
+function showDeal(item) {
+  const edit = form('update-deal', item.id, [
+    input('accountId', item.accountId, 'type="hidden"'), field('거래명', input('name', item.name, 'required maxlength="80"'), true),
+    field('단계', select('stage', stages.map(stage => stage.name), item.stage)), ownerField(item.owner),
+    field('거래 금액 (만원)', input('amount', item.amount, 'required type="number" min="1" max="99999999" step="1"')),
+    field('예상 마감일', input('close', item.close, 'required type="date"')), field('다음 조치', input('next', item.next, 'maxlength="140"'), true),
+    memo('종료 메모 (실주 시 필수)', 'outcome', item.outcome),
+  ].join(''));
+  const detail = canEdit(item) ? edit : facts([['거래 단계', item.stage], ['거래 금액', money(item.amount)], ['예상 마감일', shortDate(item.close)], ['다음 조치', item.next], ['종료 메모', item.outcome], ['담당자', ownerName(item.owner)]]);
+  const related = data.quotes.filter(quote => quote.dealId === item.id);
+  const quoteLinks = related.map(quote => `<li>${recordLink('quote', quote.id, quote.title)} ${badge(quote.status)}</li>`).join('');
+  const source = data.leads.find(lead => lead.dealId === item.id);
+  const links = [recordLink('account', item.accountId, '고객사 상세 보기'),
+    source ? recordLink('lead', source.id, '전환 전 리드 보기') : '',
+    item.closedAt ? meetingWeekAction(item.closedAt) : ''].filter(Boolean).join(' · ');
+  openDialog(item.name, `${customer(item.accountId)} · ${shortId(item.id)}`, `${links}<div class="section-stack">${detail}</div>${item.closedAt ? facts([['수주·실주 확정일', shortDate(item.closedAt)]]) : ''}<section class="section-stack"><h3 class="subhead">연결된 견적 · ${related.length}건</h3>${quoteLinks ? `<ul class="timeline">${quoteLinks}</ul>` : ''}${canEdit(item) ? action('new-quote', '+ 견적 생성', 'text', item.id) : ''}</section>${relatedContracts('deal', item)}${recordHistory('deal', item)}`);
+}
+
+function showTicket(item) {
+  const edit = form('update-ticket', item.id, [
+    input('accountId', item.accountId, 'type="hidden"'), field('문의 제목', input('title', item.title, 'required maxlength="80"'), true),
+    ticketContractField(item.accountId, item.contractId),
+    field('처리 상태', select('status', ticketStates, item.status)), field('우선순위', select('priority', priorities, item.priority)), ownerField(item.owner),
+    field('접수 채널', select('source', ticketSources, item.source)), field('응답 기한 (한국 시간)', input('due', item.due, 'required type="datetime-local"')),
+    item.firstResponseAt ? '' : '<label class="check-field"><input type="checkbox" name="recordResponse" value="yes">첫 응대 기록</label>',
+    memo('문의 내용', 'note', item.note), memo('해결 내용 (해결 시 필수)', 'resolution', item.resolution),
+  ].join(''));
+  const detail = canEdit(item) ? edit : facts([['처리 상태', item.status], ['우선순위', item.priority], ['담당자', ownerName(item.owner)], ['응답 기한', shortDate(item.due)], ['문의 내용', item.note], ['해결 내용', item.resolution]]);
+  openDialog(item.title, `${customer(item.accountId)} · ${shortId(item.id)} · ${item.source}`, `${recordLink('account', item.accountId, '고객사 상세 보기')}${item.contractId ? ` · ${recordLink('contract', item.contractId, '계약 상세 보기')}` : ''}<div class="section-stack">${facts([['첫 응대 시각', shortDate(item.firstResponseAt)], ['해결 시각', shortDate(item.resolvedAt)]])}</div><div class="section-stack">${detail}</div>${recordHistory('ticket', item)}`);
+}
+
+const recordTypes = {
+  lead: { list: 'leads', show: showLead }, account: { list: 'accounts', show: showAccount },
+  deal: { list: 'deals', show: showDeal }, ticket: { list: 'tickets', show: showTicket },
+};
+
+function getRecord(kind, id) {
+  return data[recordTypes[kind].list].find(item => item.id === id);
+}
+
+function showRecord(kind, id) {
+  const item = getRecord(kind, id);
+  if (item) recordTypes[kind].show(item);
+}
+
+const searchKinds = { lead: '리드', account: '고객사', deal: '영업 기회', quote: '견적', contract: '계약', ticket: '지원 티켓', followup: '후속 업무' };
+const normalizeSearch = value => value.normalize('NFKC').toLocaleLowerCase('ko-KR');
+
+function searchItems(term, selectedKind = '') {
+  const query = normalizeSearch(term).trim();
+  if (!query) return '<p class="empty">고객사명, 기록 제목, 이메일 또는 번호를 입력하세요.</p>';
+  const words = query.split(/\s+/);
+  const collections = {
+    lead: [data.leads, item => [item.company, item.email]],
+    account: [data.accounts, accountSearchFields],
+    deal: [data.deals, item => [customer(item.accountId)]],
+    quote: [data.quotes, item => [item.customerName, item.dealName]],
+    contract: [data.contracts, item => [customer(item.accountId), item.reference]],
+    ticket: [data.tickets, item => [customer(item.accountId)]],
+    followup: [data.followups, item => [followupTargetTitle(item), item.accountId ? customer(item.accountId) : '']],
+  };
+  const matches = [];
+  for (const kind of selectedKind ? [selectedKind] : Object.keys(searchKinds)) {
+    const [records, details] = collections[kind];
+    for (const item of records) {
+      const name = item.title || item.name;
+      const fields = details(item);
+      const text = normalizeSearch([item.id, name, searchKinds[kind], ...fields].join(' '));
+      if (!words.every(word => text.includes(word))) continue;
+      const title = normalizeSearch(name);
+      const rank = title === query || normalizeSearch(item.id) === query ? 0 : title.startsWith(query) ? 1 : 2;
+      matches.push({ kind, id: item.id, name, context: fields[0] || item.id, rank });
+    }
+  }
+  if (!matches.length) return '<p class="empty">검색 결과가 없습니다.</p>';
+  const limit = 20;
+  const list = matches.sort((a, b) => a.rank - b.rank).slice(0, limit).map(item =>
+    `<button type="button" class="search-result" data-action="${item.kind}" data-id="${escapeHtml(item.id)}"><span><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.context)}</small></span>${badge(searchKinds[item.kind])}</button>`).join('');
+  return `${matches.length > limit ? `<p class="panel-caption search-summary">${matches.length}건 중 ${limit}건 표시 · 검색어나 유형으로 좁혀 주세요.</p>` : ''}${list}`;
+}
+
+function refreshSearchResults() {
+  const query = dialog.querySelector('[data-input="global"]').value;
+  const kind = dialog.querySelector('[data-search-kind]').value;
+  dialog.querySelector('.search-results').innerHTML = searchItems(query, kind);
+}
+
+function openSearch() {
+  const kinds = Object.entries(searchKinds).map(([value, label]) => ({ value, label }));
+  openDialog('통합 검색', '', `<div class="search-controls"><input type="search" data-input="global" aria-label="검색어" placeholder="고객사명, 제목, 이메일 또는 번호">${select('searchKind', kinds, '', 'data-search-kind aria-label="검색 유형"', '모든 유형')}</div><div class="search-results" aria-live="polite">${searchItems('')}</div>`);
+  dialog.querySelector('input').focus();
+}
+
+const operationMessages = {
+  lead: ['신규 리드를 등록했습니다.', '리드를 저장했습니다.'],
+  account: ['고객사를 등록했습니다.', '고객사를 저장했습니다.'],
+  deal: ['거래를 등록했습니다.', '거래를 저장했습니다.'],
+  ticket: ['지원 티켓을 접수했습니다.', '티켓을 저장했습니다.'],
+};
+
+async function submitRecord(element, values) {
+  const { form, id, version, kind: activityKind } = element.dataset;
+  const [mode, entity] = form.split('-');
+  const action = mode === 'activity' ? 'activity' : form === 'new-deal' && id ? 'convert' : mode === 'new' ? 'create' : 'update';
+  const kind = action === 'activity' ? activityKind : action === 'convert' ? 'lead' : entity;
+  const button = element.querySelector('[type="submit"]');
+  const errorSlot = element.querySelector('.form-error');
+  const finish = beginPendingAction(button, action === 'convert' ? '전환 중…' : '저장 중…');
+  errorSlot.textContent = '';
+  try {
+    const result = await api('/api/records', { action, kind, values, id, version: Number(version) });
+    const message = action === 'activity' ? '활동을 기록했습니다.' : action === 'convert' ? '리드를 영업 기회로 전환했습니다.' : operationMessages[kind][action === 'update' ? 1 : 0];
+    showDialogSave(element, await refreshWorkspace(), () => showRecord(action === 'convert' ? 'deal' : kind, result.id), message);
+  } catch (error) {
+    showActionError(errorSlot, error);
+    if (error.status === 409 && id) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'button text';
+      retry.textContent = '서버 기록 다시 열기';
+      retry.addEventListener('click', async () => {
+        if (await refreshWorkspace()) showRecord(kind, id);
+      });
+      errorSlot.append(' ', retry);
+    }
+  } finally { finish(); }
+}
+
+function toggleMenu(open) {
+  const control = document.querySelector('.menu-toggle');
+  const returnFocus = !open && sidebar.classList.contains('open') && sidebar.contains(document.activeElement);
+  sidebar.classList.toggle('open', open);
+  control.setAttribute('aria-expanded', String(open));
+  control.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기');
+  if (returnFocus) control.focus({ preventScroll: true });
+}
+
+function restoreSidebarGroups() {
+  const key = 'salesinfo:sidebar-collapsed-groups';
+  const groups = [...document.querySelectorAll('#sidebar [data-nav-group]')];
+  const collapsed = new Set(readWorkspaceMenus('localStorage', key));
+  const save = () => saveWorkspaceMenus('localStorage', key, groups.filter(group => !group.open).map(group => group.dataset.navGroup));
+  for (const group of groups) {
+    group.open = !collapsed.has(group.dataset.navGroup);
+    group.addEventListener('toggle', save);
+  }
+}
+
+function restoreDesktopSidebar() {
+  const key = 'salesinfo:sidebar-compact';
+  const rail = document.querySelector('.sidebar-rail');
+  const toggle = document.querySelector('.desktop-sidebar-toggle');
+  for (const group of document.querySelectorAll('.sidebar-groups [data-nav-group]')) {
+    const links = document.createElement('div');
+    links.className = 'sidebar-rail-group';
+    links.toggleAttribute('data-admin-only', group.hasAttribute('data-admin-only'));
+    links.hidden = group.hidden;
+    for (const source of group.querySelectorAll('a')) {
+      const link = source.cloneNode(true);
+      const icon = link.firstElementChild;
+      icon.remove();
+      link.title = link.getAttribute('aria-label') || link.textContent.trim();
+      link.setAttribute('aria-label', link.title);
+      link.replaceChildren(icon);
+      links.append(link);
+    }
+    rail.append(links);
+  }
+  const apply = compact => {
+    document.body.classList.toggle('sidebar-compact', compact);
+    toggle.setAttribute('aria-expanded', String(!compact));
+    toggle.title = compact ? '왼쪽 메뉴 펼치기' : '왼쪽 메뉴 접기';
+    toggle.setAttribute('aria-label', toggle.title);
+  };
+  let compact = false;
+  try { compact = localStorage.getItem(key) === 'true'; } catch { /* Layout remains available without storage. */ }
+  apply(compact);
+  toggle.addEventListener('click', () => {
+    compact = !compact;
+    apply(compact);
+    try { localStorage.setItem(key, String(compact)); } catch { /* The layout still applies to the current page. */ }
+  });
+  matchMedia('(max-width: 740px)').addEventListener('change', () => toggleMenu(false));
+}
+
+document.addEventListener('click', async event => {
+  if (event.target.closest('.skip')) {
+    event.preventDefault();
+    main.focus();
+    return;
+  }
+  if (event.target.closest('.sidebar a, .mobile-home-link')) toggleMenu(false);
+  const control = event.target.closest('[data-action]');
+  if (!control) return;
+  const { action: command, id } = control.dataset;
+  if (command === 'refresh') {
+    control.disabled = true;
+    if (await refreshWorkspace()) notify('서버에서 최신 데이터를 불러왔습니다.');
+    control.disabled = false;
+    return;
+  }
+  if (Object.hasOwn(recordTypes, command)) { showRecord(command, id); return; }
+  if (handleAdministrationClick(command, id, control)) return;
+  if (handleStaffClick(command, id)) return;
+  if (handleEnrollmentClick(command, id)) return;
+  if (handleMeetingClick(command, id)) return;
+  if (handleLifecycleClick(command, id)) return;
+  if (await handleOperationClick(command, id, control)) return;
+  switch (command) {
+    case 'email-signout': await signOutEmail(); break;
+    case 'menu': toggleMenu(control.getAttribute('aria-expanded') !== 'true'); break;
+    case 'search': openSearch(); break;
+    case 'close': dialog.close(); break;
+    case 'new-lead': newLead(); break;
+    case 'new-account': newAccount(); break;
+    case 'add-account-contact': {
+      const list = control.form.querySelector('[data-account-contact-list]');
+      list.insertAdjacentHTML('beforeend', accountContactRow());
+      list.lastElementChild.querySelector('input').focus();
+      break;
+    }
+    case 'remove-account-contact':
+      control.form.querySelector('[data-action="add-account-contact"]').focus();
+      control.closest('[data-account-contact]').remove();
+      break;
+    case 'new-deal': newDeal(); break;
+    case 'new-ticket': newTicket(); break;
+    case 'convert': newDeal(id); break;
+    case 'board': case 'list':
+      boardView = command;
+      render();
+      main.querySelector(`[data-action="${command}"]`)?.focus();
+      break;
+    case 'analysis-group':
+      analysisGroup = id;
+      document.querySelectorAll('[data-action="analysis-group"]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.id === id)));
+      document.querySelector('#feature-results').innerHTML = featureResults();
+      break;
+  }
+});
+
+document.addEventListener('input', event => {
+  const input = event.target;
+  if (input.dataset.input === 'global') refreshSearchResults();
+  if (input.dataset.input === 'analysis') {
+    analysisQuery = input.value;
+    document.querySelector('#feature-results').innerHTML = featureResults();
+  }
+  if (input.dataset.input === 'account-search') {
+    accountQuery = input.value;
+    document.querySelector('#account-results').innerHTML = accountResults();
+  }
+  if (input.willValidate) input.setCustomValidity('');
+  if (input.form) {
+    const output = actionFeedbackFor(input);
+    if (output && output.dataset.tone !== 'pending') output.textContent = '';
+  }
+});
+
+document.addEventListener('change', event => {
+  const select = event.target;
+  if (select.hasAttribute('data-search-kind')) {
+    refreshSearchResults();
+    return;
+  }
+  if (select.hasAttribute('data-month')) {
+    reportingMonth = select.value;
+    render();
+    main.querySelector('[data-month]')?.focus();
+    return;
+  }
+  if (!select.hasAttribute('data-filter')) return;
+  if (select.name === 'salesProgressCompany') filters.salesProgressRecord = '';
+  filters[select.name] = select.value;
+  render();
+  main.querySelector(`[name="${select.name}"]`)?.focus();
+});
+
+document.addEventListener('submit', event => {
+  const form = event.target;
+  if (!form.dataset.form) return;
+  event.preventDefault();
+  if (form.querySelector('[type="submit"]').disabled) return;
+  for (const control of form.elements) {
+    if (control.required && !control.value.trim()) {
+      control.setCustomValidity('내용을 입력해 주세요.');
+      control.reportValidity();
+      return;
+    }
+  }
+  const fields = [...new FormData(form)].filter(([key]) => !key.startsWith('extraContact'));
+  const values = Object.fromEntries(fields.map(([key, value]) => [key, value.trim()]));
+  const contacts = form.querySelector('[data-account-contact-list]');
+  if (contacts) values.extraContacts = editedAccountContacts(contacts);
+  submitRecord(form, values);
+});
+
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !dialog.open && workspaceState === 'ready') {
+    event.preventDefault();
+    openSearch();
+  }
+  if (event.key === 'Escape' && !dialog.open) toggleMenu(false);
+});
+
+dialog.addEventListener('close', () => {
+  if (dialogTrigger?.isConnected) dialogTrigger.focus();
+  else main.focus();
+});
+
+window.addEventListener('hashchange', () => {
+  if (dialog.open) dialog.close();
+  render();
+  window.scrollTo(0, 0);
+  if (!restoreWorkspaceMenuFocus(currentRoute())) main.focus({ preventScroll: true });
+  void syncFollowupViews();
+});
+
+restoreSidebarGroups();
+restoreDesktopSidebar();
+render();
+refreshWorkspace();
+

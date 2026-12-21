@@ -1,0 +1,136 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
+import { openLocalSqlite } from './local-db.mjs';
+
+function validatedTables(backup) {
+  const tables = backup?.tables;
+  const supportedFormats = new Map([
+    [backupFormat, backupTables],
+    ['salesinfo-portable-v22', backupTables],
+    ['salesinfo-portable-v21', sharedQuoteTemplateBackupTables],
+    ['salesinfo-portable-v20', catalogClassificationBackupTables],
+    ['salesinfo-portable-v19', positionBackupTables],
+    ['salesinfo-portable-v18', catalogHistoryBackupTables],
+    ['salesinfo-portable-v17', catalogBackupTables],
+    ['salesinfo-portable-v16', quoteTemplateBackupTables],
+    ['salesinfo-portable-v15', quoteDeliveryBackupTables],
+    ['salesinfo-portable-v14', quoteDeliveryBackupTables],
+    ['salesinfo-portable-v13', quoteDeliveryBackupTables],
+    ['salesinfo-portable-v12', quoteRecipientBackupTables],
+    ['salesinfo-portable-v11', quoteRecipientBackupTables],
+    ['salesinfo-portable-v10', contactTextBackupTables],
+    ['salesinfo-portable-v9', contactTextBackupTables],
+    ['salesinfo-portable-v8', followupHistoryBackupTables],
+    ['salesinfo-portable-v7', meetingArchiveActionsBackupTables],
+    ['salesinfo-portable-v6', meetingRecordsBackupTables],
+    ['salesinfo-portable-v5', signupBackupTables],
+    ['salesinfo-portable-v4', staffBackupTables],
+    ['salesinfo-portable-v3', archiveBackupTables],
+    ['salesinfo-portable-v2', meetingBackupTables],
+    ['salesinfo-portable-v1', legacyBackupTables],
+  ]);
+  const expected = supportedFormats.get(backup?.format);
+  if (!expected || !tables || typeof tables !== 'object' || Object.keys(tables).length !== expected.length || !expected.every(table => Array.isArray(tables[table]))) {
+    throw new Error('지원되는 salesINFO 복구 파일인지 확인해 주세요.');
+  }
+  const sha256 = createHash('sha256').update(JSON.stringify(tables), 'utf8').digest('hex');
+  if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
+  const version = Number(backup.format.slice('salesinfo-portable-v'.length));
+  const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version === 13) {
+    normalized.quote_deliveries = normalized.quote_deliveries.map(row => withDefaults(row, { attachmentPdf: '' }));
+  }
+  if (version === 13 || version === 14) {
+    normalized.quote_deliveries = normalized.quote_deliveries.map(row => withDefaults(row, { subject: '', message: '' }));
+  }
+  if (version < 23) {
+    normalized.quote_deliveries = normalized.quote_deliveries.map(row => withDefaults(row, { templateSnapshot: '' }));
+  }
+  if (version < 12) {
+    normalized.accounts = normalized.accounts.map(row => withDefaults(row, { contactPosition: '', contactPhone: '' }));
+    normalized.quotes = normalized.quotes.map(row => withDefaults(row, { recipientDuty: '', recipientPosition: '', recipientPhone: '', recipientEmail: '' }));
+  }
+  if (version < 11) {
+    normalized.contacts = normalized.contacts.map(row => row && !Array.isArray(row) && typeof row === 'object'
+      ? { responsibility: '', dutyId: null, position: '', phone: '', memo: '', ...row } : row);
+  }
+  if (version < 19) {
+    normalized.accounts = normalized.accounts.map(row => withDefaults(row, { contactPositionId: null }));
+    normalized.contacts = normalized.contacts.map(row => withDefaults(row, { positionId: null }));
+  }
+  if (version < 20) {
+    normalized.catalog_items = normalized.catalog_items.map(row => withDefaults(row, { categoryId: null, unitId: null }));
+  }
+  if (version < 7) {
+    const defaults = version === 6 ? { actionSnapshotId: null } : { evidenceCoverage: 0, actionSnapshotId: null };
+    normalized.weekly_meeting_archives = normalized.weekly_meeting_archives.map(row =>
+      row && !Array.isArray(row) && typeof row === 'object' ? { ...defaults, ...row } : row);
+  }
+  return { tables: normalized, version };
+}
+
+function withDefaults(row, defaults) {
+  return row && !Array.isArray(row) && typeof row === 'object' ? { ...defaults, ...row } : row;
+}
+
+export function restoreIntoEmptyDatabase(database, backup) {
+  const { tables, version } = validatedTables(backup);
+  const counts = {};
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    for (const table of backupTables) {
+      if (database.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) throw new Error('복구 대상은 비어 있어야 합니다.');
+    }
+    for (const table of backupTables) {
+      const columns = database.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
+      const quoted = columns.map(name => `"${name}"`).join(', ');
+      const insert = database.prepare(`INSERT INTO ${table} (${quoted}) VALUES (${columns.map(() => '?').join(', ')})`);
+      for (const row of tables[table]) {
+        if (!row || Array.isArray(row) || Object.keys(row).length !== columns.length || !columns.every(name => Object.hasOwn(row, name) && (row[name] === null || ['string', 'number'].includes(typeof row[name])))) {
+          throw new Error(`${table}의 데이터 구조가 백업 버전과 호환되지 않습니다.`);
+        }
+        insert.run(...columns.map(name => row[name]));
+      }
+      counts[table] = Number(database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count);
+      if (counts[table] !== tables[table].length) throw new Error(`${table}의 복구 개수가 백업과 일치하지 않습니다.`);
+    }
+    if (version < 11) {
+      database.exec(readFileSync(new URL('../drizzle/0016_link_contact_duties.sql', import.meta.url), 'utf8'));
+      counts.contact_duties = database.prepare('SELECT COUNT(*) AS count FROM contact_duties').get().count;
+    }
+    if (version < 19) {
+      database.exec(readFileSync(new URL('../drizzle/0025_link_contact_positions.sql', import.meta.url), 'utf8'));
+      counts.contact_positions = database.prepare('SELECT COUNT(*) AS count FROM contact_positions').get().count;
+    }
+    if (version < 20) {
+      database.exec(readFileSync(new URL('../drizzle/0027_link_catalog_classification_masters.sql', import.meta.url), 'utf8'));
+      counts.catalog_categories = database.prepare('SELECT COUNT(*) AS count FROM catalog_categories').get().count;
+      counts.catalog_units = database.prepare('SELECT COUNT(*) AS count FROM catalog_units').get().count;
+    }
+    if (database.prepare('PRAGMA foreign_key_check').get()) throw new Error('복구한 레코드의 연결을 확인해 주세요.');
+    database.exec('COMMIT');
+    return counts;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [source, destination] = process.argv.slice(2);
+  try {
+    if (!source || !destination) throw new Error('사용법: node scripts/restore.mjs <백업 JSON> <새 SQLite 파일>');
+    const backup = JSON.parse(readFileSync(source, 'utf8').replace(/^\uFEFF/, ''));
+    validatedTables(backup);
+    writeFileSync(destination, '', { flag: 'wx' });
+    const database = openLocalSqlite(destination);
+    try { console.log(JSON.stringify({ recoveredTables: restoreIntoEmptyDatabase(database, backup) }, null, 2)); }
+    finally { database.close(); }
+  } catch (error) {
+    console.error(error.code === 'EEXIST' ? '기존 파일을 보존했습니다. 새 복구 파일 이름을 지정해 주세요.' : error.message);
+    process.exitCode = 1;
+  }
+}

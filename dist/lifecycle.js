@@ -1,0 +1,582 @@
+'use strict';
+
+const workflowNames = { lead: '리드', account: '고객사', deal: '거래', ticket: '지원 티켓', contract: '계약' };
+const contractStates = ['준비', '유효', '종료'];
+const dueByToday = '오늘까지 처리';
+const renewalReview = '갱신 검토';
+const lifecycleListSettings = {
+  followups: { owner: null, status: '대기', statuses: ['대기', dueByToday, '오늘', '기한 경과', '완료', '취소'] },
+  contracts: { owner: '', status: '', statuses: [...contractStates, '시작 예정', renewalReview, '만료'] },
+};
+const followupHistoryLabels = { owner: '담당자', due: '기한', status: '상태' };
+const followupHistoryOptions = [{ value: '', label: '전체' },
+  ...Object.entries(followupHistoryLabels).map(([value, label]) => ({ value, label }))];
+const historyEventsByPanel = new WeakMap();
+let reportOwner = '';
+let reportMonth = '';
+
+const contractById = id => data.contracts.find(item => item.id === id);
+const workById = id => data.followups.find(item => item.id === id);
+const workflowTarget = (kind, id) => kind === 'contract' ? contractById(id) : getRecord(kind, id);
+const workflowTitle = item => item?.title || item?.name || '연결된 기록';
+
+function lifecycleListHref(route, owner, status) {
+  return `#${route}?${new URLSearchParams({ owner, status })}`;
+}
+
+function lifecycleListSelection(route) {
+  const settings = lifecycleListSettings[route];
+  const query = new URLSearchParams(location.hash.split('?', 2)[1]);
+  const status = query.get('status');
+  return {
+    owner: query.get('owner') ?? settings.owner ?? data.user.id,
+    status: status === '' || settings.statuses.includes(status) ? status : settings.status,
+  };
+}
+
+function lifecycleListOwner(name, owner, label) {
+  const available = owners();
+  if (owner && !available.some(item => item.value === owner)) available.push({ value: owner, label: ownerName(owner) });
+  return select(name, available, owner, `data-lifecycle-list-filter="owner" aria-label="${label}"`, '전체 담당자');
+}
+
+function matchingFollowups(owner, status, today) {
+  return byOwner(data.followups, owner).filter(item => {
+    if (status === dueByToday) return item.status === '대기' && item.due && item.due <= today;
+    return status ? item.status === status || taskLabel(item, today) === status : item.status !== '취소';
+  });
+}
+
+function matchingContracts(owner, status, today) {
+  return byOwner(data.contracts, owner).filter(item => !status || contractLabel(item, today) === status);
+}
+
+function dashboardWork(owner) {
+  const today = day();
+  const tasks = matchingFollowups(owner, dueByToday, today);
+  const contracts = matchingContracts(owner, renewalReview, today);
+  return `<nav class="work-digest" aria-label="영업 현황 바로가기">
+    <a class="metric work-digest-card" href="${escapeHtml(lifecycleListHref('followups', owner, dueByToday))}">
+      <span class="metric-icon" aria-hidden="true">☑</span>
+      <span class="work-digest-label">오늘까지 처리할 후속 업무</span>
+      <strong class="work-digest-value">${number.format(tasks.length)}건</strong>
+      <span class="work-digest-arrow" aria-hidden="true"></span>
+    </a>
+    <a class="metric work-digest-card" href="${escapeHtml(lifecycleListHref('contracts', owner, renewalReview))}">
+      <span class="metric-icon" aria-hidden="true">▧</span>
+      <span class="work-digest-label">갱신 검토 계약</span>
+      <strong class="work-digest-value">${number.format(contracts.length)}건</strong>
+      <span class="work-digest-arrow" aria-hidden="true"></span>
+    </a>
+    <a class="metric work-digest-card" href="#reports">
+      <span class="metric-icon" aria-hidden="true">◒</span>
+      <span class="work-digest-label">운영 리포트</span>
+      <span class="work-digest-note">전환·수주·응대 지표 보기</span>
+      <span class="work-digest-arrow" aria-hidden="true"></span>
+    </a>
+  </nav>`;
+}
+
+function taskLabel(item, today = day()) {
+  if (item.status !== '대기') return item.status;
+  if (item.due === today) return '오늘';
+  return item.due < today ? '기한 경과' : '대기';
+}
+
+function contractLabel(item, today = day()) {
+  if (item.status !== '유효') return item.status;
+  if (item.endsOn && item.endsOn < today) return '만료';
+  if (item.startsOn > today) return '시작 예정';
+  return item.renewalOn && item.renewalOn <= today ? renewalReview : '유효';
+}
+
+function workflowBadge(label) {
+  const tone = ['오늘', '갱신 검토'].includes(label) ? 'amber' : ['만료', '기한 경과'].includes(label) ? 'red'
+    : ['완료', '유효'].includes(label) ? 'success' : ['작성 중', '시작 예정'].includes(label) ? 'blue' : '';
+  return `<span class="badge ${tone}">${escapeHtml(label)}</span>`;
+}
+
+function followupHistory(task) {
+  const id = escapeHtml(task.id);
+  const filterControl = `data-followup-history-filter="${id}"`;
+  return `<details class="followup-history" data-followup-history="${id}">
+    <summary class="button" data-followup-history-control="${id}">변경 이력</summary>
+    <div class="followup-history-filters">
+      <label>변경 항목 ${select('changeType', followupHistoryOptions, '', filterControl)}</label>
+      <label>변경자 ${select('actor', [], '', `${filterControl} disabled`, '전체 변경자')}</label>
+      <fieldset class="followup-history-period">
+        <legend>조회 기간 · 한국 시간</legend>
+        <label>시작일 ${input('from', '', `type="date" ${filterControl}`)}</label>
+        <label>종료일 ${input('to', '', `type="date" ${filterControl}`)}</label>
+      </fieldset>
+    </div>
+    <div data-followup-history-results aria-live="polite"></div>
+  </details>`;
+}
+
+function readFollowupHistoryFilters(history) {
+  const filters = Object.fromEntries([...history.querySelectorAll('[data-followup-history-filter]')]
+    .map(control => [control.name, control.value]));
+  filters.actor = history.dataset.restoredActor ?? filters.actor;
+  return filters;
+}
+
+function openedFollowupHistories(container) {
+  return new Map([...container.querySelectorAll('[data-followup-history][open]')].map(history =>
+    [history.dataset.followupHistory, readFollowupHistoryFilters(history)]));
+}
+
+function restoreFollowupHistories(container, filters) {
+  if (!filters.size) return;
+  for (const history of container.querySelectorAll('[data-followup-history]')) {
+    const selection = filters.get(history.dataset.followupHistory);
+    if (!selection) continue;
+    for (const control of history.querySelectorAll('[data-followup-history-filter]')) {
+      if (control.name !== 'actor') control.value = selection[control.name];
+    }
+    history.dataset.restoredActor = selection.actor;
+    const group = history.parentElement.closest('details');
+    if (group) group.open = true;
+    history.open = true;
+  }
+}
+
+function historyActorOptions(events) {
+  const actors = new Map();
+  for (const event of events) {
+    if (!actors.has(event.actorId)) actors.set(event.actorId, event.actorName);
+  }
+  const byName = Map.groupBy(actors, ([, name]) => name);
+  return [...actors].sort(([idA, nameA], [idB, nameB]) => nameA.localeCompare(nameB, 'ko-KR') || idA.localeCompare(idB))
+    .map(([value, name]) => ({ value, label: byName.get(name).length > 1 ? `${name} (${value})` : name }));
+}
+
+function downloadXlsx(file, filename) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function filterFollowupHistory(events, { changeType, actor, from, to }) {
+  return events.flatMap(event => {
+    const changedOn = event.changedAt.slice(0, 10);
+    if ((actor && event.actorId !== actor) || (from && changedOn < from) || (to && changedOn > to)) return [];
+    const changes = Object.entries(followupHistoryLabels)
+      .filter(([field]) => (!changeType || field === changeType) && event[`${field}Before`] !== event[`${field}After`])
+      .map(([field, label]) => {
+        const suffix = field === 'owner' ? 'Name' : '';
+        return { field, label, before: event[`${field}Before${suffix}`], after: event[`${field}After${suffix}`] };
+      });
+    return changes.length ? [{ actorName: event.actorName, changedAt: event.changedAt, changes }] : [];
+  });
+}
+
+function downloadFollowupHistory(section, filters, entries) {
+  const id = section.dataset.followupHistory;
+  const task = workById(id);
+  const target = task && task.targetKind !== 'meeting' ? workflowTarget(task.targetKind, task.targetId) : null;
+  const accountId = task?.targetKind === 'account' ? task.targetId : target?.accountId || task?.accountId;
+  const customerName = account(accountId)?.name || target?.company || '고객사 미지정';
+  const actorLabel = section.querySelector('[name="actor"]').selectedOptions[0]?.label || '전체 변경자';
+  const rows = entries.flatMap(({ actorName, changedAt, changes }) => changes.map(({ field, label, before, after }) => [
+    actorName, xlsxDate(changedAt), label,
+    field === 'due' ? xlsxDate(before) || '—' : before,
+    field === 'due' ? xlsxDate(after) || '—' : after,
+  ]));
+  const file = makeXlsx([
+    {
+      name: '조회 정보', headers: ['항목', '내용'], widths: [30, 64], filter: false, wrap: [1],
+      rows: [
+        ['고객사명', customerName],
+        ['후속 업무명', task?.title || '—'],
+        ['변경 항목', followupHistoryLabels[filters.changeType] || '전체'],
+        ['변경자', actorLabel],
+        ['조회 시작일 (한국 시간)', xlsxDate(filters.from) || '제한 없음'],
+        ['조회 종료일 (한국 시간)', xlsxDate(filters.to) || '제한 없음'],
+      ],
+    },
+    {
+      name: '후속 업무 변경 이력', headers: ['변경자', '변경 시각 (한국 시간)', '변경 항목', '이전 값', '이후 값'],
+      widths: [28, 27, 15, 28, 28], rows,
+    },
+  ]);
+  downloadXlsx(file, `salesinfo-followup-history-${id}.xlsx`);
+}
+
+function renderFollowupHistory(section, events) {
+  const output = section.querySelector('[data-followup-history-results]');
+  const filters = readFollowupHistoryFilters(section);
+  if (filters.from && filters.to && filters.from > filters.to) {
+    output.innerHTML = '<p class="form-error">종료일은 시작일 이후로 선택해 주세요.</p>';
+    return;
+  }
+  if (!events.length) {
+    output.textContent = '이력 기능 적용 이후 기록된 변경이 없습니다.';
+    return;
+  }
+  const entries = filterFollowupHistory(events, filters);
+  if (!entries.length) {
+    output.textContent = '선택한 조건에 해당하는 변경 이력이 없습니다.';
+    return;
+  }
+  const items = entries.map(({ actorName, changedAt, changes }) => {
+    const date = `${fullDate(changedAt.slice(0, 10))} ${changedAt.slice(11)}`;
+    return `<li>
+      <div class="followup-history-meta"><strong>${escapeHtml(actorName)}</strong>
+        <time datetime="${escapeHtml(changedAt)}+09:00">${escapeHtml(date)}</time></div>
+      <dl>${changes.map(({ field, label, before, after }) => `<div><dt>${label}</dt>
+        <dd><span><small>이전</small> ${escapeHtml(field === 'due' ? fullDate(before) : before)}</span>
+        <span aria-hidden="true">→</span><strong><small>이후</small> ${escapeHtml(field === 'due' ? fullDate(after) : after)}</strong></dd></div>`).join('')}</dl>
+    </li>`;
+  });
+  output.innerHTML = `<div class="followup-history-toolbar">
+    <p class="followup-history-count">${entries.length}건</p>
+    <button type="button" class="button" data-followup-history-export>엑셀 내려받기</button>
+  </div><ol>${items.join('')}</ol>`;
+  output.querySelector('[data-followup-history-export]').addEventListener('click', () => {
+    downloadFollowupHistory(section, filters, entries);
+  });
+}
+
+document.addEventListener('toggle', async event => {
+  const section = event.target;
+  if (!section.open || !section.hasAttribute('data-followup-history')) return;
+  const output = section.querySelector('[data-followup-history-results]');
+  if (output.hasAttribute('aria-busy')) return;
+  const actorControl = section.querySelector('[name="actor"]');
+  output.setAttribute('aria-busy', 'true');
+  actorControl.disabled = true;
+  historyEventsByPanel.delete(section);
+  output.textContent = '변경 이력을 불러오는 중입니다.';
+  try {
+    const { events } = await api(`/api/followups/history?id=${encodeURIComponent(section.dataset.followupHistory)}`);
+    if (!section.isConnected) return;
+    actorControl.innerHTML = options(historyActorOptions(events), readFollowupHistoryFilters(section).actor, '전체 변경자');
+    delete section.dataset.restoredActor;
+    historyEventsByPanel.set(section, events);
+    renderFollowupHistory(section, events);
+  } catch (error) {
+    output.textContent = `${error.message} 이력을 닫았다가 다시 열어 주세요.`;
+  } finally {
+    actorControl.disabled = false;
+    output.removeAttribute('aria-busy');
+  }
+}, true);
+
+document.addEventListener('change', event => {
+  const control = event.target;
+  if (!control.hasAttribute('data-followup-history-filter')) return;
+  const section = control.closest('[data-followup-history]');
+  const events = historyEventsByPanel.get(section);
+  if (events) renderFollowupHistory(section, events);
+});
+
+function followupTargetTitle(item) {
+  return item.targetKind === 'meeting' ? `${shortDate(item.targetId)} 주간 영업회의`
+    : workflowTitle(workflowTarget(item.targetKind, item.targetId));
+}
+
+function followupTargetLink(item) {
+  return recordLink(item.targetKind === 'meeting' ? 'meeting-week' : item.targetKind, item.targetId, followupTargetTitle(item));
+}
+
+function followupsContent() {
+  const { owner, status } = lifecycleListSelection('followups');
+  const today = day();
+  const tasks = matchingFollowups(owner, status, today);
+  const columns = ['업무명', '연결 기록', '담당자', '기한', '상태'];
+  const rows = tasks.map(item => [recordLink('followup', item.id, item.title),
+    followupTargetLink(item), escapeHtml(ownerName(item.owner)), titleDate(item.due), workflowBadge(taskLabel(item, today))]);
+  return `<div class="view-top"><span class="muted">후속 업무 ${number.format(tasks.length)}건</span><div class="filters">
+    ${lifecycleListOwner('workOwner', owner, '업무 담당자')}
+    ${select('workFilter', lifecycleListSettings.followups.statuses, status, 'data-lifecycle-list-filter="status" aria-label="업무 상태"', '취소 제외 전체')}
+  </div></div>${table(columns, rows, '조건에 맞는 후속 업무가 없습니다.')}`;
+}
+
+function followupsPage() {
+  return heading('후속 업무', '담당자와 기한을 기준으로 다음 연락과 고객 후속 조치를 관리하세요.', action('new-followup', '+ 후속 업무 추가', 'primary')) +
+    `<section class="panel" data-live-followups>${followupsContent()}</section>`;
+}
+
+function recordFollowups(kind, item) {
+  const list = data.followups.filter(task => task.targetKind === kind && task.targetId === item.id);
+  if (!list.length && !canEdit(item)) return '';
+  const rows = list.map(task => [recordLink('followup', task.id, task.title), titleDate(task.due), workflowBadge(taskLabel(task))]);
+  return `<section class="section-stack"><h3 class="subhead">후속 업무 · ${list.length}건</h3>${rows.length ? table(['업무명', '기한', '상태'], rows) : ''}${canEdit(item) ? action('new-followup', '+ 후속 업무 추가', 'text', `${kind}|${item.id}`) : ''}</section>`;
+}
+
+function followupEditor(target = '', item = null, calendarDue = '') {
+  const meeting = item?.targetKind === 'meeting' || target.startsWith('meeting|');
+  const targets = meeting ? [] : Object.keys(workflowNames).flatMap(kind => {
+    const rows = kind === 'contract' ? data.contracts : data[recordTypes[kind].list];
+    return rows.filter(canEdit).map(row => ({ value: `${kind}|${row.id}`, label: `${workflowNames[kind]} · ${workflowTitle(row)}` }));
+  });
+  if (!meeting && !item && !targets.length) {
+    openDialog('연결할 기록이 필요합니다', '', `<p class="panel-caption">리드나 고객사를 등록한 뒤 후속 업무를 만들 수 있습니다.</p><div class="form-end">${action('new-lead', '리드 등록', 'primary')}</div>`);
+    return;
+  }
+  const automatic = Boolean(item?.originKey);
+  const owner = item?.owner || (!meeting && target ? workflowTarget(...target.split('|'))?.owner : data.user.id);
+  const fields = `<div class="form-grid">${[
+    item ? '' : meeting ? `<input type="hidden" name="target" value="${escapeHtml(target)}">`
+      : field('연결할 기록', select('target', targets, target, 'required', '기록 선택'), true),
+    field('업무명', input('title', item?.title, 'required maxlength="80"'), true),
+    field('업무 기한', input('due', item?.due || calendarDue || day(), `type="date" required${automatic ? ' readonly' : ''}`)),
+    automatic ? field('담당자', `<span>${escapeHtml(ownerName(owner))}</span>`) : ownerField(owner),
+    memo('업무 메모', 'note', item?.note),
+  ].join('')}</div>`;
+  const caption = automatic ? '담당자와 기한은 리드의 담당자와 다음 연락일을 따릅니다.' : calendarDue ? shortDate(calendarDue) : '';
+  openDialog(item ? '후속 업무 수정' : '후속 업무 추가', caption, workflowForm('followup', item ? 'update' : 'create', item, fields, '업무 저장'));
+  if (calendarDue && !item) dialog.querySelector('form').setAttribute('data-calendar-followup', '');
+}
+
+function showFollowup(id) {
+  const item = workById(id);
+  if (!item) return;
+  const editable = canEdit(item);
+  const linked = followupTargetLink(item);
+  const edit = editable && item.status === '대기' ? action('edit-followup', '업무 수정', '', id) : '';
+  const transition = editable ? workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
+  const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
+    ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
+  const label = item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
+  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${workflowBadge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section><div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
+}
+
+function ticketContractOptions(accountId) {
+  return data.contracts.filter(item => item.accountId === accountId).map(item => ({ value: item.id, label: `${item.title} · ${contractLabel(item)}` }));
+}
+
+function ticketContractField(accountId, id) {
+  return field('연결 계약', select('contractId', ticketContractOptions(accountId), id, 'data-ticket-contract', '연결 없음'));
+}
+
+function contractsPage() {
+  const { owner, status } = lifecycleListSelection('contracts');
+  const today = day();
+  const matches = matchingContracts(owner, status, today);
+  if (status === renewalReview) matches.sort((a, b) => a.renewalOn.localeCompare(b.renewalOn));
+  const rows = matches.map(item => [recordLink('contract', item.id, item.title), escapeHtml(customer(item.accountId)), workflowBadge(contractLabel(item, today)), krw(item.amount), escapeHtml(fullDate(item.endsOn)), escapeHtml(fullDate(item.renewalOn))]);
+  return heading('계약·갱신', '수주한 거래를 계약으로 등록하고 종료일과 갱신 검토일을 관리하세요.', action('new-contract', '+ 계약 등록', 'primary')) +
+    `<section class="panel"><div class="view-top"><span class="muted">계약 ${number.format(matches.length)}건</span><div class="filters">
+      ${lifecycleListOwner('contractOwner', owner, '계약 담당자')}
+      ${select('contractFilter', lifecycleListSettings.contracts.statuses, status, 'data-lifecycle-list-filter="status" aria-label="계약 상태"', '모든 상태')}
+    </div></div>${table(['계약명', '고객사', '상태', '계약 금액', '종료일', '갱신 검토일'], rows, '조건에 맞는 계약이 없습니다.')}</section>`;
+}
+
+function relatedContracts(kind, item) {
+  const records = data.contracts.filter(contract => (kind === 'deal' ? contract.dealId : contract.accountId) === item.id);
+  const canCreate = kind === 'deal' && item.stage === '수주' && canEdit(item);
+  if (!records.length && !canCreate) return '';
+  const rows = records.map(contract => [recordLink('contract', contract.id, contract.title), workflowBadge(contractLabel(contract)), escapeHtml(fullDate(contract.endsOn))]);
+  return `<section class="section-stack"><h3 class="subhead">계약 · ${records.length}건</h3>${rows.length ? table(['계약명', '상태', '종료일'], rows) : ''}${canCreate ? action('new-contract', '+ 계약 등록', 'text', item.id) : ''}</section>`;
+}
+
+function approvedQuotes(dealId) {
+  return data.quotes.filter(item => item.dealId === dealId && item.status === '승인').map(item => ({ value: item.id, label: `${item.title} · ${krw(item.total)}` }));
+}
+
+function refreshContractAmount(form) {
+  const deal = getRecord('deal', form.elements.dealId.value);
+  const quote = data.quotes.find(item => item.id === form.elements.quoteId.value);
+  form.querySelector('[data-contract-amount]').textContent = quote ? `계약 금액 ${krw(quote.total)} · 승인 견적 총액`
+    : deal ? `계약 금액 ${krw(deal.amount * 10000)} · 거래 금액` : '수주 거래를 선택하면 계약 금액이 표시됩니다.';
+}
+
+function contractEditor(item = null, dealId = '', quoteId = '') {
+  const deals = data.deals.filter(deal => deal.stage === '수주' && canEdit(deal));
+  if (!item && !deals.length) {
+    openDialog('수주한 거래가 필요합니다', '', '<p class="panel-caption">파이프라인에서 거래를 수주 상태로 저장하면 계약을 등록할 수 있습니다.</p><div class="form-end"><a class="button primary" href="#pipeline">파이프라인 보기</a></div>');
+    return;
+  }
+  const source = item ? getRecord('deal', item.dealId) : getRecord('deal', dealId);
+  const available = item ? [] : approvedQuotes(dealId);
+  const fields = `<div class="form-grid">${[
+    item ? '' : field('수주 거래', select('dealId', deals.map(deal => ({ value: deal.id, label: `${deal.name} · ${customer(deal.accountId)}` })), dealId, 'data-contract-deal required', '거래 선택'), true),
+    item ? '' : field('승인 견적', select('quoteId', available, quoteId || (available.length === 1 ? available[0].value : ''), 'data-contract-quote', '거래 금액 사용'), true),
+    item ? '' : '<output class="panel-caption full" data-contract-amount aria-live="polite"></output>',
+    field('계약명', input('title', item?.title || source?.name, 'required maxlength="80"')),
+    field('계약 번호', input('reference', item?.reference, 'maxlength="60"')),
+    field('시작일', input('startsOn', item?.startsOn || day(), 'type="date" required')),
+    field('종료일', input('endsOn', item?.endsOn, 'type="date"')),
+    field('갱신 검토일', input('renewalOn', item?.renewalOn, 'type="date"')),
+    field('계약 상태', select('status', contractStates, item?.status || '준비')),
+    ownerField(item?.owner || source?.owner), memo('계약 메모', 'note', item?.note),
+  ].join('')}</div>`;
+  openDialog(item ? '계약 수정' : '계약 등록', '종료일이 있고 갱신 검토일을 비워 두면 종료 30일 전이 설정됩니다.', workflowForm('contract', item ? 'update' : 'create', item, fields, '계약 저장'));
+  if (!item) refreshContractAmount(dialog.querySelector('[data-workflow="contract"]'));
+}
+
+function showContract(id) {
+  const item = contractById(id);
+  if (!item) return;
+  const relatedTickets = data.tickets.filter(ticket => ticket.contractId === id);
+  const rows = relatedTickets.map(ticket => [recordLink('ticket', ticket.id, ticket.title), badge(ticket.status), titleDate(ticket.due)]);
+  const log = data.activities.filter(activity => activity.recordId === id);
+  const closedAt = getRecord('deal', item.dealId)?.closedAt;
+  const details = facts([['시작일', fullDate(item.startsOn)], ['종료일', fullDate(item.endsOn)], ['갱신 검토일', fullDate(item.renewalOn)],
+    ['계약 금액', krw(item.amount)], ['담당자', ownerName(item.owner)], ['계약 메모', item.note]]);
+  openDialog(item.title, `${customer(item.accountId)} · ${item.reference || shortId(id)}`, `${workflowBadge(contractLabel(item))}<section class="section-stack">${details}</section><div class="form-end">${recordLink('deal', item.dealId, '수주 거래 보기')} ${item.quoteId ? recordLink('quote', item.quoteId, '승인 견적 보기') : ''} ${closedAt ? meetingWeekAction(closedAt) : ''} ${canEdit(item) ? action('edit-contract', '계약 수정', '', id) : ''}</div><section class="section-stack"><h3 class="subhead">지원 티켓 · ${rows.length}건</h3>${table(['문의 제목', '상태', '응대 기한'], rows)}</section>${recordFollowups('contract', item)}<section class="section-stack"><h3 class="subhead">계약 변경 이력</h3>${timeline(log)}</section>`);
+}
+
+function workflowForm(kind, action, item, content, label, buttonClass = 'button primary') {
+  return `<form data-workflow="${kind}" data-step="${action}" data-id="${item?.id || ''}" data-version="${item?.version || ''}">${content}<p class="form-error" role="alert"></p><div class="form-end"><button class="${buttonClass}" type="submit">${label}</button></div></form>`;
+}
+
+function handleLifecycleClick(command, id) {
+  switch (command) {
+    case 'new-followup': followupEditor(id); break;
+    case 'followup': showFollowup(id); break;
+    case 'edit-followup': followupEditor('', workById(id)); break;
+    case 'new-contract': contractEditor(null, id); break;
+    case 'contract': showContract(id); break;
+    case 'edit-contract': contractEditor(contractById(id)); break;
+    default: return false;
+  }
+  return true;
+}
+
+document.addEventListener('change', event => {
+  const control = event.target;
+  if (control.matches('form[data-form="new-ticket"] select[name="accountId"]')) {
+    control.form.querySelector('[data-ticket-contract]').innerHTML = options(ticketContractOptions(control.value), '', '연결 없음');
+    return;
+  }
+  if (control.hasAttribute('data-contract-deal')) {
+    const available = approvedQuotes(control.value);
+    control.form.querySelector('[data-contract-quote]').innerHTML = options(available, available.length === 1 ? available[0].value : '', '거래 금액 사용');
+    const deal = getRecord('deal', control.value);
+    if (deal) {
+      control.form.elements.owner.value = deal.owner;
+      if (!control.form.elements.title.value) control.form.elements.title.value = deal.name;
+    }
+    refreshContractAmount(control.form);
+    return;
+  }
+  if (control.hasAttribute('data-contract-quote')) {
+    refreshContractAmount(control.form);
+    return;
+  }
+  if (control.hasAttribute('data-lifecycle-list-filter')) {
+    const route = currentRoute();
+    const filter = control.dataset.lifecycleListFilter;
+    if (location.hash.includes('?')) {
+      const selection = { ...lifecycleListSelection(route), [filter]: control.value };
+      history.replaceState(history.state, '', lifecycleListHref(route, selection.owner, selection.status));
+    } else lifecycleListSettings[route][filter] = control.value;
+  } else if (control.hasAttribute('data-report-filter')) {
+    if (control.name === 'reportMonth') reportMonth = control.value;
+    else reportOwner = control.value;
+  } else return;
+  render();
+  main.querySelector(`[name="${control.name}"]`)?.focus();
+});
+
+document.addEventListener('submit', async event => {
+  const form = event.target;
+  const kind = form.dataset.workflow;
+  if (!kind) return;
+  event.preventDefault();
+  const submit = form.querySelector('[type="submit"]');
+  if (submit.disabled) return;
+  const errorSlot = form.querySelector('.form-error');
+  errorSlot.textContent = '';
+  const step = form.dataset.step;
+  const salesCard = form.closest('[data-sales-followup-panel]');
+  const salesPanel = salesCard?.dataset.salesFollowupPanel;
+  const workdayReopen = step === 'reopen' && form.closest('.workday-completed-actions');
+  if (salesPanel) salesCard.querySelector('[data-sales-followup-feedback]').textContent = '';
+  const finish = beginPendingAction(submit, workdayReopen ? '대기로 돌리는 중…' : salesPanel && step === 'complete' ? '완료 처리 중…' : '저장 중…');
+  let savedWithoutRefresh = false;
+  const values = Object.fromEntries(new FormData(form));
+  if (values.target) [values.targetKind, values.targetId] = values.target.split('|');
+  if (salesPanel && step === 'update') {
+    const item = workById(form.dataset.id);
+    values.title = item?.title;
+    values.note = item?.note;
+  }
+  try {
+    const endpoint = kind === 'contract' ? '/api/contracts' : '/api/followups';
+    const result = await api(endpoint, { action: step, id: form.dataset.id, version: Number(form.dataset.version), values });
+    if (form.hasAttribute('data-calendar-followup')) selectSavedCalendarFollowup(values.due, values.owner || workById(form.dataset.id)?.owner);
+    const message = kind === 'contract' ? '계약을 저장했습니다.' : ({
+      create: salesPanel ? '후속 업무를 등록했습니다.' : '후속 업무를 저장했습니다.',
+      update: salesPanel ? '후속 업무의 담당자와 기한을 저장했습니다.' : '후속 업무를 저장했습니다.',
+      reassign: '후속 업무 담당자를 저장했습니다.',
+      reschedule: `업무 기한을 ${shortDate(values.due)}로 변경했습니다.`,
+      complete: '후속 업무를 완료했습니다.',
+      reopen: salesPanel || workdayReopen ? '후속 업무를 다시 대기 상태로 돌렸습니다.' : '후속 업무를 다시 열었습니다.',
+      cancel: '후속 업무를 취소했습니다.',
+    })[step] || '후속 업무를 저장했습니다.';
+    const refreshed = await refreshWorkspace();
+    if (salesPanel) {
+      savedWithoutRefresh = !refreshed;
+      salesFollowupFeedback(salesPanel, refreshed ? message : `${message} 새로고침하면 최신 상태를 확인할 수 있습니다.`, 'success', result.id);
+    } else if (step === 'reassign') {
+      if (form.isConnected && dialog.open) dialog.close();
+      notify(refreshed ? message : `${message} 새로고침하면 최신 상태를 확인할 수 있습니다.`, 'success', feedback);
+    } else {
+      if (workdayReopen) {
+        savedWithoutRefresh = !refreshed;
+        if (refreshed && currentRoute() === 'workday') {
+          main.querySelector('#workday-completed-title, #workday-selected-title')?.focus({ preventScroll: true });
+        }
+      }
+      showDialogSave(form, refreshed, () => (kind === 'contract' ? showContract : showFollowup)(result.id), message);
+    }
+  } catch (error) {
+    if (salesPanel && error.status === 409) {
+      await refreshWorkspace();
+      salesFollowupFeedback(salesPanel, error.message, 'error');
+    } else if (workdayReopen && error.status === 409) {
+      await refreshWorkspace();
+      notify(error.message, 'error', feedback);
+    } else showActionError(errorSlot, error);
+  } finally {
+    finish();
+    if (savedWithoutRefresh) submit.disabled = true;
+  }
+});
+
+function ratio(part, whole) { return whole ? `${(part * 100 / whole).toFixed(1)}%` : '—'; }
+
+function reportCounts(month, owner) {
+  const leads = byOwner(data.leads, owner).filter(item => item.date.startsWith(month));
+  const closed = byOwner(data.deals, owner).filter(item => item.closedAt?.startsWith(month) && ['수주', '실주'].includes(item.stage));
+  const won = closed.filter(item => item.stage === '수주');
+  const tickets = byOwner(data.tickets, owner).filter(item => item.createdAt.startsWith(month));
+  const responded = tickets.filter(item => item.firstResponseAt);
+  const unrespondedLate = tickets.filter(item => !item.firstResponseAt && item.due <= now());
+  const onTime = responded.filter(item => item.firstResponseAt.slice(0, 16) <= (item.firstResponseDue || item.due));
+  return { leads: leads.length, converted: leads.filter(item => item.dealId).length, closed: closed.length, won: won.length, revenue: total(won),
+    tickets: tickets.length, responded: responded.length, breaches: responded.length - onTime.length + unrespondedLate.length, onTime: onTime.length, measured: responded.length + unrespondedLate.length };
+}
+
+function reportsPage() {
+  const month = reportMonth || day().slice(0, 7);
+  const report = reportCounts(month, reportOwner);
+  const controls = `<input class="select month-input" type="month" name="reportMonth" value="${escapeHtml(month)}" data-report-filter aria-label="보고 월">${select('reportOwner', owners(), reportOwner, 'data-report-filter aria-label="보고 담당자"', '전체 담당자')}`;
+  const rows = data.members.filter(item => !reportOwner || item.id === reportOwner).map(item => {
+    const r = reportCounts(month, item.id);
+    return [escapeHtml(item.name), `${r.leads}건`, ratio(r.converted, r.leads), `${r.won} / ${r.closed}`, money(r.revenue), `${r.tickets}건`, `${r.breaches}건`, ratio(r.onTime, r.measured)];
+  });
+  return heading('운영 리포트', '월과 담당자를 선택해 영업 전환과 고객 응대 품질을 확인하세요.', controls) + `<section class="metrics" aria-label="월간 운영 지표">
+    ${metric('리드 전환율', ratio(report.converted, report.leads), `접수 ${report.leads}건 중 전환 ${report.converted}건`, '◎', true)}
+    ${metric('수주율', ratio(report.won, report.closed), `종료 ${report.closed}건 중 수주 ${report.won}건`, '◧')}
+    ${metric('월간 수주액', money(report.revenue), '해당 월에 수주한 거래 금액', '⊕')}
+    ${metric('첫 응대 기한 준수율', ratio(report.onTime, report.measured), `판정 대상 ${report.measured}건 · 지연 ${report.breaches}건`, '◇')}</section>
+    <section class="panel">${panelHead('담당자별 지표', '영업과 지원 기록을 같은 기간으로 확인합니다.')}${table(['담당자', '리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'], rows)}</section>
+    <details class="feature report-help"><summary>지표 집계 기준</summary><div class="feature-sources report-notes"><p>리드 전환율은 선택 월에 접수된 리드 중 현재 거래로 전환된 비율입니다. 수주율은 선택 월에 수주 또는 실주로 종료된 거래를 기준으로 계산합니다.</p><p>첫 응대 기한은 응대 시점에 기록된 기한으로 판정합니다. 기존 기록에 당시 기한이 없으면 현재 저장된 기한을 사용합니다. 선택 월에 접수된 티켓 중 최초 응대가 기록됐거나 기한이 지난 티켓을 집계합니다.</p></div></details>`;
+}
+
+function benchmarkPanel() {
+  const cases = [
+    ['메쉬코리아', '영업 단계별 확인 항목과 진행 지침을 관리하고, 대시보드로 거래 계획과 실적을 확인합니다.', '담당자·기한·완료 상태를 가진 후속 업무와 신규 웹 문의의 첫 연락 업무를 추가했습니다.', 'meshkorea'],
+    ['패스트파이브', '고객 문의를 받을 때 기존 상담과 계약 현황을 같은 시스템에서 조회합니다.', '수주 거래에 계약과 갱신일을 등록하고, 고객사와 티켓에서 해당 계약을 열 수 있습니다.', 'fastfive'],
+    ['티오더', '영업·설치·서비스를 연결하고 상담 이력과 응대 품질을 지표로 관리합니다.', '월별 리드 전환율, 수주율·수주액, 첫 응대 기한 준수율을 담당자별로 확인할 수 있습니다.', 'torder'],
+  ];
+  return `<section class="panel benchmark-panel">${panelHead('실제 도입 사례와 운영 보완', '2026년 12월 13일 기준 Salesforce가 공개한 고객 사례의 업무 범위입니다.')}${table(['기업', '공개 구축 사례', 'salesINFO 반영'], cases.map(([name, evidence, improvement, slug]) => [`<a class="source-link" href="https://www.salesforce.com/kr/customer-stories/${slug}/" target="_blank" rel="noopener noreferrer">${name} 사례</a>`, escapeHtml(evidence), escapeHtml(improvement)]))}<p class="panel-caption benchmark-caption">추가 비교 범위에는 채널별 자동 수집, 현장 배차, 외부 시스템 연동, 조직별 세부 권한이 포함됩니다.</p></section>`;
+}

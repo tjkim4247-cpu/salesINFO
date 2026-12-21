@@ -1,0 +1,14 @@
+CREATE TABLE catalog_items (
+  id TEXT PRIMARY KEY NOT NULL,
+  code TEXT NOT NULL,
+  codeKey TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '',
+  unit TEXT NOT NULL,
+  unitPrice INTEGER NOT NULL CHECK (unitPrice BETWEEN 0 AND 100000000),
+  description TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  version INTEGER NOT NULL DEFAULT 1,
+  createdAt TEXT NOT NULL,
+  updatedAt TEXT NOT NULL
+);

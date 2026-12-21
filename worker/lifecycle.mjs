@@ -1,0 +1,276 @@
+const contractStatuses = ['준비', '유효', '종료'];
+const followupTargets = ['lead', 'account', 'deal', 'ticket', 'contract'];
+
+function dayOffset(day, count) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + count);
+  return date.toISOString().slice(0, 10);
+}
+
+function nextWeekday(day) {
+  let next = dayOffset(day, 1);
+  while ([0, 6].includes(new Date(`${next}T00:00:00Z`).getUTCDay())) next = dayOffset(next, 1);
+  return next;
+}
+
+function initialContactTask(db, lead) {
+  return insert(db, 'followups', {
+    id: idFor('W'), targetKind: 'lead', targetId: lead.id, owner: lead.owner, title: '웹 문의 첫 연락',
+    due: lead.followUp, note: '', status: '대기', originKey: `intake:${lead.id}`, createdAt: lead.date,
+  });
+}
+
+const followupHistoryTable = meeting => meeting ? 'meeting_followup_history' : 'followup_history';
+
+function followupHistoryEntry(db, user, stamp, where, params, updates, meeting = false) {
+  return statement(db, `WITH updated AS (
+      SELECT id, version + 1 AS version, owner AS ownerBefore, COALESCE(?, owner) AS ownerAfter,
+        due AS dueBefore, COALESCE(?, due) AS dueAfter, status AS statusBefore, COALESCE(?, status) AS statusAfter
+      FROM ${meeting ? 'weekly_meeting_actions' : 'followups'} WHERE ${where}
+    )
+    INSERT INTO ${followupHistoryTable(meeting)} (followupId, version, actorId, actorName, changedAt, ownerBefore, ownerAfter,
+      ownerBeforeName, ownerAfterName, dueBefore, dueAfter, statusBefore, statusAfter)
+    SELECT updated.id, updated.version, ?, ?, ?, ownerBefore, ownerAfter,
+      COALESCE(previousOwner.name, ownerBefore), COALESCE(nextOwner.name, ownerAfter),
+      dueBefore, dueAfter, statusBefore, statusAfter
+    FROM updated
+    LEFT JOIN members AS previousOwner ON previousOwner.id = ownerBefore
+    LEFT JOIN members AS nextOwner ON nextOwner.id = ownerAfter
+    WHERE ownerBefore <> ownerAfter OR dueBefore <> dueAfter OR statusBefore <> statusAfter`,
+  [updates.owner ?? null, updates.due ?? null, updates.status ?? null, ...params, user.id, user.name, stamp]);
+}
+
+function syncIntakeFollowup(db, user, lead, version, stamp) {
+  const where = `originKey = ? AND status = '대기' AND (owner <> ? OR (? <> '' AND due <> ?))
+    AND EXISTS (SELECT 1 FROM leads WHERE id = ? AND version = ? AND owner = ? AND followUp = ?)`;
+  const params = [`intake:${lead.id}`, lead.owner, lead.followUp, lead.followUp, lead.id, version, lead.owner, lead.followUp];
+  return [
+    followupHistoryEntry(db, user, stamp, where, params, { owner: lead.owner, due: lead.followUp || null }),
+    statement(db, `UPDATE followups SET owner = ?, due = COALESCE(NULLIF(?, ''), due), version = version + 1
+      WHERE ${where}`, [lead.owner, lead.followUp, ...params]),
+  ];
+}
+
+const meetingActionFields = `id, weekStart AS targetId, 'meeting' AS targetKind, NULL AS accountId,
+  owner, title, due, note, status, completedAt, NULL AS originKey, version, createdAt`;
+const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, title, due, note, status, completedAt, originKey, version, createdAt
+  FROM followups UNION ALL SELECT ${meetingActionFields} FROM weekly_meeting_actions ORDER BY due, createdAt, id`;
+// Record changes append to history. Meeting actions carry their own versions.
+const followupRevisionSql = `SELECT (SELECT COALESCE(MAX(rowid), 0) FROM followups) || ':' ||
+  (SELECT COALESCE(MAX(rowid), 0) FROM followup_history) || ':' ||
+  (SELECT COALESCE(SUM(version), 0) FROM weekly_meeting_actions) AS revision`;
+const isMeetingAction = id => typeof id === 'string' && /^MW-[0-9A-F]{32}$/.test(id);
+
+async function workflowRecord(db, kind, id) {
+  if (kind === 'followup' && isMeetingAction(id)) {
+    const item = await statement(db, `SELECT ${meetingActionFields} FROM weekly_meeting_actions WHERE id = ?`, [id]).first();
+    if (!item) fail(404, '기록을 찾을 수 없습니다.');
+    return item;
+  }
+  const table = kind === 'contract' ? 'contracts' : 'followups';
+  const prefix = kind === 'contract' ? 'C' : 'W';
+  if (typeof id !== 'string' || !new RegExp(`^${prefix}-[0-9A-F]{32}$`).test(id)) fail(404, '기록을 찾을 수 없습니다.');
+  const row = await statement(db, `SELECT * FROM ${table} WHERE id = ?`, [id]).first();
+  if (!row) fail(404, '기록을 찾을 수 없습니다.');
+  return row;
+}
+
+async function checkTicketContract(db, accountId, contractId) {
+  const contract = await workflowRecord(db, 'contract', contractId);
+  if (contract.accountId !== accountId) fail(422, '선택한 고객사의 계약을 연결해 주세요.');
+}
+
+async function updateWorkflow(db, user, table, kind, item, updates, label, activityType = '업무 변경', stamp = time()) {
+  const auditTarget = kind === 'followup' ? { ...item, id: item.targetId } : item;
+  const where = 'id = ? AND version = ?';
+  const params = [item.id, item.version];
+  const history = kind === 'followup' ? [followupHistoryEntry(db, user, stamp, where, params, updates, item.targetKind === 'meeting')] : [];
+  const results = await db.batch([
+    ...history,
+    statement(db, `UPDATE ${table} SET ${Object.keys(updates).map(key => `${key} = ?`).join(', ')}, version = version + 1 WHERE ${where}`, [...Object.values(updates), ...params]),
+    logEntry(db, user, { ...auditTarget, ...updates }, kind === 'followup' ? item.targetKind : kind, activityType, label, stamp, true),
+  ]);
+  if (results[history.length].meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 기록을 다시 열어 주세요.');
+  return item.id;
+}
+
+function contractFields(values) {
+  const startsOn = calendarDate(values, 'startsOn', '계약 시작일', true);
+  const endsOn = calendarDate(values, 'endsOn', '계약 종료일');
+  let renewalOn = calendarDate(values, 'renewalOn', '갱신 검토일');
+  if (endsOn && endsOn < startsOn) fail(422, '종료일은 시작일 이후로 입력해 주세요.');
+  if (renewalOn && (renewalOn < startsOn || (endsOn && renewalOn > endsOn))) fail(422, '갱신 검토일은 계약 기간 안에서 선택해 주세요.');
+  if (endsOn && !renewalOn) renewalOn = [startsOn, dayOffset(endsOn, -30)].sort().at(-1);
+  return {
+    title: field(values, 'title', '계약명', 80, true), reference: field(values, 'reference', '계약 번호', 60), startsOn, endsOn, renewalOn,
+    status: choice(values, 'status', '계약 상태', contractStatuses), note: field(values, 'note', '계약 메모', 1000),
+  };
+}
+
+async function handleContract(db, user, payload) {
+  const { action, id, version, values } = payload;
+  const fields = contractFields(values);
+  if (action === 'create') {
+    const deal = await record(db, 'deal', values.dealId);
+    checkEditor(user, deal);
+    if (deal.stage !== '수주') fail(422, '수주한 거래에서 계약을 등록할 수 있습니다.');
+    const quote = values.quoteId ? await findQuote(db, values.quoteId) : null;
+    if (quote && (quote.dealId !== deal.id || quote.status !== '승인')) fail(422, '같은 거래의 승인된 견적을 선택해 주세요.');
+    const item = {
+      ...fields, id: idFor('C'), dealId: deal.id, accountId: deal.accountId, quoteId: quote?.id || null, amount: quote?.total ?? deal.amount * 10000,
+      owner: await ownerFor(db, user, values.owner || deal.owner), createdAt: time(),
+    };
+    await db.batch([
+      insert(db, 'contracts', item),
+      logEntry(db, user, item, 'contract', '계약 등록', `${item.title} 계약을 등록했습니다.`, item.createdAt),
+    ]);
+    return item.id;
+  }
+  if (action !== 'update') fail(400, '계약 작업을 확인해 주세요.');
+  const old = await workflowRecord(db, 'contract', id);
+  checkEditor(user, old);
+  requireVersion(old, version);
+  const owner = await ownerFor(db, user, values.owner || old.owner);
+  const label = old.status === fields.status ? `${fields.title} 계약 정보를 수정했습니다.` : `계약 상태를 ${old.status} → ${fields.status}(으)로 변경했습니다.`;
+  return updateWorkflow(db, user, 'contracts', 'contract', old, { ...fields, owner }, label);
+}
+
+async function targetRecord(db, kind, id) {
+  if (!followupTargets.includes(kind)) fail(422, '연결할 기록 유형을 선택해 주세요.');
+  return kind === 'contract' ? workflowRecord(db, kind, id) : record(db, kind, id);
+}
+
+function followupFields(values) {
+  return { title: field(values, 'title', '업무명', 80, true), due: calendarDate(values, 'due', '업무 기한', true), note: field(values, 'note', '업무 메모', 1000) };
+}
+
+async function updateIntakeFollowup(db, user, item, updates, label) {
+  const lead = await record(db, 'lead', item.targetId);
+  checkEditor(user, lead);
+  if (lead.dealId) fail(409, '전환된 리드의 웹 문의 업무는 거래에서 관리해 주세요.');
+  const taskField = 'due' in updates ? 'due' : 'owner';
+  const leadField = taskField === 'due' ? 'followUp' : 'owner';
+  const value = updates[taskField];
+  const stamp = time();
+  const where = `id = ? AND version = ? AND EXISTS (
+    SELECT 1 FROM leads WHERE id = ? AND version = ? AND COALESCE(dealId, '') = ''
+  )`;
+  const params = [item.id, item.version, lead.id, lead.version];
+  const [, saved] = await db.batch([
+    followupHistoryEntry(db, user, stamp, where, params, updates),
+    statement(db, `UPDATE followups SET ${taskField} = ?, version = version + 1 WHERE ${where}`, [value, ...params]),
+    statement(db, `UPDATE leads SET ${leadField} = ?, version = version + 1 WHERE id = ? AND changes() = 1`, [value, lead.id]),
+    logEntry(db, user, lead, 'lead', '업무 변경', label, stamp, true),
+  ]);
+  if (saved.meta.changes !== 1) fail(409, '업무 또는 리드가 먼저 변경됐습니다. 최신 기록을 다시 열어 주세요.');
+  return item.id;
+}
+
+async function handleFollowup(db, user, payload) {
+  const { action, id, version, values } = payload;
+  if (action === 'create') {
+    const targetKind = values.targetKind;
+    if (targetKind === 'meeting') {
+      const weekStart = meetingWeek(values.targetId);
+      const item = { ...followupFields(values), id: idFor('MW'), weekStart,
+        owner: await ownerFor(db, user, values.owner), createdAt: time(), status: '대기' };
+      await db.batch([
+        insert(db, 'weekly_meeting_actions', item),
+        logEntry(db, user, { id: weekStart }, 'meeting', '후속 업무', `${item.title} 업무를 등록했습니다.`, item.createdAt),
+      ]);
+      return item.id;
+    }
+    const target = await targetRecord(db, targetKind, values.targetId);
+    checkEditor(user, target);
+    const item = {
+      ...followupFields(values), id: idFor('W'), targetKind, targetId: target.id, accountId: targetKind === 'account' ? target.id : (target.accountId || null),
+      owner: await ownerFor(db, user, values.owner || target.owner), createdAt: time(), status: '대기',
+    };
+    await db.batch([
+      insert(db, 'followups', item),
+      logEntry(db, user, { ...item, id: target.id }, targetKind, '후속 업무', `${item.title} 업무를 등록했습니다.`, item.createdAt),
+    ]);
+    return item.id;
+  }
+  const item = await workflowRecord(db, 'followup', id);
+  checkEditor(user, item);
+  requireVersion(item, version);
+  const meeting = item.targetKind === 'meeting';
+  const table = meeting ? 'weekly_meeting_actions' : 'followups';
+  if (action === 'reassign' && item.status === '대기') {
+    if (!teamEditor(user)) fail(403, '담당자 변경에는 영업관리자 권한이 필요합니다.');
+    const owner = await ownerFor(db, user, field(values, 'owner', '담당자', 256, true));
+    if (owner === item.owner) return item.id;
+    const label = `${item.title} 담당자를 변경했습니다.`;
+    if (item.originKey) return updateIntakeFollowup(db, user, item, { owner }, label);
+    return updateWorkflow(db, user, table, 'followup', item, { owner }, label);
+  }
+  if (action === 'reschedule' && item.status === '대기') {
+    const due = calendarDate(values, 'due', '업무 기한', true);
+    if (due === item.due) return item.id;
+    const label = `${item.title} 기한을 ${item.due}에서 ${due}로 변경했습니다.`;
+    if (item.originKey) return updateIntakeFollowup(db, user, item, { due }, label);
+    return updateWorkflow(db, user, table, 'followup', item, { due }, label);
+  }
+  if (action === 'update' && item.status === '대기') {
+    const fields = followupFields(values);
+    if (item.originKey && fields.due !== item.due) fail(422, '웹 문의 후속 기한은 연결된 리드의 다음 연락일에서 변경해 주세요.');
+    const owner = item.originKey ? item.owner : await ownerFor(db, user, values.owner || item.owner);
+    return updateWorkflow(db, user, table, 'followup', item, { ...fields, owner }, '후속 업무 정보를 수정했습니다.');
+  }
+  const complete = action === 'complete' && item.status === '대기';
+  const reopen = action === 'reopen' && item.status !== '대기';
+  const cancel = meeting && action === 'cancel' && item.status === '대기';
+  if (!complete && !reopen && !cancel) fail(409, '현재 상태에서는 해당 업무를 처리할 수 없습니다.');
+  const stamp = time();
+  const status = complete ? '완료' : cancel ? '취소' : '대기';
+  if (!meeting) await targetRecord(db, item.targetKind, item.targetId);
+  return updateWorkflow(db, user, table, 'followup', item, { status, completedAt: complete ? stamp : null },
+    `${item.title} · ${reopen ? '다시 열기' : status}`, '후속 업무', stamp);
+}
+
+async function lifecycleSnapshot(db) {
+  const [contracts, followups, revisions] = await db.batch([
+    db.prepare('SELECT * FROM contracts ORDER BY startsOn DESC, id'),
+    db.prepare(followupRowsSql),
+    db.prepare(followupRevisionSql),
+  ]);
+  return { contracts: contracts.results, followups: followups.results, followupRevision: revisions.results[0].revision };
+}
+
+async function syncFollowups(db, user, knownRevision) {
+  const { revision } = await db.prepare(followupRevisionSql).first();
+  const viewer = { id: user.id, role: user.role };
+  if (knownRevision === revision) return json({ revision, viewer });
+  const [followups, revisions, intakeLeads] = await db.batch([
+    db.prepare(followupRowsSql),
+    db.prepare(followupRevisionSql),
+    db.prepare(`SELECT ${leadWorkspaceFields} FROM leads WHERE id IN (
+      SELECT targetId FROM followups WHERE targetKind = 'lead' AND originKey IS NOT NULL
+    )`),
+  ]);
+  return json({ revision: revisions.results[0].revision, viewer, followups: followups.results, intakeLeads: intakeLeads.results });
+}
+
+async function lifecycleApi(request, url, env) {
+  const contracts = url.pathname === '/api/contracts';
+  const history = url.pathname === '/api/followups/history';
+  const sync = url.pathname === '/api/followups/sync';
+  if (!contracts && !history && !sync && url.pathname !== '/api/followups') return null;
+  if (request.method !== (history || sync ? 'GET' : 'POST')) fail(405, '요청 방식을 확인해 주세요.');
+  if (!env.DB) fail(503, 'CRM 저장소를 연결하는 중입니다.');
+  const { user } = await authenticatedActor(request, env);
+  if (sync) return syncFollowups(env.DB, user, url.searchParams.get('revision'));
+  if (history) {
+    const id = url.searchParams.get('id');
+    const task = await workflowRecord(env.DB, 'followup', id);
+    const { results } = await statement(env.DB, `SELECT version, actorId, actorName, changedAt, ownerBefore, ownerAfter,
+      ownerBeforeName, ownerAfterName, dueBefore, dueAfter, statusBefore, statusAfter
+      FROM ${followupHistoryTable(task.targetKind === 'meeting')} WHERE followupId = ? ORDER BY version DESC`, [id]).run();
+    return json({ events: results });
+  }
+  const data = await readRequest(request, url.origin);
+  if (!data.values || typeof data.values !== 'object' || Array.isArray(data.values)) fail(422, '입력값을 확인해 주세요.');
+  const id = await (contracts ? handleContract : handleFollowup)(env.DB, user, data);
+  return json({ id }, data.action === 'create' ? 201 : 200);
+}

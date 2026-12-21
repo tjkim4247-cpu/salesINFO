@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eff4fc">
+  <meta name="description" content="고객, 영업 파이프라인과 지원 티켓을 연결하는 salesINFO CRM">
+  <title>salesINFO | 영업 워크스페이스</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="data.js" defer></script>
+  <script src="operations.js" defer></script>
+  <script src="xlsx.js" defer></script>
+  <script src="lifecycle.js" defer></script>
+  <script src="admin.js" defer></script>
+  <script src="meetings.js" defer></script>
+  <script src="staff.js" defer></script>
+  <script src="email-auth.js" defer></script>
+  <script src="enrollment.js" defer></script>
+  <script src="workday.js" defer></script>
+  <script src="workspace-tabs.js" defer></script>
+  <script src="sales-progress.js" defer></script>
+  <script src="business-flows.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main-content">본문으로 건너뛰기</a>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" data-workspace-home href="#overview" aria-label="영업 현황으로 이동" title="영업 현황으로 이동"><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark">sales<span class="brand-accent">INFO</span></span></a>
+      <nav class="sidebar-groups" aria-label="업무 메뉴">
+        <details class="nav-group" data-nav-group="workspace" open>
+          <summary class="nav-label"><h2>워크스페이스</h2></summary>
+          <a href="#workspace-flow" aria-label="워크스페이스 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
+          <a href="#overview"><span aria-hidden="true">◫</span>영업 현황</a>
+          <a href="#workday"><span aria-hidden="true">☷</span>오늘 할 일</a>
+          <a href="#weekly"><span aria-hidden="true">▦</span>주간 영업회의</a>
+          <a href="#followups"><span aria-hidden="true">☑</span>후속 업무</a>
+        </details>
+        <details class="nav-group" data-nav-group="sales" open>
+          <summary class="nav-label"><h2>영업</h2></summary>
+          <a href="#sales-flow" aria-label="영업 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
+          <a href="#leads"><span aria-hidden="true">◎</span>리드</a>
+          <a href="#intake"><span aria-hidden="true">⊕</span>웹 문의</a>
+          <a href="#accounts"><span aria-hidden="true">▥</span>고객사</a>
+          <a href="#pipeline"><span aria-hidden="true">◧</span>파이프라인</a>
+          <a href="#quotes"><span aria-hidden="true">▤</span>견적·승인</a>
+          <a href="#contracts"><span aria-hidden="true">▧</span>계약·갱신</a>
+        </details>
+        <details class="nav-group" data-nav-group="operations" open>
+          <summary class="nav-label"><h2>서비스·운영</h2></summary>
+          <a href="#operations-flow" aria-label="서비스·운영 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
+          <a href="#tickets"><span aria-hidden="true">◇</span>지원 티켓</a>
+          <a href="#activities"><span aria-hidden="true">◷</span>활동</a>
+          <a href="#reports"><span aria-hidden="true">◒</span>운영 리포트</a>
+          <a href="#admin" data-admin-only hidden><span aria-hidden="true">⚙</span>운영 관리</a>
+          <a href="#staff" data-admin-only hidden><span class="nav-person" aria-hidden="true"></span>사용자 관리</a>
+        </details>
+        <details class="nav-group" data-nav-group="reference" data-admin-only open hidden>
+          <summary class="nav-label"><h2>기준정보</h2></summary>
+          <a href="#reference-flow" aria-label="기준정보 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
+          <a href="#catalog-items"><span aria-hidden="true">▣</span>품목 마스터</a>
+          <a href="#catalog-categories"><span aria-hidden="true">▦</span>품목 분류 마스터</a>
+          <a href="#catalog-units"><span aria-hidden="true">◩</span>판매 단위 마스터</a>
+          <a href="#catalog-prices"><span aria-hidden="true">₩</span>단가 관리</a>
+          <a href="#catalog-history"><span aria-hidden="true">◷</span>전체 품목 변경 이력</a>
+          <a href="#contact-duties"><span aria-hidden="true">☷</span>담당 업무 마스터</a>
+          <a href="#contact-positions"><span class="nav-person" aria-hidden="true"></span>직책 마스터</a>
+          <a href="#quote-email-templates"><span aria-hidden="true">✉</span>견적 이메일 템플릿</a>
+          <a href="#inquiry-routing"><span aria-hidden="true">⇄</span>웹 문의 배정 규칙</a>
+        </details>
+        <details class="nav-group" data-nav-group="design" open>
+          <summary class="nav-label"><h2>설계 자료</h2></summary>
+          <a href="#design-flow" aria-label="설계 자료 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
+          <a href="#analysis"><span aria-hidden="true">≣</span>Salesforce 기능 분석</a>
+        </details>
+      </nav>
+      <nav class="sidebar-rail" aria-label="업무 메뉴 아이콘"></nav>
+      <div class="sidebar-foot" id="profile" aria-live="polite"></div>
+    </aside>
+    <div class="work-area">
+      <header class="workspace-header">
+        <div class="topbar">
+          <button class="icon-button menu-toggle" data-action="menu" aria-label="메뉴 열기" aria-controls="sidebar" aria-expanded="false">☰</button>
+          <a class="mobile-home-link" data-workspace-home href="#overview" aria-label="영업 현황으로 이동" title="영업 현황으로 이동"><span class="brand-mark" aria-hidden="true"></span></a>
+          <button type="button" class="icon-button desktop-sidebar-toggle" aria-label="왼쪽 메뉴 접기" title="왼쪽 메뉴 접기" aria-controls="sidebar" aria-expanded="true"><span class="sidebar-toggle-icon" aria-hidden="true"></span></button>
+          <div class="breadcrumb"><span id="crumb-group">워크스페이스</span><span aria-hidden="true">/</span><strong id="crumb">영업 현황</strong></div>
+          <button class="search-button" data-action="search" aria-label="통합 검색"><span class="magnifier" aria-hidden="true"></span><span>통합 검색</span><kbd>Ctrl K</kbd></button>
+          <a class="button alert-link" href="#alerts" aria-label="응답 기한 알림"><span class="alert-icon" aria-hidden="true"></span><span class="alert-link-label">알림</span><span class="alert-count" id="alert-count" hidden></span></a>
+          <button class="icon-button refresh-button" data-action="refresh" title="서버에서 새로고침" aria-label="서버에서 새로고침">⟳</button>
+        </div>
+        <nav id="workspace-menu-tabs" class="workspace-menu-tabs" aria-label="열린 메뉴" hidden>
+          <div class="workspace-menu-scroll"></div>
+        </nav>
+      </header>
+      <main id="main-content" tabindex="-1"></main>
+    </div>
+  </div>
+  <dialog id="record-dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="feedback" class="toast" role="status" aria-live="polite"></div>
+  <noscript>salesINFO를 사용하려면 브라우저에서 JavaScript를 켜 주세요.</noscript>
+</body>
+</html>
