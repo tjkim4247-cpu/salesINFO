@@ -82,6 +82,14 @@ node scripts/check.mjs
 
 인증과 수정 권한, 문의 재시도와 자동 배정, 견적 계산과 승인, 티켓 알림 중복 방지, 핵심 CRM 저장을 확인합니다. 배포용 서버는 Sites 로그인과 D1의 `DB` 바인딩을 사용합니다. 운영 스키마는 `drizzle/`의 순서대로 적용됩니다.
 
+### Cloudflare Pages 비공개 시안
+
+Pages에서 GitHub 저장소의 `main`을 선택합니다. 빌드 명령은 `npm run build:pages`, 출력 디렉터리는 `pages-dist`입니다. 프로젝트에 시연용 D1을 `DB`로 바인딩하고, 빈 DB에 `drizzle/`의 마이그레이션과 `cloudflare/seed-liftworks.sql`을 순서대로 적용합니다.
+
+Cloudflare Access 앱에 검토자 이메일을 허용합니다. Pages 환경변수 `SALESINFO_ACCESS_ISSUER`에는 팀 URL, `SALESINFO_ACCESS_AUDIENCE`에는 해당 Access 앱의 Audience 값, `SALESINFO_PAGES_REVIEWER_EMAIL`에는 검토자 이메일을 설정합니다. 같은 환경에서 보호된 호스트를 여러 개 사용하면 각 Audience를 쉼표로 구분합니다. 검토자는 시연 관리자로 연결됩니다. 시안의 견적 이메일은 모의 발송으로 기록됩니다.
+
+빌드 후 `node scripts/check-pages.mjs`로 인증 확인과 리프트웍스 견적 저장을 로컬에서 검증할 수 있습니다.
+
 ## 웹 문의 연동
 
 `웹 문의` 양식에 제출하면 리드가 생성됩니다. 관리자가 문의 유형별 또는 기본 담당자를 지정할 수 있습니다. 규칙이 비어 있으면 관리자에게 배정됩니다.

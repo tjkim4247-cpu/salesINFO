@@ -1,4 +1,5 @@
 /dist/server/
+/pages-dist/
 /.salesinfo-local/
 /node_modules/
 /.openai/
