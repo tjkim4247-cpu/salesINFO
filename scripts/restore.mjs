@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fieldBackupTables, addressBackupTables, archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
+import { packLifecycleBackupTables, fieldBackupTables, addressBackupTables, archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
 import { openLocalSqlite } from './local-db.mjs';
 
 function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v26',packLifecycleBackupTables],
     ['salesinfo-portable-v25', fieldBackupTables],
     ['salesinfo-portable-v24', addressBackupTables],
     ['salesinfo-portable-v23', addressBackupTables],

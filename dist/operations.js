@@ -24,10 +24,10 @@ function intakePage() {
     field('문의 내용', '<textarea name="note" required maxlength="1000"></textarea>', true),
   ].join('')}</div>`, '문의 접수');
   const admin = data.user.role === 'admin';
-  const integration = admin ? `<section class="panel operation-panel">${panelHead('외부 웹사이트 연동', '외부 문의 폼의 서버에서 비공개 접수 API로 제출할 수 있습니다.')}<div class="operation-body"><code>POST /api/web-inquiries</code><p class="panel-caption">사이트 접근 인증과 문의 연동 키를 서버에서 함께 사용합니다.</p>${action('intake-key', data.intakeKeyConfigured ? '연동 키 교체' : '연동 키 발급')}</div></section>` : '';
+  const integration = admin ? `<section class="panel operation-panel">${panelHead('외부 웹사이트 연동', '외부 문의 폼의 서버에서 비공개 접수 API로 제출할 수 있습니다.')}<div class="operation-body"><code>POST /api/web-inquiries</code><p class="panel-caption">에코두레 자동 수신은 향후 연동 대상입니다. 연결할 때는 서버에서 발급한 연동 키와 원문 게시글 번호를 사용합니다.</p>${action('intake-key', data.intakeKeyConfigured ? '연동 키 교체' : '연동 키 발급')}</div></section>` : '';
   return heading('웹 문의', '접수한 문의는 리드로 저장되고 유형별 담당자에게 자동 배정됩니다.',
     admin ? '<a class="button" href="#inquiry-routing">웹 문의 배정 규칙</a>' : '') +
-    `<div class="operations-grid"><section class="panel operation-panel">${panelHead('문의 양식', '회신받을 이메일과 문의 내용을 입력하세요.')}<div class="operation-body">${action('pack-web','용기 샘플 신청 접수')}${form}</div></section>${integration}</div>`;
+    ecoInbox() + `<div class="operations-grid"><section class="panel operation-panel">${panelHead('일반 문의 양식', '회신받을 이메일과 문의 내용을 입력하세요.')}<div class="operation-body">${action('pack-web','용기 샘플 신청 접수')}${form}</div></section>${integration}</div>`;
 }
 
 function inquiryRoutingPage() {

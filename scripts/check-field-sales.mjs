@@ -289,7 +289,7 @@ try {
 }
 
 const v25=await request('/api/admin/backup',null,200,'owner');
-for(const key of ['pack_contacts','pack_reorders','pack_design_events']) delete v25.tables[key];
+for(const key of ['eco_sample_requests','pack_contacts','pack_reorders','pack_design_events']) delete v25.tables[key];
 for(const row of v25.tables.leads) for(const k of ['phone','application','modelInterest','monthlyQty','launchOn']) delete row[k];
 for(const row of v25.tables.field_visits) for(const k of ['modelInterest','monthlyQty','launchOn','reorderDue','disposition','dispositionNote']) delete row[k];
 for(const row of v25.tables.tickets) for(const k of ['fieldOrderId','fieldItemCode','issueKind']) delete row[k];
@@ -375,6 +375,9 @@ assert.equal(cycles.find(c=>c.accountId==='a').interval,7);
 assert.equal(cycles.find(c=>c.accountId==='a').due,'2026-01-23');
 assert.equal(cycles.find(c=>c.accountId==='b').due,'');
 const backup26=await request('/api/admin/backup',null,200,'owner');
+delete backup26.tables.eco_sample_requests;
+backup26.format='salesinfo-portable-v26';
+backup26.sha256=createHash('sha256').update(JSON.stringify(backup26.tables)).digest('hex');
 const restored=openLocalSqlite();
 try {
  restoreIntoEmptyDatabase(restored,backup26);
@@ -385,4 +388,81 @@ try {
 } finally { restored.close(); }
 console.log('두레 전체 흐름: 웹 리드·첫 연락, 재방문, 보류·재개, 개발 담당자와 시안 2차 확정, 발주별 재주문·실적·납품·품질 문의 및 복구 통과');
 
+
+{
+// The future adapter and manual entry share a receipt and never create a shipment at intake.
+const ecoPayload={company:'[검증] 국물 도시락',name:'구매 담당',phone:'000',topic:'용기 샘플',application:'국물 포장',note:'뚜껑 비교',
+  ecoSample:{channel:'board',boardNo:5,kind:'post',articleNo:'12345',requested:['몸체','높은 뚜껑','제한 품목','모델 D','모델 E','추가 모델']}};
+const sourceApi='/api/web-inquiries';
+const {key:demoKey}=await request('/api/intake-key',{},201,'owner');
+async function fromBoard(payload,expectedStatus) {
+  const response=await crm.fetch(new Request(origin+sourceApi,{method:'POST',headers:{'Content-Type':'application/json','X-Salesinfo-Intake-Key':demoKey},body:JSON.stringify(payload)}),env);
+  const result=await response.json();
+  assert.equal(response.status,expectedStatus,JSON.stringify(result));
+  return result;
+}
+for(const patch of [{kind:'comment'},{boardNo:6},{articleNo:'잘못된 번호'}]) await fromBoard({...ecoPayload,ecoSample:{...ecoPayload.ecoSample,...patch}},422);
+const received=await fromBoard(ecoPayload,201);
+assert.equal((await fromBoard({...ecoPayload,submissionId:'different-retry-key'},200)).id,received.id);
+await fromBoard({...ecoPayload,note:'다른 본문'},409);
+const ecoState=await snapshot();
+const intakeVisit=ecoState.fieldVisits.find(v=>v.leadId===received.id);
+assert.equal(ecoState.ecoRequests.filter(r=>r.visitId===intakeVisit.id).length,1);
+assert.equal(ecoState.fieldSamples.filter(s=>s.visitId===intakeVisit.id).length,0);
+assert.equal(intakeVisit.dealId,null);
+const ecoAction=async (visitId,action,values,expected=200,actor='owner')=>request(path,{action,id:visitId,version:(await snapshot()).fieldVisits.find(v=>v.id===visitId).version,...values},expected,actor);
+const review={plannedOn:today,reviewOn:due,address:'합성 수령처',decisions:[{itemId:body.itemId,quantity:2},{itemId:lid.itemId,quantity:1},...Array.from({length:4},()=>({reason:'재고·제공 제한'}))]};
+await ecoAction(intakeVisit.id,'eco-review',review,403,'rep');
+await ecoAction(intakeVisit.id,'samples',delivery,409);
+await ecoAction(intakeVisit.id,'eco-review',{...review,address:''},422);
+await ecoAction(intakeVisit.id,'eco-review',{...review,decisions:review.decisions.slice(1)},422);
+const excessive=await ecoAction(intakeVisit.id,'eco-review',{...review,decisions:Array.from({length:6},(_,i)=>({itemId:'CI-'+i,quantity:1}))},422);
+assert.match(excessive.error,/5종/);
+await ecoAction(intakeVisit.id,'eco-review',review);
+await ecoAction(intakeVisit.id,'eco-review',review,409);
+const reviewed=(await snapshot()).ecoRequests.find(r=>r.visitId===intakeVisit.id);
+const deliveredId=reviewed.decisions[0].sampleId;
+const deliverSample={sampleId:deliveredId,deliveredOn:today,reviewOn:due};
+await ecoAction(intakeVisit.id,'deliver',deliverSample,409);
+await ecoAction(intakeVisit.id,'eco-notify',{},409);
+await ecoAction(intakeVisit.id,'unavailable',{sampleId:reviewed.decisions[1].sampleId,feedback:'출고 전 품절 확인',reviewOn:due});
+await ecoAction(intakeVisit.id,'eco-ship',{shippedOn:today,tracking:'TEST-01'});
+await ecoAction(intakeVisit.id,'eco-ship',{shippedOn:today,tracking:'TEST-01'},409);
+await ecoAction(intakeVisit.id,'deliver',deliverSample);
+await ecoAction(intakeVisit.id,'evaluate',{sampleId:deliveredId,status:'채택',feedback:'포장 테스트 완료',reviewOn:due});
+await ecoAction(intakeVisit.id,'quote',{...customQuote,lines:[{sampleId:deliveredId,boxes:1,unitPrice:151}]});
+const adoptedQuote=(await snapshot()).fieldVisits.find(v=>v.id===intakeVisit.id).quoteId;
+for (const action of ['submit','approve']) {
+  const {version}=(await snapshot()).quotes.find(q=>q.id===adoptedQuote);
+  await request('/api/quotes',{action,id:adoptedQuote,version,values:{}},200,'owner');
+}
+await ecoAction(intakeVisit.id,'order',{...orderForm,reference:'합성 초도 발주',lines:[{sampleId:deliveredId,boxes:1}]});
+const firstOrder=(await snapshot()).fieldOrders.find(o=>o.visitId===intakeVisit.id);
+assert.equal(firstOrder.quoteId,adoptedQuote);
+assert.equal(firstOrder.items[0].sampleId,deliveredId);
+await ecoAction(intakeVisit.id,'eco-notify',{});
+await ecoAction(intakeVisit.id,'eco-notify',{},409);
+const second=await fromBoard({...ecoPayload,ecoSample:{...ecoPayload.ecoSample,articleNo:'12346',requested:['제한 품목']}},201);
+const secondVisit=(await snapshot()).fieldVisits.find(v=>v.leadId===second.id);
+assert.equal(secondVisit.accountId,intakeVisit.accountId);
+await ecoAction(secondVisit.id,'eco-review',{decisions:[{reason:'제공 제한'}]});
+await ecoAction(secondVisit.id,'eco-notify',{});
+const room=await request(sourceApi,{...ecoPayload,submissionId:'reservation-00001',ecoSample:{channel:'showroom',requested:['몸체']}},201);
+const roomVisit=(await snapshot()).fieldVisits.find(v=>v.leadId===room.id);
+await ecoAction(roomVisit.id,'eco-review',{decisions:[review.decisions[0]],reviewOn:due},422);
+await ecoAction(roomVisit.id,'eco-review',{decisions:[review.decisions[0]],appointmentAt:today+'T10:00',reviewOn:due});
+const roomSample=(await snapshot()).fieldSamples.find(s=>s.visitId===roomVisit.id);
+await ecoAction(roomVisit.id,'deliver',{sampleId:roomSample.id,deliveredOn:today,reviewOn:due});
+assert.equal((await snapshot()).ecoRequests.find(r=>r.visitId===roomVisit.id).status,'방문 전달 완료');
+const finalBackup=await request('/api/admin/backup',null,200,'owner');
+const ecoRecovery=openLocalSqlite();
+try {
+  restoreIntoEmptyDatabase(ecoRecovery,finalBackup);
+  const restoredBoard=ecoRecovery.prepare('SELECT status,tracking,decisionsJson FROM eco_sample_requests WHERE articleNo=?').get('12345');
+  assert.equal(restoredBoard.status,'수령 완료');
+  assert.equal(restoredBoard.tracking,'TEST-01');
+  assert.equal(JSON.parse(restoredBoard.decisionsJson)[0].sampleId,deliveredId);
+} finally {ecoRecovery.close();}
+console.log('에코두레 게시글 중복·댓글 제외, 품목 검토·제외·5종, 출고→수령→채택 견적→승인→초도 발주, 전화 예약 및 복구 통과');
+}
 console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할별 승인, 초도 발주, 웹 신청 중복 방지, 백업 복구 통과');

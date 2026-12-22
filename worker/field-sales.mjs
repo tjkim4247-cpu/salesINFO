@@ -3,8 +3,9 @@ const sampleDecisions = ['채택', '변경 요청', '보류', '탈락'];
 const packSelect = `SELECT p.*, i.code, i.name, i.unitPrice, COALESCE(u.name,i.unit) AS unit, i.active, i.version FROM pack_parts p
   JOIN catalog_items i ON i.id = p.itemId LEFT JOIN catalog_units u ON u.id=i.unitId`;
 async function fieldSnapshot(db) {
-  const [parts, visits, samples, orders, designs, reorders, contacts] = await db.batch([db.prepare(packSelect + ' ORDER BY p.model, p.part, i.code'), db.prepare('SELECT * FROM field_visits ORDER BY visitedOn DESC, rowid DESC'), db.prepare('SELECT * FROM field_samples ORDER BY rowid'), db.prepare('SELECT * FROM field_orders ORDER BY orderedOn DESC, rowid DESC'), db.prepare('SELECT * FROM pack_design_events ORDER BY rowid'), db.prepare('SELECT * FROM pack_reorders ORDER BY rowid'), db.prepare('SELECT * FROM pack_contacts ORDER BY occurredOn,rowid')]);
+  const [parts, visits, samples, orders, designs, reorders, contacts, eco] = await db.batch([db.prepare(packSelect + ' ORDER BY p.model, p.part, i.code'), db.prepare('SELECT * FROM field_visits ORDER BY visitedOn DESC, rowid DESC'), db.prepare('SELECT * FROM field_samples ORDER BY rowid'), db.prepare('SELECT * FROM field_orders ORDER BY orderedOn DESC, rowid DESC'), db.prepare('SELECT * FROM pack_design_events ORDER BY rowid'), db.prepare('SELECT * FROM pack_reorders ORDER BY rowid'), db.prepare('SELECT * FROM pack_contacts ORDER BY occurredOn,rowid'), db.prepare('SELECT * FROM eco_sample_requests ORDER BY rowid DESC')]);
   return {
+    ecoRequests: eco.results.map(({requestedJson,decisionsJson,...row})=>({...row,requested:JSON.parse(requestedJson),decisions:JSON.parse(decisionsJson)})),
     packContacts: contacts.results,
     packDesignEvents: designs.results,
     packReorders: reorders.results.map(({itemsJson,...row}) => ({...row,items:JSON.parse(itemsJson)})),
@@ -84,7 +85,7 @@ async function addFieldVisit(db, user, values) {
     id: visit.id
   };
 }
-async function sampleLines(db, visit, values, web = false) {
+async function sampleLines(db, visit, values, web = false, sampleIds = []) {
   if (!Array.isArray(values.lines) || !values.lines.length || values.lines.length > 40) fail(422, '샘플을 1~40줄 선택해 주세요.');
   const delivery = choice(values, 'delivery', '전달 방법', ['현장 전달', '택배', '방문 예정']);
   const plannedOn = calendarDate(values, 'plannedOn', '전달일', true);
@@ -106,7 +107,7 @@ async function sampleLines(db, visit, values, web = false) {
     if (replacesId && !(await statement(db, "SELECT id FROM field_samples WHERE id=? AND visitId=? AND status IN ('변경 요청','제공 불가')", [replacesId, visit.id]).first())) fail(422, '이 상담에서 변경을 요청한 샘플을 선택해 주세요.');
     const delivered = delivery === '현장 전달';
     writes.push(insert(db, 'field_samples', {
-      id: idFor('S'),
+      id: sampleIds[writes.length] || idFor('S'),
       visitId: visit.id,
       itemId: spec.itemId,
       specJson: JSON.stringify(spec),
@@ -124,8 +125,8 @@ async function sampleLines(db, visit, values, web = false) {
   }
   return writes;
 }
-async function webSampleWrites(db, lead, request, stamp) {
-  if (!request || typeof request !== 'object' || !Array.isArray(request.lines) || !request.lines.length || request.lines.length > 40) fail(422, '샘플 신청 품목을 확인해 주세요.');
+async function webSampleWrites(db, lead, request, stamp, eco = null) {
+  if (!eco && (!request || typeof request !== 'object' || !Array.isArray(request.lines) || !request.lines.length || request.lines.length > 40)) fail(422, '샘플 신청 품목을 확인해 주세요.');
   const accountKey = keyFor(lead.company);
   const existing = await statement(db, 'SELECT id FROM accounts WHERE nameKey=?', [accountKey]).first();
   const accountId = existing?.id || idFor('A');
@@ -136,12 +137,12 @@ async function webSampleWrites(db, lead, request, stamp) {
     owner: lead.owner,
     visitedOn: stamp.slice(0, 10),
     ...packDemand(lead),
-    channel: '웹 신청',
+    channel: eco?.channel==='showroom' ? '샘플실 전화 예약' : '웹 신청',
     contact: lead.name,
     contactPhone: field(request, 'phone', '연락처', 60),
-    purpose: field(request, 'purpose', '용도', 80) || '웹 용기 샘플 신청',
+    purpose: field(request, 'purpose', '용도', 80) || (eco?.channel==='showroom'?'샘플실 방문 상담':'웹 용기 샘플 신청'),
     needs: lead.note,
-    nextAction: '요청 샘플 발송 확인',
+    nextAction: eco ? (eco.channel==='board'?'신청 품목·재고 확인':'방문 일정 전화 확인') : '요청 샘플 발송 확인',
     due: nextWeekday(stamp.slice(0, 10))
   };
   const writes = [];
@@ -156,6 +157,8 @@ async function webSampleWrites(db, lead, request, stamp) {
     createdAt: stamp,
     contactPhone: field(request, 'phone', '연락처', 60)
   }));
+  writes.push(statement(db, "UPDATE leads SET accountId=?,phone=COALESCE(NULLIF(phone,''),?),application=COALESCE(NULLIF(application,''),?) WHERE id=?", [accountId, visit.contactPhone, visit.purpose, lead.id]), insert(db, 'field_visits', visit));
+  if (eco) return [...writes,ecoReceiptWrite(db,visit,eco,stamp)];
   const lines = [];
   for (const line of request.lines) {
     if (!line || typeof line !== 'object') fail(422, '신청 품목을 확인해 주세요.');
@@ -167,7 +170,7 @@ async function webSampleWrites(db, lead, request, stamp) {
       quantity: line.quantity
     });
   }
-  writes.push(statement(db, "UPDATE leads SET accountId=?,phone=COALESCE(NULLIF(phone,''),?),application=COALESCE(NULLIF(application,''),?) WHERE id=?", [accountId, visit.contactPhone, visit.purpose, lead.id]), insert(db, 'field_visits', visit), ...(await sampleLines(db, visit, {
+  writes.push(...(await sampleLines(db, visit, {
     delivery: '택배',
     address: request.address,
     plannedOn: visit.due,
@@ -299,7 +302,13 @@ async function fieldChange(db, user, values) {
   if (visit.disposition !== '진행') fail(409,'상담을 재개한 후 진행해 주세요.');
   if (['quote','order'].includes(values.action)) await requirePackReady(db,visit);
   requireVersion(visit, values.version);
-  if (await statement(db, 'SELECT id FROM field_orders WHERE visitId=?', [visit.id]).first()) fail(409, '이미 초도 발주가 등록되었습니다.');
+  const eco=await statement(db,'SELECT * FROM eco_sample_requests WHERE visitId=?',[visit.id]).first();
+  if (!(eco && ['eco-ship','eco-notify','deliver'].includes(values.action)) && await statement(db,'SELECT id FROM field_orders WHERE visitId=?',[visit.id]).first()) fail(409,'이미 초도 발주가 등록되었습니다.');
+  if (['eco-review','eco-ship','eco-notify'].includes(values.action)) {
+    if (!eco) fail(404,'에코두레 신청을 찾을 수 없습니다.');
+    return ecoChange(db,user,visit,eco,values);
+  }
+  if (eco?.status==='접수' && ['samples','quote','order'].includes(values.action)) fail(409,'신청 품목을 먼저 검토해 주세요.');
   const writes = [visitGuard(db, visit)];
   if (values.action === 'revise') {
     const old = await findQuote(db, visit.quoteId);
@@ -319,7 +328,7 @@ async function fieldChange(db, user, values) {
   } else {
     if (visit.quoteId) {
       const quote = await findQuote(db, visit.quoteId);
-      if (!['초안', '반려'].includes(quote.status)) fail(409, '견적 검토가 시작된 상담입니다.');
+      if (!['초안', '반려'].includes(quote.status) && !(eco && values.action==='deliver')) fail(409, '견적 검토가 시작된 상담입니다.');
     }
     if (values.action === 'samples') {
       writes.push(...await sampleLines(db, visit, values));
@@ -330,14 +339,24 @@ async function fieldChange(db, user, values) {
     } else {
       const sample = await statement(db, 'SELECT * FROM field_samples WHERE visitId=? AND id=?', [visit.id, field(values, 'sampleId', '샘플', 35, true)]).first();
       if (!sample) fail(404, '샘플을 찾을 수 없습니다.');
-      if (values.action === 'deliver' && sample.status === '전달 대기') {
+      const ecoLine=eco && JSON.parse(eco.decisionsJson).some(d=>d.sampleId===sample.id);
+      if (ecoLine && eco.channel==='board' && sample.status==='전달 대기' && values.action==='deliver') fail(409,'신청 검토 후 출고를 기록해 주세요.');
+      if (values.action === 'deliver' && ['전달 대기','배송 중'].includes(sample.status)) {
         const date = calendarDate(values, 'deliveredOn', '실제 전달일', true);
+        if (ecoLine && date < (eco.shippedOn || eco.appointmentAt.slice(0,10))) fail(422,'출고일 또는 방문 예약일을 확인해 주세요.');
         if (date > time().slice(0, 10)) fail(422, '실제 전달일을 확인해 주세요.');
         const reviewOn = calendarDate(values, 'reviewOn', '회신 예정일', true);
         if (reviewOn < date) fail(422, '회신 예정일은 실제 전달일 이후여야 합니다.');
         writes.push(statement(db, "UPDATE field_samples SET deliveredOn=?,reviewOn=?,status='평가 대기' WHERE id=?", [date, reviewOn, sample.id]));
       } else if (values.action === 'unavailable' && sample.status === '전달 대기') {
-        writes.push(statement(db, "UPDATE field_samples SET status='제공 불가',feedback=?,reviewOn=? WHERE id=?", [field(values, 'feedback', '제공 불가 사유', 500, true), calendarDate(values, 'reviewOn', '대체품 확인일', true), sample.id]));
+        const reason=field(values,'feedback','제공 불가 사유',500,true);
+        writes.push(statement(db,"UPDATE field_samples SET status='제공 불가',feedback=?,reviewOn=? WHERE id=?",[reason,calendarDate(values,'reviewOn','대체품 확인일',true),sample.id]));
+        if (ecoLine) {
+          const decisions=JSON.parse(eco.decisionsJson).map(d=>d.sampleId===sample.id?{...d,reason}:d);
+          const status=decisions.some(d=>d.sampleId && !d.reason)?eco.status:'제공 불가';
+          writes.push(statement(db,'UPDATE eco_sample_requests SET decisionsJson=?,status=? WHERE visitId=?',[JSON.stringify(decisions),status,visit.id]));
+          if(status==='제공 불가') writes.push(statement(db,"UPDATE field_visits SET nextAction='제공 불가 사유 안내',due=? WHERE id=?",[time().slice(0,10),visit.id]));
+        }
       } else if (values.action === 'evaluate' && sample.deliveredOn) {
         const status = choice(values, 'status', '평가', sampleDecisions),
           feedback = field(values, 'feedback', '고객 의견', 500, status === '변경 요청');
@@ -350,6 +369,13 @@ async function fieldChange(db, user, values) {
         }];
         writes.push(statement(db, 'UPDATE field_samples SET status=?,feedback=?,reviewOn=?,historyJson=? WHERE id=?', [status, feedback, reviewOn, JSON.stringify(history), sample.id]));
       } else fail(409, '현재 샘플 상태에서 처리할 수 없습니다.');
+      if (ecoLine && ['deliver','unavailable'].includes(values.action)) {
+        const ids=JSON.parse(eco.decisionsJson).filter(d=>d.sampleId).map(d=>d.sampleId);
+        writes.push(statement(db,`UPDATE eco_sample_requests SET status=? WHERE visitId=?
+          AND EXISTS (SELECT 1 FROM field_samples WHERE id IN (SELECT value FROM json_each(?)) AND deliveredOn<>'')
+          AND NOT EXISTS (SELECT 1 FROM field_samples WHERE id IN (SELECT value FROM json_each(?)) AND status IN ('배송 중','전달 대기'))`,
+          [eco.channel==='board'?'수령 완료':'방문 전달 완료',visit.id,JSON.stringify(ids),JSON.stringify(ids)]));
+      }
     }
   }
   await db.batch(writes);

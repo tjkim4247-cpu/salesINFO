@@ -92,8 +92,10 @@ function showPackVisit(id) {
     order = packOrderFor(id);
   const editable = canEdit(visit) && visit.disposition==='진행',
     sampling = editable && !order && (!quote || ['초안', '반려'].includes(quote.status));
-  const lines = samples.map(s => sampleInfo(s) + (sampling ? `<div class="pack-tools">
-    ${s.status === '전달 대기' ? action('pack-deliver', '전달 기록', '', s.id) + action('pack-unavailable', '제공 불가', 'text', s.id) : ''}
+  const eco=ecoFor(id);
+  const isEcoMail=s=>eco?.channel==='board' && eco.decisions.some(d=>d.sampleId===s.id);
+  const lines = samples.map(s => sampleInfo(s) + (sampling || editable && eco && ['전달 대기','배송 중'].includes(s.status) ? `<div class="pack-tools">
+    ${s.status==='배송 중' ? action('pack-deliver','수령 확인','',s.id) : s.status==='전달 대기' && !isEcoMail(s) ? action('pack-deliver','전달 기록','',s.id)+(sampling?action('pack-unavailable','제공 불가','text',s.id):'') : s.status==='전달 대기' && sampling ? action('pack-unavailable','제공 불가','text',s.id) : ''}
     ${s.deliveredOn ? action('pack-evaluate', '고객 평가', '', s.id) : ''}
     ${['변경 요청', '제공 불가'].includes(s.status) ? action('pack-replace', '대체 샘플', '', s.id) : ''}</div>` : '') + '</article>').join('');
   const orderView = order ? `<section class="section-stack"><h3>초도 발주 · ${krw(order.total)}</h3>
@@ -101,7 +103,7 @@ function showPackVisit(id) {
     ${quoteItemsTable(order)}<p>공급가 ${krw(order.net)} · 세액 ${krw(order.tax)}</p></section>` : '';
   openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `<div class="pack-tools">${badge(packStage(visit))} ${escapeHtml(visit.visitedOn)} · ${escapeHtml(visit.channel)}</div>
     ${facts([['상담 내용', visit.needs || '—'], ['고객 연락처', visit.contactPhone], ['다음 행동', visit.nextAction], ['다음 연락일', visit.due || '미정'], ['영업 담당', ownerName(visit.owner)]])}
-    <div class="pack-tools">${sampling ? action('pack-samples', '샘플 전달 기록', 'primary', id) + action('pack-next', '다음 행동 수정', '', id) : ''}
+    ${ecoDetail(visit,eco)}<div class="pack-tools">${sampling && eco?.status!=='접수' ? action('pack-samples', '샘플 전달 기록', 'primary', id) + action('pack-next', '다음 행동 수정', '', id) : ''}
     ${quote ? recordLink('quote', quote.id, quote.status + ' 견적 보기') : ''}
     ${sampling && !packDesignPending(visit) && samples.some(s => s.status === '채택') ? action('pack-quote', quote ? '채택 견적 수정' : '채택 조합 견적 작성', '', id) : ''}
     ${editable && quote?.status === '승인' && !order ? action('pack-order', '초도 발주 등록', 'primary', id) + action('pack-revise', '변경 견적 작성', '', id) : ''}</div>
@@ -185,7 +187,7 @@ function packMath(form) {
 }
 function packWorkItems() {
   return packExtraWork().concat(data.fieldVisits.flatMap(v => {
-    if (packOrderFor(v.id) || v.disposition!=='진행') return [];
+    if (v.disposition!=='진행') return [];
     const samples = packSamplesFor(v.id),
       context = customer(v.accountId) + ' · ' + v.purpose;
     const task = (title, due) => ({
@@ -196,15 +198,25 @@ function packWorkItems() {
       due,
       context
     });
+    const eco=ecoFor(v.id);
+    const pendingNotice=eco && ['출고 완료','수령 완료'].includes(eco.status) && !eco.notifiedAt;
+    const ordered=Boolean(packOrderFor(v.id));
+    if (ordered && !eco) return [];
     if (!samples.length) return [task(v.nextAction, v.due)];
     const tasks = [];
     for (const s of samples) {
       const label = s.spec.name;
       if (s.status === '전달 대기') tasks.push(task((s.delivery === '택배' ? '발송 대기' : '방문 전달') + ' · ' + label, s.plannedOn));
+      if (s.status==='배송 중') tasks.push(task('샘플 수령 확인 · '+label,s.reviewOn));
+      if (ordered) continue;
       if (s.status === '평가 대기' || s.status === '보류') tasks.push(task('고객 평가 확인 · ' + label, s.reviewOn));
       if (['변경 요청', '제공 불가'].includes(s.status) && !samples.some(r => r.replacesId === s.id)) tasks.push(task('대체 샘플 확인 · ' + label, s.reviewOn));
     }
-    if (!tasks.length || v.due && v.channel !== '웹 신청') tasks.push(task(v.quoteId ? '초도 발주 확인' : v.nextAction, v.due));
+    if (pendingNotice) tasks.push(task('원문 출고 안내',eco.shippedOn));
+    if (!ordered && (!tasks.length || v.due && v.channel !== '웹 신청' && !eco)) {
+      const next=eco && samples.some(s=>s.status==='채택')?'채택 조합 견적 작성':v.nextAction;
+      tasks.push(task(v.quoteId ? '초도 발주 확인' : next, v.due));
+    }
     return tasks;
   }));
 }
@@ -221,6 +233,7 @@ function packMeetingSummary(week) {
 }
 function handlePackClick(cmd, id, control) {
   if (!cmd.startsWith('pack-')) return false;
+  if (ecoClick(cmd,id)) return true;
   if (packExtraAction(cmd,id)) return true;
   const visit = packVisitById(id),
     sample = data.fieldSamples.find(s => s.id === id);
@@ -343,6 +356,13 @@ document.addEventListener('submit', async event => {
   }
   const finish = beginPendingAction(button);
   try {
+    if (kind==='eco-board' || kind==='eco-room') {
+      await submitEcoIntake(f,v);
+      return;
+    }
+    if (kind==='eco-review') v.decisions=[...f.querySelectorAll('[data-eco-line]')].map(row=>({
+      itemId:row.querySelector('[name="itemId"]').value, quantity:row.querySelector('[name="quantity"]').value, reason:row.querySelector('[name="reason"]').value
+    }));
     if (kind === 'web') {
       const receipt = await api('/api/web-inquiries', {
         submissionId: f.dataset.requestId,

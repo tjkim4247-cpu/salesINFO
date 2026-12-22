@@ -970,7 +970,7 @@ try {
     { categoryId, unitId });
   const readAddress = db => ({ ...db.prepare('SELECT postalCode, baseAddress, addressDetail FROM accounts WHERE id = ?').get(secondAccount.id) });
   assert.deepEqual(readAddress(recovered), sampleAddress);
-  const {pack_parts, field_visits, field_samples, field_orders, pack_design_events, pack_reorders, pack_contacts, ...v24Tables} = backup.tables;
+  const {pack_parts, field_visits, field_samples, field_orders, pack_design_events, pack_reorders, pack_contacts, eco_sample_requests, ...v24Tables} = backup.tables;
   const preAddressTables = { ...v24Tables, accounts: backup.tables.accounts.map(({ postalCode, baseAddress, addressDetail, ...row }) => row) };
   restoreIntoEmptyDatabase(preAddressBackup, { format: 'salesinfo-portable-v23', tables: preAddressTables,
     sha256: createHash('sha256').update(JSON.stringify(preAddressTables)).digest('hex') });

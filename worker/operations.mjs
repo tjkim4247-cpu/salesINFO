@@ -42,15 +42,17 @@ async function saveInquiryRoutes(db, user, mapping) {
 }
 
 async function registerWebInquiry(db, payload, env, retryAccount = true) {
-  const submission = field(payload, 'submissionId', '제출 식별자', 80, true);
-  if (!/^[a-z0-9_-]{12,80}$/i.test(submission)) fail(422, '제출 식별자 형식을 확인해 주세요.');
+  const eco = payload.ecoSample === undefined ? null : normalizeEcoRequest(payload.ecoSample);
+  const submission = ecoSubmissionId(eco,payload);
+  if (eco && (payload.topic !== '용기 샘플' || payload.sampleRequest)) fail(422,'에코두레 샘플 접수 유형을 확인해 주세요.');
   const topic = choice(payload, 'topic', '문의 유형', inquiryTopics);
-  const fields = fieldsFor('lead', { ...payload, source: '웹 문의', followUp: '' }, null, time());
-  email({ email: field(payload, 'email', '이메일', 120, true) });
+  const fields = fieldsFor('lead', { ...payload, source: eco?.channel==='showroom'?'전화':'웹 문의', followUp: '' }, null, time());
+  if (eco) field(payload,'phone','연락처',60,true);
+  else email({ email: field(payload, 'email', '이메일', 120, true) });
   field(payload, 'note', '문의 내용', 1000, true);
   const {phone,application,modelInterest,monthlyQty,launchOn,...base} = fields;
   const demand = Object.fromEntries(Object.entries({phone,application,modelInterest,monthlyQty,launchOn}).filter(([,value])=>value!=null && value!==''));
-  const hash = await digest(JSON.stringify({ ...base,...demand, topic, ...(payload.sampleRequest ? {sampleRequest:payload.sampleRequest} : {}) }));
+  const hash = await digest(JSON.stringify({ ...base,...demand, topic, ...(eco ? {ecoSample:eco} : {}), ...(payload.sampleRequest ? {sampleRequest:payload.sampleRequest} : {}) }));
   const duplicate = async () => {
     const existing = await statement(db, 'SELECT leadId, digest FROM web_submissions WHERE id = ?', [submission]).first();
     if (!existing) return null;
@@ -70,11 +72,11 @@ async function registerWebInquiry(db, payload, env, retryAccount = true) {
     await db.batch([
       insert(db, 'leads', lead),
       insert(db, 'web_submissions', { id: submission, digest: hash, leadId: lead.id }),
-      ...(payload.sampleRequest ? await webSampleWrites(db,lead,payload.sampleRequest,stamp) : [initialContactTask(db, lead)]),
-      logEntry(db, { id: owner }, lead, 'lead', '웹 문의', `${topic} 문의가 접수되어 담당자가 자동 배정되었습니다.`, lead.date),
+      ...(eco || payload.sampleRequest ? await webSampleWrites(db,lead,eco ? {phone:lead.phone,purpose:lead.application} : payload.sampleRequest,stamp,eco) : [initialContactTask(db, lead)]),
+      logEntry(db, { id: owner }, lead, 'lead', eco?.channel==='showroom'?'샘플실 전화':'웹 문의', `${topic} 문의가 접수되어 담당자가 자동 배정되었습니다.`, lead.date),
     ]);
   } catch (error) {
-    if (payload.sampleRequest && retryAccount && /UNIQUE constraint failed: accounts\.nameKey/i.test(error.message)) return registerWebInquiry(db,payload,env,false);
+    if ((eco || payload.sampleRequest) && retryAccount && /UNIQUE constraint failed: accounts\.nameKey/i.test(error.message)) return registerWebInquiry(db,payload,env,false);
     if (!/UNIQUE constraint failed: web_submissions\.id/i.test(error.message)) throw error;
     const repeated = await duplicate();
     if (!repeated) throw error;

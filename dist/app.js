@@ -338,7 +338,7 @@ function leadPage() {
   const controls = `${select('leadOwner', owners(), filters.leadOwner, 'data-filter aria-label="리드 담당자"', '전체 담당자')}${select('leads', [...leadStates, '상담 진행', '상담 보류', '상담 종료', '전환 완료'], filters.leads, 'data-filter aria-label="리드 상태"', '모든 상태')}`;
   return heading('리드', '포장할 음식과 관심 용기를 확인한 뒤 고객사 방문·샘플 상담을 시작하세요.', action('new-lead', '+ 리드 등록', 'primary')) +
     `<section class="panel"><div class="view-top"><span class="muted">리드 ${matches.length}건</span><div class="filters">${controls}</div></div>${table(['고객 / 회사', '포장 용도·관심 모델', '유입 경로', '상태', '담당자', '접수일', '다음 연락일'], matches.map(item => [
-      `${recordLink('lead', item.id, item.name)}<span class="row-sub">${escapeHtml(item.company)}</span>`, escapeHtml([item.application,item.modelInterest].filter(Boolean).join(' · ')||'미정'), escapeHtml(item.topic ? `${item.source} · ${item.topic}` : item.source), badge(packLeadStatus(item)), escapeHtml(ownerName(item.owner)), titleDate(item.date.slice(0, 10)), `${titleDate(packLeadDue(item))}${packLeadDue(item) && packLeadDue(item) < day() ? ` ${badge('기한 경과')}` : ''}`,
+      `${recordLink('lead', item.id, item.name)}<span class="row-sub">${escapeHtml(item.company)}</span>`, escapeHtml([item.application,item.modelInterest].filter(Boolean).join(' · ')||'미정'), escapeHtml(ecoLeadSource(item)), badge(packLeadStatus(item)), escapeHtml(ownerName(item.owner)), titleDate(item.date.slice(0, 10)), `${titleDate(packLeadDue(item))}${packLeadDue(item) && packLeadDue(item) < day() ? ` ${badge('기한 경과')}` : ''}`,
     ]))}</section>`;
 }
 
@@ -624,7 +624,7 @@ function facts(entries) {
 function showLead(item) {
   const linkedVisit=data.fieldVisits.find(v=>v.leadId===item.id);
   const editable = canEdit(item) && !item.dealId && !linkedVisit;
-  const detail = editable ? form('update-lead', item.id, leadFields(item)) : facts([['포장 용도', item.application],['관심 모델',item.modelInterest],['연락처',item.phone],['예상 월 사용량 (개)',item.monthlyQty],['희망 공급 시작일',item.launchOn],['이메일', item.email], ['유입 경로', item.source], ['상태', item.status], ['담당자', ownerName(item.owner)], ['다음 연락일', shortDate(item.followUp)], ['문의 내용', item.note]]);
+  const detail = editable ? form('update-lead', item.id, leadFields(item)) : facts([['포장 용도', item.application],['관심 모델',item.modelInterest],['연락처',item.phone],['예상 월 사용량 (개)',item.monthlyQty],['희망 공급 시작일',item.launchOn],['이메일', item.email], ['유입 경로', ecoLeadSource(item)], ['상태', item.status], ['담당자', ownerName(item.owner)], ['다음 연락일', shortDate(item.followUp)], ['문의 내용', item.note]]);
   const visit = linkedVisit;
   const convert = visit ? recordLink('pack-visit',visit.id,'샘플 상담 열기') : item.dealId ? recordLink('deal', item.dealId, '전환된 거래 보기') : editable ? action('pack-lead-visit','용기 상담 시작','primary',item.id) + action('convert', '일반 거래로 전환', '', item.id) : '';
   openDialog(item.name, `${item.company} · ${shortId(item.id)}${item.topic ? ` · ${item.topic}` : ''}`, `${convert ? `<div class="pack-tools">${convert}</div>` : ''}${detail}${recordHistory('lead', item)}`);
