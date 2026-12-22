@@ -33,7 +33,7 @@ function meetingStatus(report) {
   if (report.finalized) {
     return `<section class="meeting-state archived-state" aria-label="회의 확정 상태">
       <div>${badge('확정본')}<p>${report.finalized.at.slice(0, 4)}년 ${titleDate(report.finalized.at)} · ${escapeHtml(report.finalized.by)}</p></div>
-      <a class="button primary" href="/api/weekly-meetings/export?week=${encodeURIComponent(report.week)}" download>엑셀 다운로드</a>
+      <a class="button primary" href="${crmPath('/api/weekly-meetings/export')}?week=${encodeURIComponent(report.week)}" download>엑셀 다운로드</a>
     </section>`;
   }
   const controls = data.user.role === 'admin' ? action('meeting-finalize', '실적·회의록 확정', 'primary', report.week) : '';

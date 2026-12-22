@@ -42,6 +42,7 @@ export function localDatabase(path = ':memory:') {
   let queue = Promise.resolve();
   return {
     prepare,
+    close: () => database.close(),
     batch(statements) {
       const pending = queue.then(async () => {
         database.exec('BEGIN');

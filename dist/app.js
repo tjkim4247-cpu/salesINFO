@@ -6,6 +6,8 @@ const feedback = document.querySelector('#feedback');
 const profile = document.querySelector('#profile');
 const sidebar = document.querySelector('#sidebar');
 const sidebarGroups = sidebar.querySelector('.sidebar-groups');
+const crmBase = document.querySelector('meta[name="salesinfo-base"]')?.content === '/crm' ? '/crm' : '';
+const crmPath = path => `${crmBase}${path}`;
 const routes = {
   'pack-orders': '고객 발주·재주문',
   'field-sales': '방문·샘플 영업',
@@ -83,7 +85,7 @@ function showDialogSave(form, refreshed, showResult, message) {
 }
 
 async function api(path, payload) {
-  const response = await fetch(path, payload ? {
+  const response = await fetch(crmPath(path), payload ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   } : { cache: 'no-store' });
   const body = await response.json().catch(() => null);
@@ -381,7 +383,7 @@ function ticketsPage() {
 
 function activitiesPage() {
   const list = byOwner(data.activities, filters.activities).slice().sort((a, b) => b.date.localeCompare(a.date));
-  return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? '<a class="button" href="/api/export" download>데이터 내보내기</a>' : '') +
+  return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? `<a class="button" href="${crmPath('/api/export')}" download>데이터 내보내기</a>` : '') +
     `<section class="panel"><div class="view-top"><span class="muted">활동 ${list.length}건</span>${select('activities', owners(), filters.activities, 'data-filter aria-label="활동 기록자"', '전체 기록자')}</div>${table(['유형', '내용', '고객사', '기록자', '기록 시각'], list.map(item => [
       escapeHtml(item.type), escapeHtml(item.text), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(item.date),
     ]))}</section>`;
@@ -448,7 +450,7 @@ function render() {
   }
   const { user } = data;
   const signOut = user.auth === 'email' ? '<button class="profile-signout" type="button" data-action="email-signout" aria-label="로그아웃" title="로그아웃">로그아웃</button>'
-    : '<a class="profile-signout" target="_top" href="/signout-with-chatgpt?return_to=/" aria-label="로그아웃" title="로그아웃">로그아웃</a>';
+    : `<a class="profile-signout" target="_top" href="${crmBase ? crmPath('/logout') : '/signout-with-chatgpt?return_to=/'}" aria-label="로그아웃" title="로그아웃">로그아웃</a>`;
   profile.innerHTML = `<span class="initial" aria-hidden="true" title="${escapeHtml(user.name)}">${escapeHtml([...user.name][0])}</span><div><strong>${escapeHtml(user.name)}</strong><small>${staffRoleLabels[user.role]}</small>${signOut}</div>`;
   const histories = route === renderedRoute ? openedFollowupHistories(main) : new Map();
   main.innerHTML = views[route]();

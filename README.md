@@ -126,15 +126,22 @@ node scripts/build.mjs
 node scripts/check.mjs
 ```
 
-인증과 수정 권한, 문의 재시도와 자동 배정, 견적 계산과 승인, 티켓 알림 중복 방지, 핵심 CRM 저장을 확인합니다. 배포용 서버는 Sites 로그인과 D1의 `DB` 바인딩을 사용합니다. 운영 스키마는 `drizzle/`의 순서대로 적용됩니다.
+인증과 수정 권한, 문의 재시도와 자동 배정, 견적 계산과 승인, 티켓 알림 중복 방지, 핵심 CRM 저장을 확인합니다. 서버형 CRM은 Sites 로그인과 D1의 `DB` 바인딩을 사용하며, 서버 스키마는 `drizzle/`의 순서대로 적용합니다.
 
-### 고객사 공개 체험 시안
+### Cloudflare Workers 전환
 
-[공개 체험 시안](https://salesinfo-screen-preview.tjkim4247.workers.dev/)은 로그인 없이 열립니다. 리프트웍스와 라이트웨이브 합성 샘플로 견적, 웹 문의, 주간회의 등 CRM 메뉴를 체험합니다. 변경 내용은 같은 브라우저의 사이트 저장소에 보관되며 새로고침 후에도 다시 조회할 수 있습니다. 브라우저 프로필과 기기마다 샘플을 따로 사용합니다.
+전환 대상은 GitHub `tjkim4247-cpu/salesINFO`의 `main`과 Worker `salesinfo-screen-preview`입니다. Worker 설정은 `wrangler.jsonc`에서 관리합니다.
 
-`npm ci` 후 `npm run build:screen-demo`를 실행하면 `.salesinfo-local/browser-demo/`에 기존 공개 Workers에 배포할 정적 자산이 생성됩니다. 이 빌드는 합성 시드만 포함하며 CRM 로직은 브라우저에서 SQLite로 실행됩니다. 견적 이메일은 모의 발송이고, 가입·실제 외부 접수 연동은 제품화 단계의 범위입니다.
+| 경로 | 접속 권한 | 데이터 |
+| --- | --- | --- |
+| [내부 CRM](https://salesinfo-screen-preview.tjkim4247.workers.dev/crm/) | Cloudflare Access 로그인과 CRM 사용자 권한 | 업무용 D1 `salesinfo-work`에 저장·조회 |
+| [외부 시연](https://salesinfo-screen-preview.tjkim4247.workers.dev/demo/) | 링크를 받은 누구나 로그인 없이 조회 | 시연용 D1 `salesinfo-demo`에서 합성 고객사·거래·견적·발주를 읽기 전용으로 제공 |
 
-기존 GitHub 연동 Pages 프로젝트의 `npm run build:pages` 명령은 `pages-dist/`에 공개 체험 시안으로 이동하는 정적 안내 페이지만 생성합니다. 고객사 시연은 위 Workers 주소로 안내합니다.
+두 D1에 `drizzle/` 마이그레이션을 적용하고 `salesinfo_data_scope`의 단일 행에 각 DB의 용도인 `work` 또는 `demo`를 기록합니다. `cloudflare/seed-workers-demo.sql`은 `demo`로 표시된 DB에서만 합성 샘플을 추가합니다.
+
+Access의 자체 호스팅 애플리케이션은 Worker의 `/crm` 경로와 하위 경로에만 적용합니다. Access 발급자, 애플리케이션 Audience, 초기 CRM 관리자 이메일은 각각 `SALESINFO_ACCESS_ISSUER`, `SALESINFO_ACCESS_AUDIENCE`, `SALESINFO_OWNER_EMAIL`로 Worker에 설정합니다. 내부 사용자에게는 Access 정책과 CRM **사용자 관리**에서 권한을 부여합니다. [Cloudflare Workers 경로별 Access 설정](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-a-specific-hostname-custom-domain-or-path)
+
+`npm run build:worker`와 `node scripts/check-worker.mjs`로 독립 DB의 로그인·저장·재조회, 공개 견적·발주와 읽기 전용 경로를 검사합니다. 운영 전환 시 Worker 배포와 운영 URL 검증을 완료한 뒤 Pages 안내를 닫습니다. 그전까지 Pages 프로젝트 `salesinfo`는 `npm run build:pages`로 정적 안내를 배포합니다. 이전 Pages D1인 `salesinfo-preview`는 이 전환의 업무용 DB에 연결되지 않습니다.
 
 ## 웹 문의 연동
 

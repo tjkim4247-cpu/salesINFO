@@ -203,13 +203,13 @@ function refreshQuoteMath() {
 }
 
 function quoteDocumentLink(quote, label) {
-  return `<a class="button" href="/quotes/${quote.id}/print" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  return `<a class="button" href="${crmPath(`/quotes/${quote.id}/print`)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
 function quotePdfLink(quote, label, deliveryId = '') {
   const query = deliveryId ? `?delivery=${encodeURIComponent(deliveryId)}` : '';
   const styling = deliveryId ? '' : ' class="button"';
-  return `<a${styling} href="/quotes/${quote.id}/pdf${query}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  return `<a${styling} href="${crmPath(`/quotes/${quote.id}/pdf`)}${query}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
 function quoteDeliveryAction(quote) {

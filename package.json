@@ -2,11 +2,13 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:worker": "node scripts/build.mjs --workers",
     "build:pages": "node scripts/build-pages.mjs",
     "build:screen-demo": "node scripts/build.mjs && node scripts/build-screen-preview.mjs"
   },
   "dependencies": {
     "esbuild": "0.27.2",
+    "jose": "6.2.3",
     "pdfkit": "0.17.2",
     "read-excel-file": "9.3.30"
   },

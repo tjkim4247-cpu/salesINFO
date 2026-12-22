@@ -155,12 +155,12 @@ function quoteMailContent(quote, address, from, delivery) {
   };
 }
 
-async function claimQuoteDelivery(db, quote, user, address, mode, draft, template) {
+async function claimQuoteDelivery(db, env, quote, user, address, mode, draft, template) {
   const active = await statement(db, `SELECT * FROM quote_deliveries WHERE quoteId = ? AND mode = ? AND status <> 'failed'`, [quote.id, mode]).first();
   if (!active) {
     const id = idFor('QM');
     const templateSnapshot = await captureQuoteEmailTemplate(db, user, quote.id, mode, template);
-    const attachmentPdf = pdfToBase64(await renderQuotePdf(quote));
+    const attachmentPdf = pdfToBase64(await renderQuotePdf(quote, env));
     const stamp = time();
     const mail = draft ?? defaultQuoteMail(quote);
     const result = await statement(db, `INSERT INTO quote_deliveries
@@ -219,7 +219,7 @@ async function deliverQuote(db, env, user, { id, version, confirmed, subject, me
   if (mode === 'unconfigured') fail(503, '견적서 발송에 필요한 Resend 설정을 확인해 주세요.');
   const draft = quoteMailDraft(subject, message);
   if (template !== undefined && !draft) fail(422, '적용한 템플릿의 제목과 본문을 확인해 주세요.');
-  const delivery = await claimQuoteDelivery(db, quote, user, address, mode, draft, template);
+  const delivery = await claimQuoteDelivery(db, env, quote, user, address, mode, draft, template);
   if (delivery.status !== 'sending') return { id: delivery.id, status: delivery.status, detail: delivery.detail };
   const content = quoteMailContent(quote, address, env.SALESINFO_MAIL_FROM, delivery);
   const attempt = mode === 'simulation' ? { status: 'simulated', detail: '로컬 모의 발송을 완료했습니다.' } : await sendQuoteMail(env, delivery.id, content);

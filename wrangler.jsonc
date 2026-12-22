@@ -1,0 +1,28 @@
+{
+  "name": "salesinfo-screen-preview",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-22",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "build": {
+    "command": "npm run build:worker"
+  },
+  "assets": {
+    "directory": "./dist/server/pdf-assets",
+    "binding": "PDF_ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "WORK_DB",
+      "database_name": "salesinfo-work",
+      "migrations_dir": "drizzle"
+    },
+    {
+      "binding": "DEMO_DB",
+      "database_name": "salesinfo-demo",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}

@@ -30,7 +30,7 @@ function adminPage() {
       <form id="admin-import-form"><div class="form-grid">${field('기록 유형', select('kind', [{ value: 'account', label: '고객사' }, { value: 'lead', label: '리드' }], 'account'))}${field('CSV 파일', '<input name="csv" type="file" accept=".csv,text/csv" required>', true)}</div>
       <p class="panel-caption">UTF-8 CSV 양식을 사용하세요. 중복 행은 건너뜁니다.</p><p class="form-error" role="alert"></p><div class="form-end">${action('csv-template', 'CSV 양식 받기')}<button class="button primary" type="submit">미리보기</button></div></form>
       <div id="admin-import-results" aria-live="polite"></div></div></section>
-    <section class="panel operation-panel">${panelHead('복구용 백업', '업무 기록과 연결 정보가 포함된 복구용 JSON 파일을 내려받습니다.')}<div class="operation-body"><a class="button primary" href="/api/admin/backup" download>복구용 백업 받기</a><p class="panel-caption">백업에는 고객 정보가 들어 있습니다. 접근을 제한한 위치에 보관하세요.</p></div></section></div>
+    <section class="panel operation-panel">${panelHead('복구용 백업', '업무 기록과 연결 정보가 포함된 복구용 JSON 파일을 내려받습니다.')}<div class="operation-body"><a class="button primary" href="${crmPath('/api/admin/backup')}" download>복구용 백업 받기</a><p class="panel-caption">백업에는 고객 정보가 들어 있습니다. 접근을 제한한 위치에 보관하세요.</p></div></section></div>
     <section class="panel">${panelHead('관리자 작업 기록', '최근 50건의 가져오기, 내보내기와 설정 변경입니다.', action('admin-refresh', '기록 새로고침', 'text'))}<div id="admin-status" aria-live="polite"><p class="empty">운영 기록을 불러오는 중입니다.</p></div></section>`;
 }
 
@@ -256,8 +256,8 @@ function catalogItemsPage(priceOnly = false) {
   const navigation = priceOnly ? '<a class="button" href="#catalog-items">품목 마스터</a>'
     : '<a class="button" href="#quotes">견적·승인</a><a class="button" href="#catalog-prices">단가 관리</a>';
   const registration = priceOnly ? '' : action('add-catalog-item', '+ 품목 등록', 'primary');
-  const excelActions = (priceOnly ? '' : '<a class="button" href="/api/admin/catalog-template" download>엑셀 양식 받기</a>' + action('open-catalog-import', '엑셀 일괄 등록')) +
-    action('open-catalog-update', '엑셀 일괄 변경') + '<a class="button" href="/api/admin/catalog-export" download>품목 엑셀 다운로드</a>';
+  const excelActions = (priceOnly ? '' : `<a class="button" href="${crmPath('/api/admin/catalog-template')}" download>엑셀 양식 받기</a>` + action('open-catalog-import', '엑셀 일괄 등록')) +
+    action('open-catalog-update', '엑셀 일괄 변경') + `<a class="button" href="${crmPath('/api/admin/catalog-export')}" download>품목 엑셀 다운로드</a>`;
   const classification = priceOnly ? '' : `
       ${select('catalogCategory', catalogFilterChoices('category'), catalogFilters.categoryId, 'data-catalog-filter="categoryId" aria-label="품목 분류"', '전체 분류')}
       ${select('catalogUnit', catalogFilterChoices('unit'), catalogFilters.unitId, 'data-catalog-filter="unitId" aria-label="판매 단위"', '전체 판매 단위')}`;
@@ -280,7 +280,7 @@ function catalogImportDialog(update = false) {
     <p class="panel-caption">${help}</p>
     <div class="form-grid">${field('엑셀 파일', '<input type="file" name="workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>', true)}</div>
     <p class="form-error" role="alert"></p>
-    <div class="form-end"><a class="button" href="${templateLink}" download>${label}</a>
+    <div class="form-end"><a class="button" href="${crmPath(templateLink)}" download>${label}</a>
       <button class="button primary" type="submit">미리보기</button></div>
     <div data-catalog-import-results aria-live="polite"></div>
   </form>`);
