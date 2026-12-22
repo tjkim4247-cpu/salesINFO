@@ -18,7 +18,7 @@ INSERT INTO quotes (id, dealId, owner, customerName, customerContact, title, val
 VALUES ('Q-10000000000000000000000000000001', 'D-10000000000000000000000000000001', 'local-owner', '[샘플] 리프트웍스',
   '김가온', '[샘플] 리프트웍스 공정 진단 견적', date('now', '+9 hours', '+30 days'),
   '[{"name":"공정 진단 워크숍","quantity":1,"unitPrice":1200000}]', 10, 1200000, 120000, 1320000,
-  'Cloudflare Pages 시연용 견적', '초안', strftime('%Y-%m-%dT%H:%M:%S', 'now', '+9 hours'),
+  'salesINFO 체험 시안용 견적', '초안', strftime('%Y-%m-%dT%H:%M:%S', 'now', '+9 hours'),
   '대표 연락처', 'liftworks@customer.example')
 ON CONFLICT(id) DO NOTHING;
 

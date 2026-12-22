@@ -102,19 +102,13 @@ node scripts/check.mjs
 
 인증과 수정 권한, 문의 재시도와 자동 배정, 견적 계산과 승인, 티켓 알림 중복 방지, 핵심 CRM 저장을 확인합니다. 배포용 서버는 Sites 로그인과 D1의 `DB` 바인딩을 사용합니다. 운영 스키마는 `drizzle/`의 순서대로 적용됩니다.
 
-### Cloudflare Pages 비공개 시안
-
-Pages에서 GitHub 저장소의 `main`을 선택합니다. 빌드 명령은 `npm run build:pages`, 출력 디렉터리는 `pages-dist`입니다. 프로젝트에 시연용 D1을 `DB`로 바인딩하고, 빈 DB에 `drizzle/`의 마이그레이션과 `cloudflare/seed-liftworks.sql`을 순서대로 적용합니다.
-
-Cloudflare Access 앱에 검토자 이메일을 허용합니다. Pages 환경변수 `SALESINFO_ACCESS_ISSUER`에는 팀 URL, `SALESINFO_ACCESS_AUDIENCE`에는 해당 Access 앱의 Audience 값, `SALESINFO_PAGES_REVIEWER_EMAIL`에는 검토자 이메일을 설정합니다. 같은 환경에서 보호된 호스트를 여러 개 사용하면 각 Audience를 쉼표로 구분합니다. 검토자는 시연 관리자로 연결됩니다. 시안의 견적 이메일은 모의 발송으로 기록됩니다.
-
-빌드 후 `node scripts/check-pages.mjs`로 인증 확인과 리프트웍스 견적 저장을 로컬에서 검증할 수 있습니다.
-
 ### 고객사 공개 체험 시안
 
 [공개 체험 시안](https://salesinfo-screen-preview.tjkim4247.workers.dev/)은 로그인 없이 열립니다. 리프트웍스와 라이트웨이브 합성 샘플로 견적, 웹 문의, 주간회의 등 CRM 메뉴를 체험합니다. 변경 내용은 같은 브라우저의 사이트 저장소에 보관되며 새로고침 후에도 다시 조회할 수 있습니다. 브라우저 프로필과 기기마다 샘플을 따로 사용합니다.
 
 `npm ci` 후 `npm run build:screen-demo`를 실행하면 `.salesinfo-local/browser-demo/`에 기존 공개 Workers에 배포할 정적 자산이 생성됩니다. 이 빌드는 합성 시드만 포함하며 CRM 로직은 브라우저에서 SQLite로 실행됩니다. 견적 이메일은 모의 발송이고, 가입·실제 외부 접수 연동은 제품화 단계의 범위입니다.
+
+기존 GitHub 연동 Pages 프로젝트의 `npm run build:pages` 명령은 `pages-dist/`에 공개 체험 시안으로 이동하는 정적 안내 페이지만 생성합니다. 고객사 시연은 위 Workers 주소로 안내합니다.
 
 ## 웹 문의 연동
 
