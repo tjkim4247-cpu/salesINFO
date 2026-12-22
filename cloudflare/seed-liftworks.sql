@@ -2,9 +2,9 @@ INSERT INTO members (id, name, role)
 VALUES ('local-owner', '시안 운영 관리자', 'admin')
 ON CONFLICT(id) DO NOTHING;
 
-INSERT INTO accounts (id, name, nameKey, industry, contact, email, owner, createdAt)
+INSERT INTO accounts (id, name, nameKey, industry, contact, email, owner, createdAt, postalCode, baseAddress)
 VALUES ('A-10000000000000000000000000000001', '[샘플] 리프트웍스', '[샘플] 리프트웍스', '제조', '김가온',
-  'liftworks@customer.example', 'local-owner', strftime('%Y-%m-%dT%H:%M:%S', 'now', '+9 hours'))
+  'liftworks@customer.example', 'local-owner', strftime('%Y-%m-%dT%H:%M:%S', 'now', '+9 hours'), '04524', '서울특별시 중구 세종대로 110')
 ON CONFLICT(id) DO NOTHING;
 
 INSERT INTO deals (id, name, accountId, owner, stage, amount, close, next, outcome, createdAt)

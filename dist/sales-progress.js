@@ -18,9 +18,11 @@ function salesProgressRecords(workspace, company) {
   const latestLeads = [...workspace.leads].sort(byNewest('date'));
   const matchingLeads = latestLeads.filter(lead => !lead.dealId &&
     (lead.accountId ? lead.accountId === company.id : salesCompanyKey(lead.company) === key));
+  const visits = (workspace.fieldVisits || []).filter(v => v.accountId === company.id);
   const records = [
-    ...deals.map(deal => ({ id: deal.id, name: deal.name, date: deal.createdAt, deal, lead: latestLeads.find(lead => lead.dealId === deal.id) })),
-    ...matchingLeads.map(lead => ({ id: lead.id, name: lead.name, date: lead.date, lead })),
+    ...visits.map(visit => ({id:visit.id, name:visit.purpose, date:visit.visitedOn, visit})),
+    ...deals.filter(d => !visits.some(v => v.dealId === d.id) && !(workspace.packReorders||[]).some(o=>o.dealId===d.id)).map(deal => ({ id: deal.id, name: deal.name, date: deal.createdAt, deal, lead: latestLeads.find(lead => lead.dealId === deal.id) })),
+    ...matchingLeads.filter(l => !visits.some(v => v.leadId === l.id)).map(lead => ({ id: lead.id, name: lead.name, date: lead.date, lead })),
   ];
   return records.sort(byNewest('date'));
 }
@@ -67,7 +69,7 @@ function salesProgressFor(workspace, { deal, lead }, today) {
 
   const activeTitle = [
     '', lead?.status === '신규' && !contacted ? '첫 연락 대기' : '리드 검토',
-    '영업 기회 전환 대기', deal?.stage,
+    deal ? '영업 기회 전환 대기' : '용기 상담 시작 대기', deal?.stage,
     expired ? '견적 유효일 경과' : quote?.status === '승인 대기' ? '견적 승인 대기' : quote?.status === '반려' ? '견적 반려' : '견적 작성',
     '고객 수락 확인·수주 대기',
     contract ? ({ 준비: '계약 준비', 종료: '계약 종료', 만료: '계약 만료', '시작 예정': '계약 시작 예정', '갱신 검토': '계약 갱신 검토' }[contractState] || '계약 등록 완료') : '계약 등록 대기',
@@ -113,7 +115,7 @@ function salesProgressFor(workspace, { deal, lead }, today) {
     next = nextAction(deal.next || (deal.stage === '상담' ? '고객 요구사항과 도입 범위 확인' : '고객에게 연락해 도입 가능성 확인'),
       deal.next ? '거래에 등록된 다음 조치' : '단계 기준 안내', dealSource);
   } else {
-    const title = reviewed ? '검토한 리드를 영업 기회로 전환'
+    const title = reviewed ? '포장 용도 확인 후 용기 상담 시작'
       : lead.status === '신규' && !contacted ? '고객에게 첫 연락' : '요구사항 및 리드 검토 결과 기록';
     next = nextAction(title, lead.followUp ? '리드에 등록된 다음 연락일' : '단계 기준 안내', leadSource, lead.followUp);
   }
@@ -209,6 +211,7 @@ function refreshSalesFollowupSummary(container) {
   if (completed && completedWasClosed) completed.open = false;
   restoreFollowupHistories(container, histories);
 
+  if (!deal) return true;
   main.querySelectorAll('.flow-step-list .flow-step').forEach((step, index) => {
     const current = index === progress.activeIndex;
     if (current) step.setAttribute('aria-current', 'step');
@@ -237,10 +240,10 @@ function salesProgress() {
   const selected = records.find(item => item.id === filters.salesProgressRecord || item.lead?.id === filters.salesProgressRecord) || records[0];
   const recordOptions = records.map(item => ({
     value: item.id,
-    label: `${item.name} · ${item.deal?.stage || `리드 ${item.lead.status}`} · ${shortDate(item.date.slice(0, 10))}`,
+    label: `${item.name} · ${item.visit ? packStage(item.visit) : item.deal?.stage || `리드 ${item.lead.status}`} · ${shortDate(item.date.slice(0, 10))}`,
   }));
-  const progress = selected ? salesProgressFor(data, selected, day()) : null;
-  const body = progress ? `<div class="sales-progress-summary" data-live-followups data-sales-lead="${escapeHtml(selected.lead?.id)}"
+  const progress = selected && !selected.visit ? salesProgressFor(data, selected, day()) : null;
+  const body = selected?.visit ? packVisitList([selected.visit]) : progress ? `<div class="sales-progress-summary" data-live-followups data-sales-lead="${escapeHtml(selected.lead?.id)}"
     data-sales-versions="${escapeHtml(progress.versions)}">${salesProgressSummary(progress, selected.id)}</div>`
     : `<p class="sales-progress-empty">${company ? '이 고객사에 연결된 리드 또는 거래가 없습니다.' : companyOptions.length ? '고객사를 선택하면 영업 기록의 진행 상태를 볼 수 있습니다.' : '등록된 고객사 또는 리드가 없습니다.'}</p>`;
   const markup = `<section class="panel sales-progress" aria-labelledby="sales-progress-heading">
@@ -249,10 +252,22 @@ function salesProgress() {
       <label>고객사 ${select('salesProgressCompany', companyOptions, company ? filters.salesProgressCompany : '', 'data-filter', '고객사 선택')}</label>
       ${records.length ? `<label>영업 기록 ${select('salesProgressRecord', recordOptions, selected.id, records.length > 1 ? 'data-filter aria-describedby="sales-progress-order"' : 'data-filter')}</label>` : ''}
     </div>
-    ${records.length > 1 ? '<p id="sales-progress-order" class="sales-progress-order">최근 등록된 거래 또는 미전환 리드가 먼저 표시됩니다.</p>' : ''}
+    ${records.length > 1 ? '<p id="sales-progress-order" class="sales-progress-order">최근 상담·거래·리드 순으로 표시됩니다.</p>' : ''}
     ${body}
   </section>`;
-  return { markup, rows: progress?.rows || [], activeIndex: progress?.activeIndex };
+  if (selected?.visit) {
+    const visit=selected.visit, samples=packSamplesFor(visit.id), purchased=packPurchases(visit);
+    const completed=[Boolean(visit.leadId),true,samples.some(s=>s.deliveredOn),samples.some(s=>s.status==='채택'),data.quotes.some(q=>q.id===visit.quoteId && q.status==='승인'),Boolean(purchased.length),purchased.length>1];
+    const activeIndex=visit.disposition==='진행' ? completed.findIndex((ok,i)=>i>0&&!ok) : -1;
+    const rows=completed.map((ok,i)=>({status:i===0&&!ok?'직접 상담':ok?'완료':i===activeIndex?'현재':visit.disposition==='진행'?'대기':visit.disposition,detail:i===2 ? packDesignFor(visit).at(-1)?.stage || '' : ''}));
+    return {markup,visit,steps:packSalesSteps,rows,activeIndex};
+  }
+  if (selected?.deal) return {markup,selected,steps:legacySalesSteps,rows:progress.rows,activeIndex:progress.activeIndex};
+  if (selected?.lead) {
+    const rows=packSalesSteps.map((_,i)=>({status:i===0?'완료':i===1?'현재':'대기',detail:''}));
+    return {markup:markup+(canEdit(selected.lead)?action('pack-lead-visit','용기 상담 시작','primary',selected.lead.id):''),selected,steps:packSalesSteps,rows,activeIndex:1};
+  }
+  return {markup,steps:packSalesSteps,rows:[]};
 }
 
 function salesStepProgress(item) {

@@ -1,4 +1,4 @@
-const inquiryTopics = ['제품·도입', '견적', '기술 지원', '기타'];
+const inquiryTopics = ['용기 샘플', '기성품 견적', '맞춤 개발', '재발주', '납품·품질', '제품·도입', '견적', '기술 지원', '기타'];
 const defaultRoute = '기본';
 const cents = new Intl.NumberFormat('ko-KR');
 
@@ -41,14 +41,16 @@ async function saveInquiryRoutes(db, user, mapping) {
   await db.batch([...routes, adminEvent(db, user, '웹 문의 배정 규칙 수정', '')]);
 }
 
-async function registerWebInquiry(db, payload, env) {
+async function registerWebInquiry(db, payload, env, retryAccount = true) {
   const submission = field(payload, 'submissionId', '제출 식별자', 80, true);
   if (!/^[a-z0-9_-]{12,80}$/i.test(submission)) fail(422, '제출 식별자 형식을 확인해 주세요.');
   const topic = choice(payload, 'topic', '문의 유형', inquiryTopics);
   const fields = fieldsFor('lead', { ...payload, source: '웹 문의', followUp: '' }, null, time());
   email({ email: field(payload, 'email', '이메일', 120, true) });
   field(payload, 'note', '문의 내용', 1000, true);
-  const hash = await digest(JSON.stringify({ ...fields, topic }));
+  const {phone,application,modelInterest,monthlyQty,launchOn,...base} = fields;
+  const demand = Object.fromEntries(Object.entries({phone,application,modelInterest,monthlyQty,launchOn}).filter(([,value])=>value!=null && value!==''));
+  const hash = await digest(JSON.stringify({ ...base,...demand, topic, ...(payload.sampleRequest ? {sampleRequest:payload.sampleRequest} : {}) }));
   const duplicate = async () => {
     const existing = await statement(db, 'SELECT leadId, digest FROM web_submissions WHERE id = ?', [submission]).first();
     if (!existing) return null;
@@ -68,10 +70,11 @@ async function registerWebInquiry(db, payload, env) {
     await db.batch([
       insert(db, 'leads', lead),
       insert(db, 'web_submissions', { id: submission, digest: hash, leadId: lead.id }),
-      initialContactTask(db, lead),
+      ...(payload.sampleRequest ? await webSampleWrites(db,lead,payload.sampleRequest,stamp) : [initialContactTask(db, lead)]),
       logEntry(db, { id: owner }, lead, 'lead', '웹 문의', `${topic} 문의가 접수되어 담당자가 자동 배정되었습니다.`, lead.date),
     ]);
   } catch (error) {
+    if (payload.sampleRequest && retryAccount && /UNIQUE constraint failed: accounts\.nameKey/i.test(error.message)) return registerWebInquiry(db,payload,env,false);
     if (!/UNIQUE constraint failed: web_submissions\.id/i.test(error.message)) throw error;
     const repeated = await duplicate();
     if (!repeated) throw error;
@@ -85,6 +88,13 @@ function integer(values, key, label, min, max) {
   const value = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
   if (!Number.isSafeInteger(value) || value < min || value > max) fail(422, `${label}은(는) ${min}~${max} 사이의 정수로 입력해 주세요.`);
   return value;
+}
+
+function quoteAmounts(items, taxRate) {
+  const net = items.reduce((sum, row) => sum + row.quantity * row.unitPrice, 0);
+  const tax = Math.round(net * taxRate / 100);
+  if (!Number.isSafeInteger(net + tax)) fail(422,'금액 범위를 확인해 주세요.');
+  return { net, tax, total: net + tax };
 }
 
 async function quoteFields(db, values, savedItems = []) {
@@ -105,7 +115,7 @@ async function quoteFields(db, values, savedItems = []) {
     for (const item of result.results) catalog.set(item.id, item);
   }
   const items = values.items.map(item => {
-    const quantity = integer(item, 'quantity', '수량', 1, 10000);
+    const quantity = integer(item, 'quantity', '수량', 1, 100000000);
     if (item.savedIndex !== undefined) {
       const existing = savedItems[item.savedIndex];
       if (!Number.isSafeInteger(item.savedIndex) || !existing?.catalogId || item.catalogId !== undefined) fail(422, '저장된 견적 품목을 다시 열어 주세요.');
@@ -121,11 +131,10 @@ async function quoteFields(db, values, savedItems = []) {
     return { name: field(item, 'name', '품목명', 80, true), quantity, unitPrice: integer(item, 'unitPrice', '단가', 0, 100000000) };
   });
   const taxRate = integer(values, 'taxRate', '부가세율', 0, 100);
-  const net = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-  const tax = Math.round(net * taxRate / 100);
+  const {net,tax,total} = quoteAmounts(items,taxRate);
   return {
     title: field(values, 'title', '견적 제목', 80, true), validUntil: calendarDate(values, 'validUntil', '견적 유효일', true),
-    itemsJson: JSON.stringify(items), taxRate, net, tax, total: net + tax, note: field(values, 'note', '견적 조건', 1000),
+    itemsJson: JSON.stringify(items), taxRate, net, tax, total, note: field(values, 'note', '견적 조건', 1000),
   };
 }
 
@@ -166,6 +175,7 @@ async function changeQuote(db, user, payload) {
   if (action === 'create') {
     const deal = await record(db, 'deal', values.dealId);
     checkEditor(user, deal);
+    if (await statement(db,'SELECT id FROM field_visits WHERE dealId=? UNION ALL SELECT id FROM pack_reorders WHERE dealId=?',[deal.id,deal.id]).first()) fail(409,'현장 상담에서 채택한 파트로 견적을 작성해 주세요.');
     const quote = {
       ...await quoteFields(db, values), ...await quoteRecipientSnapshot(db, deal.accountId, values), id: idFor('Q'), dealId: deal.id, owner: deal.owner,
       status: '초안', createdAt: time(),
@@ -177,11 +187,14 @@ async function changeQuote(db, user, payload) {
   const deal = await record(db, 'deal', quote.dealId);
   checkEditor(user, deal);
   requireVersion(quote, version);
+  const visit = await statement(db,'SELECT * FROM field_visits WHERE dealId=?',[deal.id]).first();
+  if (visit && visit.quoteId !== id) fail(409,'현장 상담의 최신 견적을 열어 주세요.');
   const { status } = quote;
   let changes;
   let label;
   let note = '';
   if (action === 'edit' && ['초안', '반려'].includes(status)) {
+    if (await statement(db,'SELECT id FROM field_visits WHERE quoteId=?',[id]).first()) fail(409,'현장 상담에서 채택 견적을 수정해 주세요.');
     const recipient = values.recipient === undefined || values.recipient === 'saved' ? {} : await quoteRecipientSnapshot(db, deal.accountId, values);
     changes = { ...await quoteFields(db, values, JSON.parse(quote.itemsJson)), ...recipient, owner: deal.owner, status: '초안' };
     label = '초안 수정';
@@ -196,11 +209,18 @@ async function changeQuote(db, user, payload) {
     label = action === 'approve' ? '승인' : '반려';
     changes = { status: label };
   } else fail(409, '현재 견적 상태에서는 해당 작업을 할 수 없습니다.');
-  const [result] = await db.batch([
+  if (visit && ['submit','approve'].includes(action)) {
+    await requirePackReady(db,visit);
+    const accepted = await statement(db,"SELECT id FROM field_samples WHERE visitId=? AND status='채택'",[visit.id]).run();
+    const ids = new Set(accepted.results.map(row => row.id));
+    if (JSON.parse(quote.itemsJson).some(row => !ids.has(row.sampleId))) fail(409,'샘플 평가가 변경되었습니다. 채택 견적을 수정해 주세요.');
+  }
+  const results = await db.batch([
+    ...(visit ? [visitGuard(db,visit)] : []),
     statement(db, `UPDATE quotes SET ${Object.keys(changes).map(name => `${name} = ?`).join(', ')}, version = version + 1 WHERE id = ? AND version = ?`, [...Object.values(changes), id, version]),
     quoteEvent(db, user, id, label, note, true),
   ]);
-  if (result.meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 견적을 다시 열어 주세요.');
+  if (results[visit ? 1 : 0].meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 견적을 다시 열어 주세요.');
   return id;
 }
 
@@ -302,7 +322,7 @@ function safeQuoteText(value) {
 }
 
 function quoteItemDetails(item) {
-  return [item.code, item.unit && `단위 ${item.unit}`].filter(Boolean).join(' · ');
+  return [item.code, item.unit && `단위 ${item.unit}`, item.boxQty && `${item.bundle} · ${item.boxQty}개/박스 · ${item.quantity/item.boxQty}박스`, item.designRevision && `고객 확정 ${item.designRevision}차`].filter(Boolean).join(' · ');
 }
 
 function renderQuoteDocument(quote, printHelp = true) {

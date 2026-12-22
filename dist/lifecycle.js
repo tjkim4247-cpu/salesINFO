@@ -57,19 +57,19 @@ function dashboardWork(owner) {
   const contracts = matchingContracts(owner, renewalReview, today);
   return `<nav class="work-digest" aria-label="영업 현황 바로가기">
     <a class="metric work-digest-card" href="${escapeHtml(lifecycleListHref('followups', owner, dueByToday))}">
-      <span class="metric-icon" aria-hidden="true">☑</span>
+      <span class="metric-icon">${uiIcon('clipboard-check')}</span>
       <span class="work-digest-label">오늘까지 처리할 후속 업무</span>
       <strong class="work-digest-value">${number.format(tasks.length)}건</strong>
       <span class="work-digest-arrow" aria-hidden="true"></span>
     </a>
     <a class="metric work-digest-card" href="${escapeHtml(lifecycleListHref('contracts', owner, renewalReview))}">
-      <span class="metric-icon" aria-hidden="true">▧</span>
+      <span class="metric-icon">${uiIcon('files')}</span>
       <span class="work-digest-label">갱신 검토 계약</span>
       <strong class="work-digest-value">${number.format(contracts.length)}건</strong>
       <span class="work-digest-arrow" aria-hidden="true"></span>
     </a>
     <a class="metric work-digest-card" href="#reports">
-      <span class="metric-icon" aria-hidden="true">◒</span>
+      <span class="metric-icon">${uiIcon('chart-no-axes-combined')}</span>
       <span class="work-digest-label">운영 리포트</span>
       <span class="work-digest-note">전환·수주·응대 지표 보기</span>
       <span class="work-digest-arrow" aria-hidden="true"></span>
@@ -364,7 +364,7 @@ function contractsPage() {
     `<section class="panel"><div class="view-top"><span class="muted">계약 ${number.format(matches.length)}건</span><div class="filters">
       ${lifecycleListOwner('contractOwner', owner, '계약 담당자')}
       ${select('contractFilter', lifecycleListSettings.contracts.statuses, status, 'data-lifecycle-list-filter="status" aria-label="계약 상태"', '모든 상태')}
-    </div></div>${table(['계약명', '고객사', '상태', '계약 금액', '종료일', '갱신 검토일'], rows, '조건에 맞는 계약이 없습니다.')}</section>`;
+    </div></div>${table(['계약명', '고객사', '상태', '계약 금액', '종료일', '갱신 검토일'], rows, '조건에 맞는 계약이 없습니다.', ['계약 금액'])}</section>`;
 }
 
 function relatedContracts(kind, item) {
@@ -564,11 +564,11 @@ function reportsPage() {
     return [escapeHtml(item.name), `${r.leads}건`, ratio(r.converted, r.leads), `${r.won} / ${r.closed}`, money(r.revenue), `${r.tickets}건`, `${r.breaches}건`, ratio(r.onTime, r.measured)];
   });
   return heading('운영 리포트', '월과 담당자를 선택해 영업 전환과 고객 응대 품질을 확인하세요.', controls) + `<section class="metrics" aria-label="월간 운영 지표">
-    ${metric('리드 전환율', ratio(report.converted, report.leads), `접수 ${report.leads}건 중 전환 ${report.converted}건`, '◎', true)}
-    ${metric('수주율', ratio(report.won, report.closed), `종료 ${report.closed}건 중 수주 ${report.won}건`, '◧')}
-    ${metric('월간 수주액', money(report.revenue), '해당 월에 수주한 거래 금액', '⊕')}
-    ${metric('첫 응대 기한 준수율', ratio(report.onTime, report.measured), `판정 대상 ${report.measured}건 · 지연 ${report.breaches}건`, '◇')}</section>
-    <section class="panel">${panelHead('담당자별 지표', '영업과 지원 기록을 같은 기간으로 확인합니다.')}${table(['담당자', '리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'], rows)}</section>
+    ${metric('리드 전환율', ratio(report.converted, report.leads), `접수 ${report.leads}건 중 전환 ${report.converted}건`, 'target', true)}
+    ${metric('수주율', ratio(report.won, report.closed), `종료 ${report.closed}건 중 수주 ${report.won}건`, 'chart-no-axes-combined')}
+    ${metric('월간 수주액', money(report.revenue), '해당 월에 수주한 거래 금액', 'wallet')}
+    ${metric('첫 응대 기한 준수율', ratio(report.onTime, report.measured), `판정 대상 ${report.measured}건 · 지연 ${report.breaches}건`, 'timer')}</section>
+    ${packMetrics(month,reportOwner)}<section class="panel">${panelHead('담당자별 지표', '영업과 지원 기록을 같은 기간으로 확인합니다.')}${table(['담당자', '리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'], rows, undefined, ['리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'])}</section>
     <details class="feature report-help"><summary>지표 집계 기준</summary><div class="feature-sources report-notes"><p>리드 전환율은 선택 월에 접수된 리드 중 현재 거래로 전환된 비율입니다. 수주율은 선택 월에 수주 또는 실주로 종료된 거래를 기준으로 계산합니다.</p><p>첫 응대 기한은 응대 시점에 기록된 기한으로 판정합니다. 기존 기록에 당시 기한이 없으면 현재 저장된 기한을 사용합니다. 선택 월에 접수된 티켓 중 최초 응대가 기록됐거나 기한이 지난 티켓을 집계합니다.</p></div></details>`;
 }
 

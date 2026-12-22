@@ -116,8 +116,9 @@ async function handleContract(db, user, payload) {
     if (deal.stage !== '수주') fail(422, '수주한 거래에서 계약을 등록할 수 있습니다.');
     const quote = values.quoteId ? await findQuote(db, values.quoteId) : null;
     if (quote && (quote.dealId !== deal.id || quote.status !== '승인')) fail(422, '같은 거래의 승인된 견적을 선택해 주세요.');
+    const fieldOrder = !quote && await statement(db,'SELECT o.total FROM field_orders o JOIN field_visits v ON v.id=o.visitId WHERE v.dealId=? UNION ALL SELECT total FROM pack_reorders WHERE dealId=?',[deal.id,deal.id]).first();
     const item = {
-      ...fields, id: idFor('C'), dealId: deal.id, accountId: deal.accountId, quoteId: quote?.id || null, amount: quote?.total ?? deal.amount * 10000,
+      ...fields, id: idFor('C'), dealId: deal.id, accountId: deal.accountId, quoteId: quote?.id || null, amount: quote?.total ?? fieldOrder?.total ?? deal.amount * 10000,
       owner: await ownerFor(db, user, values.owner || deal.owner), createdAt: time(),
     };
     await db.batch([
@@ -147,7 +148,7 @@ function followupFields(values) {
 async function updateIntakeFollowup(db, user, item, updates, label) {
   const lead = await record(db, 'lead', item.targetId);
   checkEditor(user, lead);
-  if (lead.dealId) fail(409, '전환된 리드의 웹 문의 업무는 거래에서 관리해 주세요.');
+  if (lead.dealId || await statement(db,'SELECT id FROM field_visits WHERE leadId=?',[lead.id]).first()) fail(409, '연결된 상담 또는 거래에서 후속 업무를 관리해 주세요.');
   const taskField = 'due' in updates ? 'due' : 'owner';
   const leadField = taskField === 'due' ? 'followUp' : 'owner';
   const value = updates[taskField];

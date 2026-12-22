@@ -26,7 +26,7 @@ function weeklyMeetingPage() {
     week < current ? action('meeting-week', '이번 주로', 'primary', current) : '',
   ].join('');
   return heading('주간 영업회의', '담당자별 실적을 비교하고 회의 결정 사항과 후속 업무를 정리하세요.', controls) +
-    '<div id="weekly-meeting-content"><p class="page-status" role="status">주간 실적과 회의록을 불러오는 중입니다.</p></div>';
+    (week === current ? packMeetingSummary(week) : '') + '<div id="weekly-meeting-content"><p class="page-status" role="status">주간 실적과 회의록을 불러오는 중입니다.</p></div>';
 }
 
 function meetingStatus(report) {

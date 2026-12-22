@@ -1,6 +1,6 @@
 const maxBodyBytes = 24_000;
 const activityTypes = ['메모', '전화', '이메일', '미팅'];
-const leadSources = ['웹 문의', '이메일', '전화', '소개', '전시회', 'CSV 가져오기', '기타'];
+const leadSources = ['웹 문의', '이메일', '전화', '소개', '현장 방문', '전시회', 'CSV 가져오기', '기타'];
 const ticketSources = ['웹 문의', '이메일', '전화', '채팅', '기타'];
 const leadStates = ['신규', '연락 중', '검토 완료'];
 const dealStages = ['발굴', '상담', '제안', '협상', '수주', '실주'];
@@ -11,10 +11,10 @@ const entities = {
   lead: { table: 'leads', prefix: 'L' }, account: { table: 'accounts', prefix: 'A' },
   deal: { table: 'deals', prefix: 'D' }, ticket: { table: 'tickets', prefix: 'T' },
 };
-const leadWorkspaceFields = 'id, company, name, email, source, owner, status, note, date, followUp, accountId, dealId, version, topic';
+const leadWorkspaceFields = 'id, company, name, email, source, owner, status, note, date, followUp, accountId, dealId, version, topic, phone, application, modelInterest, monthlyQty, launchOn';
 const baseHeaders = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self' https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js; frame-src 'self' https://postcode.map.kakao.com https://www.google.com/maps/embed/; upgrade-insecure-requests; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com",
 };
 
 class ApiError extends Error {
@@ -53,7 +53,8 @@ async function dataSnapshot(db, user, env) {
       FROM members LEFT JOIN staff_access ON staff_access.email = members.verifiedEmail
         AND staff_access.memberId = members.id AND staff_access.enabled = 1 ORDER BY members.name, members.id`),
     db.prepare(`SELECT a.id, a.name, a.industry, a.contact, a.email, a.contactPositionId, COALESCE(p.name, a.contactPosition) AS contactPosition,
-      a.contactPhone, a.owner, a.version, a.createdAt FROM accounts a LEFT JOIN contact_positions p ON p.id = a.contactPositionId ORDER BY a.nameKey`),
+      a.contactPhone, a.postalCode, a.baseAddress, a.addressDetail, a.owner, a.version, a.createdAt
+      FROM accounts a LEFT JOIN contact_positions p ON p.id = a.contactPositionId ORDER BY a.nameKey`),
     db.prepare(`SELECT c.accountId, c.contactKey, c.name, c.email, c.dutyId, c.positionId, COALESCE(p.name, c.position) AS position, c.phone, c.memo,
       COALESCE(d.name, c.responsibility) AS responsibility FROM contacts c LEFT JOIN contact_duties d ON d.id = c.dutyId
       LEFT JOIN contact_positions p ON p.id = c.positionId
@@ -74,10 +75,19 @@ async function dataSnapshot(db, user, env) {
   const [roster, accounts, contacts, leads, deals, tickets, activities, contactDuties, contactPositions, catalogCategories, catalogUnits, catalogItems] = results.map(item => item.results || []);
   const extra = Map.groupBy(contacts, contact => contact.accountId);
   for (const account of accounts) account.extraContacts = extra.get(account.id) || [];
-  return { user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
+  const fieldSales = await fieldSnapshot(db);
+  const quoteData = await operationsSnapshot(db, user, env);
+  // General pipelines use 만원. The quote/order snapshots retain the exact amount in 원.
+  const fieldQuotesByDeal = new Map(fieldSales.fieldVisits.filter(v => v.dealId).map(v => [v.dealId, v.quoteId]));
+  const exactAmounts = new Map(quoteData.quotes.map(q => [q.id, q.total]));
+  for (const order of fieldSales.fieldOrders) exactAmounts.set(order.quoteId, order.total);
+  const reorderAmounts = new Map(fieldSales.packReorders.map(o=>[o.dealId,o.total]));
+  for (const deal of deals) if (reorderAmounts.has(deal.id)) deal.amount = reorderAmounts.get(deal.id)/10000;
+  for (const deal of deals) if (fieldQuotesByDeal.has(deal.id)) deal.amount = exactAmounts.get(fieldQuotesByDeal.get(deal.id)) / 10000;
+  return { ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
     inactiveMembers: roster.filter(person => !person.active).map(({ id, name }) => ({ id, name })),
     accounts, leads, deals, tickets, activities, contactDuties, contactPositions, catalogCategories, catalogUnits, catalogItems,
-    date: time(), ...await operationsSnapshot(db, user, env), ...await lifecycleSnapshot(db) };
+    date: time(), ...quoteData, ...await lifecycleSnapshot(db) };
 }
 
 function field(values, key, label, max, required = false) {
@@ -114,6 +124,7 @@ function fieldsFor(kind, values, old, stamp) {
   switch (kind) {
     case 'lead':
       return {
+        ...packLeadInfo({...old,...values}),
         company: field(values, 'company', '회사명', 65, true), name: field(values, 'name', '이름', 65, true),
         email: email(values), source: choice(values, 'source', '유입 경로', leadSources),
         status: old ? choice(values, 'status', '리드 상태', leadStates) : '신규',
@@ -121,7 +132,16 @@ function fieldsFor(kind, values, old, stamp) {
       };
     case 'account': {
       const name = field(values, 'name', '회사명', 65, true);
+      const address = { ...old, ...values };
+      const postalCode = field(address, 'postalCode', '우편번호', 5);
+      const baseAddress = field(address, 'baseAddress', '기본주소', 200);
+      const addressDetail = field(address, 'addressDetail', '상세주소', 120);
+      if (postalCode || baseAddress || addressDetail) {
+        if (!/^\d{5}$/.test(postalCode)) fail(422, '주소를 저장하려면 우편번호 5자리를 입력해 주세요.');
+        if (!baseAddress) fail(422, '도로명 또는 지번 기본주소를 입력해 주세요.');
+      }
       return { name, nameKey: keyFor(name), industry: field(values, 'industry', '업종', 50), contact: field(values, 'contact', '대표 연락처 이름', 65, true), email: email(values),
+        postalCode, baseAddress, addressDetail,
         contactPhone: values.contactPhone === undefined ? old?.contactPhone || '' : field(values, 'contactPhone', '대표 연락처 전화번호', 60),
       };
     }
@@ -148,6 +168,9 @@ function fieldsFor(kind, values, old, stamp) {
         status, priority: choice(values, 'priority', '우선순위', priorities), source: choice(values, 'source', '접수 채널', ticketSources),
         due, note: field(values, 'note', '문의 내용', 1000),
         resolution: field(values, 'resolution', '해결 내용', 1000, status === '해결'),
+        fieldOrderId: field({...old,...values},'fieldOrderId','연결 발주',40),
+        fieldItemCode: field({...old,...values},'fieldItemCode','연결 품목',40),
+        issueKind: field({...old,...values},'issueKind','문의 구분',50),
         firstResponseAt,
         firstResponseDue: firstResponseAt ? (old?.firstResponseAt ? old.firstResponseDue || old.due : due) : null,
         resolvedAt: status === '해결' ? (old?.resolvedAt || stamp) : null,
@@ -280,6 +303,7 @@ async function createRecord(db, user, kind, values) {
   const fields = fieldsFor(kind, values, null, stamp);
   if (kind === 'account') Object.assign(fields, await primaryContactPosition(db, values, null));
   if (fields.accountId) await record(db, 'account', fields.accountId);
+  if (kind === 'ticket') await checkPackTicket(db,fields);
   if (kind === 'ticket' && fields.contractId) await checkTicketContract(db, fields.accountId, fields.contractId);
   const row = { ...fields, id: idFor(spec.prefix), owner: await ownerFor(db, user, values.owner), [kind === 'lead' ? 'date' : 'createdAt']: stamp };
   const contacts = kind === 'account' ? await accountContactWrites(db, row, values.extraContacts) : [];
@@ -296,11 +320,14 @@ async function updateRecord(db, user, kind, values, id, version) {
   const old = await record(db, kind, id);
   checkEditor(user, old);
   requireVersion(old, version);
+  if (kind === 'deal' && await statement(db,'SELECT id FROM field_visits WHERE dealId=? UNION ALL SELECT id FROM pack_reorders WHERE dealId=?',[id,id]).first()) fail(409,'현장 상담에서 견적과 초도 발주를 관리해 주세요.');
+  if (kind === 'lead' && await statement(db,'SELECT id FROM field_visits WHERE leadId=?',[id]).first()) fail(409,'연결된 용기 상담에서 후속 업무를 관리해 주세요.');
   if (kind === 'lead' && old.dealId) fail(409, '전환한 리드는 연결된 거래에서 관리해 주세요.');
   const stamp = time();
   const updates = { ...fieldsFor(kind, values, old, stamp), owner: await ownerFor(db, user, values.owner) };
   if (kind === 'account') Object.assign(updates, await primaryContactPosition(db, values, old));
   if (updates.accountId && updates.accountId !== old.accountId) await record(db, 'account', updates.accountId);
+  if (kind === 'ticket') await checkPackTicket(db,updates);
   if (kind === 'ticket' && updates.contractId) await checkTicketContract(db, updates.accountId, updates.contractId);
   const resulting = { ...old, ...updates };
   const contacts = kind === 'account' ? await accountContactWrites(db, resulting, values.extraContacts, true) : [];
@@ -334,6 +361,7 @@ async function convertLead(db, user, id, version, values) {
   checkEditor(user, lead);
   requireVersion(lead, version);
   if (lead.dealId) fail(409, '이미 영업 기회로 전환된 리드입니다.');
+  if (await statement(db,'SELECT id FROM field_visits WHERE leadId=?',[id]).first()) fail(409,'샘플 상담에서 채택 견적을 작성해 주세요.');
   const stamp = time();
   const owner = await ownerFor(db, user, values.owner);
   const nameKey = keyFor(lead.company);
@@ -414,6 +442,8 @@ async function api(request, url, env, context) {
   if (meetings) return meetings;
   const workflow = await lifecycleApi(request, url, env);
   if (workflow) return workflow;
+  const fieldResult = await fieldSalesApi(request, url, env);
+  if (fieldResult) return fieldResult;
   const operation = await operationsApi(request, url, env);
   if (operation) return operation;
   const { user } = await authenticatedActor(request, env);
@@ -461,10 +491,16 @@ export default {
       }
       if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: baseHeaders });
       const asset = staticAssets.get(url.pathname === '/index.html' ? '/' : url.pathname);
-      return asset ? new Response(request.method === 'HEAD' ? null : asset.body, { headers: { ...baseHeaders, 'Content-Type': asset.type } })
-        : new Response(null, { status: 404, headers: baseHeaders });
+      if (!asset) return new Response(null, { status: 404, headers: baseHeaders });
+      let body = asset.body;
+      const embedKey = env.SALESINFO_GOOGLE_MAPS_EMBED_KEY;
+      if (asset.type.startsWith('text/html') && embedKey && /^[A-Za-z0-9_-]+$/.test(embedKey)) {
+        body = body.replace('name="google-maps-embed-key" content=""', `name="google-maps-embed-key" content="${embedKey}"`);
+      }
+      return new Response(request.method === 'HEAD' ? null : body, { headers: { ...baseHeaders, 'Content-Type': asset.type } });
     } catch (error) {
       if (error instanceof ApiError) return json({ error: error.message }, error.status);
+      if (/NOT NULL constraint failed: field_visits\.version/i.test(error.message)) return json({error:'상담이 먼저 변경되었습니다. 최신 기록을 다시 열어 주세요.'},409);
       console.error('salesINFO API failure', error.name);
       return json({ error: '요청을 처리하지 못했습니다. 다시 시도해 주세요.' }, 500);
     }

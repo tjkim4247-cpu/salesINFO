@@ -1,0 +1,387 @@
+'use strict';
+
+const packVisitById = id => data.fieldVisits.find(row => row.id === id);
+const packSamplesFor = id => data.fieldSamples.filter(row => row.visitId === id);
+const packOrderFor = id => data.fieldOrders.find(row => row.visitId === id);
+const packPartText = p => [p.model, p.part, p.code, p.material, p.dimensions, p.color].filter(Boolean).join(' · ');
+let packFilter = '';
+let packSearch = '';
+function packStage(visit) {
+  if (visit.disposition!=='진행') return visit.disposition;
+  if (data.packReorders.some(o=>o.visitId===visit.id)) return '재주문';
+  if (packOrderFor(visit.id)) return '초도 발주';
+  if (visit.quoteId) return '견적 협의';
+  const design=packDesignFor(visit).at(-1);
+  if (design && !['중단','고객 확정','금형 진행','양산 준비'].includes(design.stage)) return '맞춤 개발';
+  const samples = packSamplesFor(visit.id);
+  if (samples.some(s => s.status === '채택')) return '채택 후 미발주';
+  if (samples.some(s => s.status === '평가 대기')) return '회신 대기';
+  return samples.length ? '샘플 협의' : '방문 상담';
+}
+function packVisitList(rows) {
+  return rows.length ? rows.map(v => `<article class="pack-list-row"><div>${recordLink('pack-visit', v.id, v.purpose)}
+    <span class="row-sub">${escapeHtml(customer(v.accountId))} · ${escapeHtml(v.contact)} · ${v.visitedOn} · ${escapeHtml(ownerName(v.owner))}</span>
+    </div>${badge(packStage(v))}</article>`).join('') : '<p class="panel-caption">표시할 상담이 없습니다.</p>';
+}
+function packResults() {
+  const search = packSearch.trim().toLocaleLowerCase();
+  return packVisitList(data.fieldVisits.filter(v => (!packFilter || packStage(v) === packFilter) && [customer(v.accountId), v.contact, v.purpose, v.modelInterest, ...packSamplesFor(v.id).map(s=>s.spec.code+' '+s.spec.name), ownerName(v.owner)].join(' ').toLocaleLowerCase().includes(search)));
+}
+function packPage() {
+  const actions = (data.user.role === 'admin' ? action('pack-part', '용기 규격 설정') : '') + action('pack-new', '+ 방문 상담', 'primary');
+  return heading('방문·샘플 영업', '방문 상담별로 전달한 샘플, 맞춤 개발, 견적과 발주 이력을 확인하세요.', actions) + `<section class="panel operation-body"><h3>상담 ${data.fieldVisits.length}건 · 금액 미정 ${data.fieldVisits.filter(v => !v.dealId).length}건</h3><div class="pack-tools">
+    ${field('상담 검색', input('packSearch', packSearch, 'type="search" placeholder="고객사·상담명·담당자"'))}
+    ${field('진행 상태', select('packFilter', ['방문 상담', '샘플 협의', '회신 대기', '채택 후 미발주', '견적 협의', '초도 발주', '맞춤 개발', '재주문', '보류', '종료'], packFilter, '', '전체 상태'))}</div>
+    <div data-pack-results>${packResults()}</div></section>`;
+}
+function packAccountActions(client) {
+  const visits = data.fieldVisits.filter(v => v.accountId === client.id);
+  return `<section class="section-stack"><div class="pack-tools">${action('pack-new', '방문 상담 기록', 'primary', client.id)}
+    ${action('pack-start-samples', '용기 샘플 전달', '', client.id)}</div>${visits.length ? packVisitList(visits) : ''}${packCycleTable(client.id)}</section>`;
+}
+function packForm(kind, visit, fields, button, extra = '') {
+  return `<form data-pack-form="${kind}" data-id="${escapeHtml(visit?.id || '')}" data-version="${visit?.version || 0}" ${extra}>
+    ${fields}<p class="form-error" role="alert"></p><div class="form-end">${action('close', '닫기')}
+    <button class="button primary" type="submit">${button}</button></div></form>`;
+}
+function packVisitEditor(accountId = '', startSamples = false) {
+  if (!data.accounts.length) {
+    openDialog('방문할 고객사 등록', '', action('new-account', '고객사 등록', 'primary'));
+    return;
+  }
+  const client = account(accountId);
+  const fields = field('고객사', select('accountId', companyOptions(), accountId, 'required', '고객사 선택'), true) + field('상담일', input('visitedOn', day(), 'type="date" required')) + ownerField(data.user.id) + field('접수 경로', select('channel', ['현장 방문', '전화 상담', '웹 신청'], '현장 방문')) + field('고객 담당자', input('contact', client?.contact, 'maxlength="65"')) + field('담당자 연락처', input('contactPhone', client?.contactPhone, 'type="tel" maxlength="60"')) + field('상담 용도', input('purpose', '', 'required maxlength="80" placeholder="예: 배달 도시락 2칸 용기"')) + packDemandFields() + memo('음식·사용 방식·원하는 크기·현재 불편', 'needs', '') + field('다음 행동', input('nextAction', startSamples ? '샘플 전달' : '', 'required maxlength="140" placeholder="예: 뚜껑 후보 2종 전달"')) + field('다음 연락일', input('due', '', 'type="date"'));
+  openDialog('방문 상담 기록', '', packForm('visit', null, `<div class="form-grid">${fields}</div>`, startSamples ? '저장 후 샘플 선택' : '상담 저장', `data-samples="${startSamples}" data-request-id="V-${crypto.randomUUID().replaceAll('-', '').toUpperCase()}"`));
+}
+function packPartEditor(id = '') {
+  if (!data.catalogItems.length && data.user.role === 'admin') {
+    openDialog('용기 품목 등록', '기준정보에 품목을 등록한 뒤 파트별 규격과 박스 입수를 지정하세요.', action('add-catalog-item','품목 등록','primary'));
+    return;
+  }
+  if (data.user.role !== 'admin') return;
+  const item = data.catalogItems.find(p => p.id === id),
+    part = data.packParts.find(p => p.itemId === id);
+  const fields = field('품목 마스터', select('id', data.catalogItems.map(i => ({
+    value: i.id,
+    label: i.code + ' · ' + i.name
+  })), id, 'required', '품목 선택'), true) + field('제품 모델', input('model', part?.model, 'required maxlength="80"')) + field('파트', select('part', ['몸체', '뚜껑', '내피', '소스컵', '기타'], part?.part)) + field('호환 그룹', input('fitGroup', part?.fitGroup, 'required maxlength="80" placeholder="맞물리는 파트에 같은 값 입력"')) + field('박스당 낱개 수', input('boxQty', part?.boxQty, 'type="number" min="1" max="1000000" required')) + field('재질', input('material', part?.material, 'maxlength="50"')) + field('치수 (mm)', input('dimensions', part?.dimensions, 'maxlength="80"')) + field('색상', input('color', part?.color, 'maxlength="50"')) + field('샘플 제공', select('available', [{
+    value: '1',
+    label: '가능'
+  }, {
+    value: '0',
+    label: '불가'
+  }], String(part?.available ?? 1)));
+  openDialog('용기 규격 설정', item?.name || '기존 품목에 용기 사양과 호환 정보를 연결하세요.', packForm('part', item, `<div class="form-grid">${fields}</div>`, '규격 저장'));
+}
+function sampleInfo(sample) {
+  const prior = data.fieldSamples.find(p => p.id === sample.replacesId);
+  return `<article class="pack-sample"><header><strong>${escapeHtml(sample.bundle)} · ${escapeHtml(sample.spec.part)}</strong>${badge(sample.status)}</header>
+    <p>${escapeHtml(sample.spec.name)} · ${escapeHtml(sample.spec.code)} · ${number.format(sample.quantity)}개</p>
+    <small>${escapeHtml([sample.spec.material, sample.spec.dimensions, sample.spec.color].filter(Boolean).join(' · '))} · ${sample.delivery} · ${sample.deliveredOn || sample.plannedOn}
+    ${sample.reviewOn ? ' · 확인 ' + sample.reviewOn : ''}</small>
+    ${sample.address ? `<p>수령처 ${escapeHtml(sample.address)}</p>` : ''}
+    ${prior ? `<p>교체 전 샘플 · ${escapeHtml(prior.spec.code)}</p>` : ''}
+    ${sample.history.length ? `<details><summary>고객 평가 이력 (${sample.history.length})</summary>${sample.history.map(h => `<p>${escapeHtml(h.date)} · ${escapeHtml(h.actor)} · ${escapeHtml(h.status)} · ${escapeHtml(h.feedback)}</p>`).join('')}</details>` : ''}
+    ${sample.feedback ? `<p>고객 의견 · ${escapeHtml(sample.feedback)}</p>` : ''}`;
+}
+function showPackVisit(id) {
+  const visit = packVisitById(id);
+  if (!visit) return;
+  const samples = packSamplesFor(id),
+    quote = data.quotes.find(q => q.id === visit.quoteId),
+    order = packOrderFor(id);
+  const editable = canEdit(visit) && visit.disposition==='진행',
+    sampling = editable && !order && (!quote || ['초안', '반려'].includes(quote.status));
+  const lines = samples.map(s => sampleInfo(s) + (sampling ? `<div class="pack-tools">
+    ${s.status === '전달 대기' ? action('pack-deliver', '전달 기록', '', s.id) + action('pack-unavailable', '제공 불가', 'text', s.id) : ''}
+    ${s.deliveredOn ? action('pack-evaluate', '고객 평가', '', s.id) : ''}
+    ${['변경 요청', '제공 불가'].includes(s.status) ? action('pack-replace', '대체 샘플', '', s.id) : ''}</div>` : '') + '</article>').join('');
+  const orderView = order ? `<section class="section-stack"><h3>초도 발주 · ${krw(order.total)}</h3>
+    ${facts([['발주일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference]])}
+    ${quoteItemsTable(order)}<p>공급가 ${krw(order.net)} · 세액 ${krw(order.tax)}</p></section>` : '';
+  openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `<div class="pack-tools">${badge(packStage(visit))} ${escapeHtml(visit.visitedOn)} · ${escapeHtml(visit.channel)}</div>
+    ${facts([['상담 내용', visit.needs || '—'], ['고객 연락처', visit.contactPhone], ['다음 행동', visit.nextAction], ['다음 연락일', visit.due || '미정'], ['영업 담당', ownerName(visit.owner)]])}
+    <div class="pack-tools">${sampling ? action('pack-samples', '샘플 전달 기록', 'primary', id) + action('pack-next', '다음 행동 수정', '', id) : ''}
+    ${quote ? recordLink('quote', quote.id, quote.status + ' 견적 보기') : ''}
+    ${sampling && !packDesignPending(visit) && samples.some(s => s.status === '채택') ? action('pack-quote', quote ? '채택 견적 수정' : '채택 조합 견적 작성', '', id) : ''}
+    ${editable && quote?.status === '승인' && !order ? action('pack-order', '초도 발주 등록', 'primary', id) + action('pack-revise', '변경 견적 작성', '', id) : ''}</div>
+    <section class="section-stack"><h3>샘플 이력 · ${samples.length}건</h3>${lines || '<p>등록된 샘플이 없습니다.</p>'}</section>${orderView}${packVisitExtras(visit)}`);
+}
+function packSampleRow(prior, web = false) {
+  const parts = data.packParts.filter(p => p.active && (web || p.available));
+  return `<fieldset class="pack-line" data-pack-line><legend>샘플 파트</legend>
+    ${field('제품 모델', select('model', [...new Set(parts.map(p => p.model))], prior?.spec.model, '', '전체 모델'))}
+    ${field('파트 선택', select('itemId', parts.filter(p => !prior || p.model === prior.spec.model).map(p => ({
+    value: p.itemId,
+    label: packPartText(p)
+  })), '', 'required', '파트 선택'))}
+    ${field('후보 조합명', input('bundle', prior?.bundle, 'maxlength="80" placeholder="비우면 제품 모델명 사용"'))}
+    ${field('샘플 수량 (개)', input('quantity', 1, `type="number" min="1" max="${web ? 2 : 100000}" required`))}
+    ${input('replacesId', prior?.id, 'type="hidden"')}${action('pack-remove-line', '줄 삭제', 'text')}</fieldset>`;
+}
+function packSamplesEditor(visit, prior = null) {
+  if (!data.packParts.some(p => p.active && p.available)) {
+    openDialog('샘플 제공 품목 없음', '기준정보에서 용기 규격과 제공 여부를 등록하세요.', data.user.role === 'admin' ? action('pack-part', '용기 규격 설정') : '');
+    return;
+  }
+  const client = account(visit.accountId);
+  const fields = `<div class="form-grid">${field('전달 방법', select('delivery', ['현장 전달', '택배', '방문 예정'], '현장 전달'))}
+    ${field('전달·발송 예정일', input('plannedOn', day(), 'type="date" required'))}
+    ${field('고객 평가 확인일', input('reviewOn', shiftCalendarDate(day(), 7), 'type="date" required'))}
+    ${field('택배 수령처', input('address', [client.baseAddress, client.addressDetail].filter(Boolean).join(' '), 'maxlength="300"'))}</div>
+    <div data-pack-lines>${packSampleRow(prior)}</div>${action('pack-add-line', '+ 파트 추가')}`;
+  openDialog(prior ? '대체 샘플 기록' : '샘플 전달 기록', visit.purpose, packForm('samples', visit, fields, '샘플 저장'));
+}
+function packAssessment(sample, deliver) {
+  const visit = packVisitById(sample.visitId);
+  const fields = deliver ? field('실제 전달일', input('deliveredOn', day(), 'type="date" required')) : field('고객 평가', select('status', ['채택', '변경 요청', '보류', '탈락'], sample.status, 'required', '결과 선택')) + memo('고객 의견·변경 이유', 'feedback', sample.feedback);
+  openDialog(deliver ? '샘플 전달 확인' : '고객 평가', sample.spec.name, packForm(deliver ? 'deliver' : 'evaluate', visit, `<div class="form-grid">${fields}${field('다음 확인일', input('reviewOn', sample.reviewOn, 'type="date"'))}</div>`, '저장', `data-sample-id="${sample.id}"`));
+}
+function packPriceEditor(visit, order = false) {
+  const quote = data.quotes.find(q => q.id === visit.quoteId);
+  const samples = packSamplesFor(visit.id).filter(s => s.status === '채택');
+  const rows = samples.map(s => {
+    const saved = quote?.items.find(i => i.sampleId === s.id);
+    if (order && !saved) return '';
+    const selected = !quote || Boolean(saved);
+    const qty = saved ? saved.quantity / saved.boxQty : 1;
+    const master = data.catalogItems.find(i => i.id === s.itemId) || s.spec;
+    const eachPrice = /^(개|낱개|ea|pcs)$/i.test(master.unit) ? master.unitPrice : '';
+    const price = saved?.unitPrice ?? eachPrice;
+    return `<fieldset class="pack-line" data-price-line data-sample-id="${s.id}" data-box-qty="${s.spec.boxQty}">
+      <legend><label><input type="checkbox" name="included" ${selected ? 'checked' : ''}> ${escapeHtml(s.spec.name)}</label></legend>
+      <small>${escapeHtml(s.spec.code)} · ${escapeHtml(s.spec.part)} · 박스당 ${s.spec.boxQty}개</small>
+      ${order ? '' : field('조합명', input('bundle', saved?.bundle || s.bundle, 'maxlength="80"'))}
+      ${field('박스 수', input('boxes', qty, `type="number" required min="1" max="1000000"`))}
+      ${field('낱개 단가 (원)', input('unitPrice', price, `type="number" min="0" max="100000000" placeholder="낱개 기준 단가 입력" required ${order ? 'readonly' : ''}`))}
+      <output data-pack-subtotal></output></fieldset>`;
+  }).join('');
+  const today = day();
+  const extra = order ? field('발주일', input('orderedOn', today, 'type="date" required')) + field('납품 요청일', input('deliveryOn', '', 'type="date" required')) + field('발주 근거', input('reference', '', 'required maxlength="250" placeholder="발주서 번호 또는 고객 확인 내용"'), true) : field('견적 제목', input('title', quote?.title || visit.purpose.slice(0, 75) + ' 견적', 'required maxlength="80"'), true) + field('유효일', input('validUntil', quote?.validUntil || shiftCalendarDate(today, 14), 'type="date" required')) + field('부가세율 (%)', input('taxRate', quote?.taxRate ?? 10, 'type="number" min="0" max="100" required')) + field('견적 수신자', select('recipient', [...(quote ? [{
+    value: 'saved',
+    label: '저장된 수신자 · ' + quote.customerContact
+  }] : []), {
+    value: 'primary',
+    label: account(visit.accountId).contact
+  }, ...account(visit.accountId).extraContacts.map(c => ({
+    value: 'extra:' + c.contactKey,
+    label: c.name
+  }))], quote ? 'saved' : 'primary')) + memo('견적 조건', 'note', quote?.note);
+  openDialog(order ? '초도 발주 등록' : '채택 조합 견적', visit.purpose, packForm(order ? 'order' : 'quote', visit, `<div class="form-grid">${extra}</div>${rows}<output class="pack-total" data-pack-total></output>`, order ? '발주 확정' : '견적 초안 저장', `data-quote-version="${quote?.version || 0}" data-tax="${quote?.taxRate ?? 10}"`));
+  packMath(dialog.querySelector('form'));
+}
+function packMath(form) {
+  let net = 0;
+  for (const row of form.querySelectorAll('[data-price-line]')) {
+    const included = row.querySelector('[name="included"]').checked;
+    for (const control of row.querySelectorAll('input:not([name="included"])')) control.disabled = !included;
+    const qty = Number(row.querySelector('[name="boxes"]').value) * Number(row.dataset.boxQty);
+    const subtotal = qty * Number(row.querySelector('[name="unitPrice"]').value);
+    row.querySelector('output').textContent = included ? `${number.format(qty)}개 · 공급가 ${krw(subtotal)}` : '제외';
+    if (included) net += subtotal;
+  }
+  const tax = Math.round(net * Number(form.elements.taxRate?.value ?? form.dataset.tax) / 100);
+  form.querySelector('[data-pack-total]').textContent = `공급가 ${krw(net)} · 세액 ${krw(tax)} · 합계 ${krw(net + tax)}`;
+}
+function packWorkItems() {
+  return packExtraWork().concat(data.fieldVisits.flatMap(v => {
+    if (packOrderFor(v.id) || v.disposition!=='진행') return [];
+    const samples = packSamplesFor(v.id),
+      context = customer(v.accountId) + ' · ' + v.purpose;
+    const task = (title, due) => ({
+      kind: 'pack-visit',
+      id: v.id,
+      owner: v.owner,
+      title,
+      due,
+      context
+    });
+    if (!samples.length) return [task(v.nextAction, v.due)];
+    const tasks = [];
+    for (const s of samples) {
+      const label = s.spec.name;
+      if (s.status === '전달 대기') tasks.push(task((s.delivery === '택배' ? '발송 대기' : '방문 전달') + ' · ' + label, s.plannedOn));
+      if (s.status === '평가 대기' || s.status === '보류') tasks.push(task('고객 평가 확인 · ' + label, s.reviewOn));
+      if (['변경 요청', '제공 불가'].includes(s.status) && !samples.some(r => r.replacesId === s.id)) tasks.push(task('대체 샘플 확인 · ' + label, s.reviewOn));
+    }
+    if (!tasks.length || v.due && v.channel !== '웹 신청') tasks.push(task(v.quoteId ? '초도 발주 확인' : v.nextAction, v.due));
+    return tasks;
+  }));
+}
+function packMeetingSummary(week) {
+  const end = shiftCalendarDate(week, 7);
+  const waiting = data.fieldVisits.filter(v => v.disposition==='진행' && !packOrderFor(v.id) && packSamplesFor(v.id).some(s => s.status === '평가 대기'));
+  const adopted = data.fieldVisits.filter(v => v.disposition==='진행' && !packOrderFor(v.id) && packSamplesFor(v.id).some(s => s.status === '채택'));
+  const orders = data.fieldOrders.filter(o => o.orderedOn >= week && o.orderedOn < end);
+  const repeats=data.packReorders.filter(o=>o.orderedOn>=week && o.orderedOn<end);
+  if (!data.fieldVisits.length) return '';
+  const list = (title, rows) => `<details><summary>${title} · ${rows.length}건</summary>${packVisitList(rows)}</details>`;
+  return `<section class="panel operation-body"><h3>현장 영업 진행 현황</h3>${list('현재 전달 후 미회신', waiting)}
+    ${list('현재 채택 후 미발주', adopted)}${list('이번 주 초도 발주 ' + krw(orders.reduce((n, o) => n + o.total, 0)), orders.map(o => packVisitById(o.visitId)))}${list('이번 주 재주문 '+krw(repeats.reduce((n,o)=>n+o.total,0)),repeats.map(o=>packVisitById(o.visitId)))}</section>`;
+}
+function handlePackClick(cmd, id, control) {
+  if (!cmd.startsWith('pack-')) return false;
+  if (packExtraAction(cmd,id)) return true;
+  const visit = packVisitById(id),
+    sample = data.fieldSamples.find(s => s.id === id);
+  switch (cmd) {
+    case 'pack-web':
+      {
+        const fields = field('회사명', input('company', '', 'required maxlength="65"')) + field('고객 담당자', input('name', '', 'required maxlength="65"')) + field('이메일', input('email', '', 'type="email" required maxlength="120"')) + field('연락처', input('phone', '', 'type="tel" required maxlength="60"')) + field('수령처', input('address', '', 'required maxlength="300"'), true) + field('상담 용도', input('purpose', '', 'required maxlength="80"'), true);
+        openDialog('웹 샘플 신청 접수', '품목당 최대 2개까지 신청할 수 있습니다.', packForm('web', null, `<div class="form-grid">${fields}</div><div data-pack-lines>${packSampleRow(null, true)}</div>${action('pack-add-line', '+ 파트 추가')}`, '신청 접수', `data-request-id="${crypto.randomUUID()}"`));
+        break;
+      }
+    case 'pack-new':
+      packVisitEditor(id);
+      break;
+    case 'pack-start-samples':
+      {
+        const visits = data.fieldVisits.filter(v => v.accountId === id && canEdit(v) && v.disposition==='진행' && !v.quoteId);
+        if (!visits.length) packVisitEditor(id, true);else openDialog('샘플을 전달할 상담 선택', customer(id), visits.map(v => action('pack-samples', escapeHtml(v.purpose), '', v.id)).join(' ') + action('pack-new', '새 방문 상담', '', id));
+        break;
+      }
+    case 'pack-visit':
+      showPackVisit(id);
+      break;
+    case 'pack-part':
+      packPartEditor(id);
+      break;
+    case 'pack-samples':
+      packSamplesEditor(visit);
+      break;
+    case 'pack-replace':
+      packSamplesEditor(packVisitById(sample.visitId), sample);
+      break;
+    case 'pack-evaluate':
+      packAssessment(sample, false);
+      break;
+    case 'pack-unavailable':
+      openDialog('샘플 제공 불가', sample.spec.name, packForm('unavailable', packVisitById(sample.visitId), `<div class="form-grid">${field('사유', input('feedback', '', 'required maxlength="500"'))}${field('대체품 확인일', input('reviewOn', day(), 'type="date" required'))}</div>`, '저장', `data-sample-id="${sample.id}"`));
+      break;
+    case 'pack-deliver':
+      packAssessment(sample, true);
+      break;
+    case 'pack-quote':
+      packPriceEditor(visit);
+      break;
+    case 'pack-order':
+      packPriceEditor(visit, true);
+      break;
+    case 'pack-revise':
+      openDialog('변경 견적 작성', visit.purpose, packForm('revise', visit, '<p>기존 승인본을 보관하고 새 초안을 만듭니다. 샘플 평가와 견적 조건을 다시 협의할 수 있습니다.</p>', '초안 만들기'));
+      break;
+    case 'pack-add-line':
+      dialog.querySelector('[data-pack-lines]').insertAdjacentHTML('beforeend', packSampleRow(null, dialog.querySelector('form').dataset.packForm === 'web'));
+      break;
+    case 'pack-remove-line':
+      {
+        const lines = dialog.querySelectorAll('[data-pack-line]');
+        if (lines.length > 1) control.closest('[data-pack-line]')?.remove();
+        break;
+      }
+    case 'pack-next':
+      openDialog('다음 행동 수정', visit.purpose, packForm('next', visit, `<div class="form-grid">${field('다음 행동', input('nextAction', visit.nextAction, 'required maxlength="140"'))}${field('기한', input('due', visit.due, 'type="date" required'))}</div>`, '저장'));
+      break;
+  }
+  return true;
+}
+document.addEventListener('input', event => {
+  const target = event.target;
+  if (target.name === 'packSearch') {
+    packSearch = target.value;
+    main.querySelector('[data-pack-results]').innerHTML = packResults();
+  }
+  const f = target.closest('[data-pack-form="quote"],[data-pack-form="order"],[data-pack-form="reorder"]');
+  if (f) packMath(f);
+});
+document.addEventListener('change', event => {
+  const target = event.target,
+    f = target.closest('[data-pack-form]');
+  if (target.name === 'packFilter') {
+    packFilter = target.value;
+    main.querySelector('[data-pack-results]').innerHTML = packResults();
+  }
+  if (!f) return;
+  if (f.dataset.packForm === 'part' && target.name === 'id') packPartEditor(target.value);
+  if (f.dataset.packForm === 'visit' && target.name === 'accountId') {
+    f.elements.contact.value = account(target.value)?.contact || '';
+    f.elements.contactPhone.value = account(target.value)?.contactPhone || '';
+  }
+  if (['samples', 'web'].includes(f.dataset.packForm) && target.name === 'model') {
+    const select = target.closest('[data-pack-line]').querySelector('[name="itemId"]');
+    select.innerHTML = options(data.packParts.filter(p => p.active && (p.available || f.dataset.packForm === 'web') && (!target.value || p.model === target.value)).map(p => ({
+      value: p.itemId,
+      label: packPartText(p)
+    })), '', '파트 선택');
+  }
+});
+document.addEventListener('submit', async event => {
+  const f = event.target;
+  if (!f.matches('[data-pack-form]')) return;
+  event.preventDefault();
+  const button = f.querySelector('[type="submit"]');
+  if (button.disabled) return;
+  const kind = f.dataset.packForm;
+  const v = {
+    ...Object.fromEntries(new FormData(f)),
+    action: kind,
+    id: f.dataset.id,
+    version: Number(f.dataset.version)
+  };
+  if (kind === 'visit') v.requestId = f.dataset.requestId;
+  if (kind === 'part') v.id = f.elements.id.value;
+  if (['deliver', 'evaluate', 'unavailable'].includes(kind)) v.sampleId = f.dataset.sampleId;
+  if (kind === 'samples' || kind === 'web') v.lines = [...f.querySelectorAll('[data-pack-line]')].map(row => Object.fromEntries([...row.querySelectorAll('[name]')].map(el => [el.name, el.value])));
+  if (['quote','order','reorder'].includes(kind)) {
+    v.quoteVersion = Number(f.dataset.quoteVersion);
+    v.lines = [...f.querySelectorAll('[data-price-line]')].filter(row => row.querySelector('[name="included"]').checked).map(row => ({
+      sampleId: row.dataset.sampleId,
+      boxes: row.querySelector('[name="boxes"]').value,
+      unitPrice: row.querySelector('[name="unitPrice"]').value,
+      bundle: row.querySelector('[name="bundle"]')?.value
+    }));
+  }
+  const finish = beginPendingAction(button);
+  try {
+    if (kind === 'web') {
+      const receipt = await api('/api/web-inquiries', {
+        submissionId: f.dataset.requestId,
+        company: v.company,
+        name: v.name,
+        email: v.email,
+        topic: '용기 샘플',
+        application:v.purpose, phone:v.phone,
+        note: v.purpose,
+        sampleRequest: {
+          purpose: v.purpose,
+          phone: v.phone,
+          address: v.address,
+          lines: v.lines.map(line => ({
+            code: data.packParts.find(p => p.itemId === line.itemId)?.code,
+            quantity: line.quantity
+          }))
+        }
+      });
+      if (await refreshWorkspace()) showPackVisit(data.fieldVisits.find(visit => visit.leadId === receipt.id).id);
+      return;
+    }
+    const result = await api('/api/field-sales', v);
+    if (!(await refreshWorkspace())) return;
+    if (kind === 'part') {
+      dialog.close();
+    } else if (kind === 'quote') {
+      showQuote(packVisitById(result.id).quoteId);
+    } else if (kind === 'delivery-confirm') {
+      showPackPurchase(v.orderId);
+    } else if (kind === 'visit' && f.dataset.samples === 'true') {
+      packSamplesEditor(packVisitById(result.id));
+    } else {
+      showPackVisit(result.id);
+    }
+    notify('저장했습니다.', 'success', feedback);
+  } catch (error) {
+    showActionError(f.querySelector('.form-error'), error);
+  } finally {
+    finish();
+  }
+});

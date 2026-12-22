@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import worker from '../dist/server/index.js';
@@ -15,6 +15,12 @@ if (demoMode && !existsSync(databaseFile)) {
 }
 mkdirSync(directory, { recursive: true });
 const DB = localDatabase(databaseFile);
+if (demoMode) {
+  for (const file of ['seed-pack-demo.sql','seed-pack-journey.sql']) {
+    const sql = readFileSync(new URL('../cloudflare/'+file,import.meta.url),'utf8');
+    await DB.batch(sql.split(';').map(s=>s.trim()).filter(Boolean).map(s=>DB.prepare(s)));
+  }
+}
 const port = demoMode ? 4182 : 4181;
 const origin = `http://127.0.0.1:${port}`;
 const demo = demoMode ? createDemoPreview(DB, origin) : null;
@@ -43,7 +49,8 @@ createServer(async (incoming, outgoing) => {
     const request = new Request(url, {
       method: incoming.method, headers, ...(hasBody ? { body: Readable.toWeb(incoming), duplex: 'half' } : {}),
     });
-    let response = await worker.fetch(request, { DB, SALESINFO_OWNER_ID: 'local-owner', SALESINFO_LOCAL_QUOTE_MAIL: true });
+    let response = await worker.fetch(request, { DB, SALESINFO_OWNER_ID: 'local-owner', SALESINFO_LOCAL_QUOTE_MAIL: true,
+      SALESINFO_GOOGLE_MAPS_EMBED_KEY: process.env.SALESINFO_GOOGLE_MAPS_EMBED_KEY });
     if (demo && incoming.method === 'GET' && url.pathname === '/') response = await demo.decorate(response);
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     if (response.body) Readable.fromWeb(response.body).pipe(outgoing);

@@ -1,6 +1,6 @@
 'use strict';
 
-const webTopics = ['제품·도입', '견적', '기술 지원', '기타'];
+const webTopics = ['용기 샘플', '기성품 견적', '맞춤 개발', '재발주', '납품·품질', '제품·도입', '견적', '기술 지원', '기타'];
 const quoteStates = ['초안', '승인 대기', '승인', '반려'];
 const quoteDeliveryLabels = { sending: '발송 요청 처리 중', accepted: '이메일 발송 접수', simulated: '모의 발송 완료', failed: '이메일 발송 실패', uncertain: '이메일 발송 결과 확인 필요' };
 let activeQuoteFilter = '';
@@ -20,14 +20,14 @@ function intakePage() {
     field('회사명', input('company', '', 'required maxlength="65"')),
     field('이름', input('name', '', 'required maxlength="65"')),
     field('이메일', input('email', '', 'type="email" required maxlength="120"')),
-    field('문의 유형', topicSelect),
+    field('문의 유형', topicSelect), field('연락처',input('phone','','type="tel" maxlength="60"')), field('포장 용도',input('application','','maxlength="80"')), packDemandFields(),
     field('문의 내용', '<textarea name="note" required maxlength="1000"></textarea>', true),
   ].join('')}</div>`, '문의 접수');
   const admin = data.user.role === 'admin';
   const integration = admin ? `<section class="panel operation-panel">${panelHead('외부 웹사이트 연동', '외부 문의 폼의 서버에서 비공개 접수 API로 제출할 수 있습니다.')}<div class="operation-body"><code>POST /api/web-inquiries</code><p class="panel-caption">사이트 접근 인증과 문의 연동 키를 서버에서 함께 사용합니다.</p>${action('intake-key', data.intakeKeyConfigured ? '연동 키 교체' : '연동 키 발급')}</div></section>` : '';
   return heading('웹 문의', '접수한 문의는 리드로 저장되고 유형별 담당자에게 자동 배정됩니다.',
     admin ? '<a class="button" href="#inquiry-routing">웹 문의 배정 규칙</a>' : '') +
-    `<div class="operations-grid"><section class="panel operation-panel">${panelHead('문의 양식', '회신받을 이메일과 문의 내용을 입력하세요.')}<div class="operation-body">${form}</div></section>${integration}</div>`;
+    `<div class="operations-grid"><section class="panel operation-panel">${panelHead('문의 양식', '회신받을 이메일과 문의 내용을 입력하세요.')}<div class="operation-body">${action('pack-web','용기 샘플 신청 접수')}${form}</div></section>${integration}</div>`;
 }
 
 function inquiryRoutingPage() {
@@ -48,7 +48,7 @@ function inquiryRoutingPage() {
 
 function quotesPage() {
   const master = data.user.role === 'admin' ? '<a class="button" href="#catalog-items">품목 마스터</a>' : '';
-  return heading('견적·승인', '거래별 견적을 만들고 요청·승인 기록을 관리하세요.', master + action('new-quote', '+ 견적 생성', 'primary')) +
+  return heading('견적·승인', '고객이 채택한 파트의 견적을 만들고 승인 결과를 확인하세요.', master + action('new-quote', '일반 견적 생성') + action('pack-quote-start', '채택 조합 견적 작성', 'primary')) +
     `<section class="panel"><div class="view-top"><span class="muted" data-quote-count role="status"></span><div class="filters">${input('quoteQuery', quoteQuery, 'class="filter-search" type="search" data-quote-query aria-label="견적 검색" placeholder="견적 제목, 고객사 또는 번호"')}${select('quoteOwner', owners(), quoteOwner, 'data-quote-filter aria-label="견적 담당자"', '전체 담당자')}${select('quoteFilter', quoteStates, activeQuoteFilter, 'data-quote-filter aria-label="견적 상태"', '모든 상태')}</div></div><div data-quote-results></div></section>`;
 }
 
@@ -76,7 +76,7 @@ function quoteLine(item = {}, savedIndex) {
     : ` data-catalog-id="${escapeHtml(item.catalogId)}" data-catalog-version="${item.catalogVersion}"`;
   return `<fieldset class="quote-line" data-quote-line${source}><legend>${master ? `${escapeHtml(item.code)} · 단위 ${escapeHtml(item.unit)}` : '견적 품목'}</legend><div class="quote-line-grid">
     ${field('품목명', input('itemName', item.name, `required maxlength="80"${master ? ' readonly' : ''}`))}
-    ${field('수량', input('quantity', item.quantity ?? 1, 'type="number" min="1" max="10000" step="1" required'))}
+    ${field('수량', input('quantity', item.quantity ?? 1, 'type="number" min="1" max="100000000" step="1" required'))}
     ${field('단가 (원)', input('unitPrice', item.unitPrice ?? '', 'type="number" min="0" max="100000000" step="1" required'))}
     ${action('remove-line', '삭제')}
     </div></fieldset>`;
@@ -170,7 +170,7 @@ function quoteRecipientFields(quote, dealId) {
 }
 
 function quoteEditor(quote, dealId = '') {
-  const ownedDeals = data.deals.filter(deal => canEdit(deal));
+  const ownedDeals = data.deals.filter(d=>!data.fieldVisits.some(v=>v.dealId===d.id) && !data.packReorders.some(o=>o.dealId===d.id)).filter(deal => canEdit(deal));
   if (!quote && !ownedDeals.length) {
     openDialog('거래를 먼저 등록해 주세요', '', `<p class="panel-caption">견적은 담당 거래에 연결됩니다.</p><div class="form-end">${action('new-deal', '거래 등록', 'primary')}</div>`);
     return;
@@ -404,25 +404,50 @@ async function showQuoteEmail(id, control) {
   } finally { finish(); }
 }
 
+function quoteItemsTable(quote) {
+  return table(['품목', '수량', '단가', '품목 금액'], quote.items.map(item => [
+    `${escapeHtml(item.name)}${item.catalogId ? `<span class="row-sub">${escapeHtml(item.code)} · 단위 ${escapeHtml(item.unit)}${item.boxQty?' · '+escapeHtml(item.bundle)+' · 박스당 '+number.format(item.boxQty)+'개':''}${item.designRevision?' · 고객 확정 '+item.designRevision+'차':''}</span>` : ''}`,
+    number.format(item.quantity) + (item.boxQty ? `개 · ${number.format(item.quantity / item.boxQty)}박스` : ''), krw(item.unitPrice), krw(item.quantity * item.unitPrice),
+  ]));
+}
+
+function dealQuoteSummary(quote) {
+  return `<article class="deal-quote">
+    <header class="deal-quote-header"><h4>${recordLink('quote', quote.id, quote.title)}</h4>${badge(quote.status)}</header>
+    ${quoteItemsTable(quote)}
+    <dl class="deal-quote-amounts">
+      <div><dt>공급가액</dt><dd>${krw(quote.net)}</dd></div>
+      <div><dt>부가세</dt><dd>${krw(quote.tax)}</dd></div>
+      <div><dt>견적 총액</dt><dd><strong>${krw(quote.total)}</strong></dd></div>
+    </dl>
+  </article>`;
+}
+
 function showQuote(id) {
   const quote = data.quotes.find(item => item.id === id);
   if (!quote) return;
   const deal = getRecord('deal', quote.dealId);
-  const editable = deal && canEdit(deal);
-  const edit = editable && ['초안', '반려'].includes(quote.status) ? action('edit-quote', '견적 수정', '', id) : '';
+  const visit = data.fieldVisits.find(v => v.dealId === quote.dealId);
+  const editable = deal && canEdit(deal) && (!visit || visit.quoteId===quote.id && visit.disposition==='진행');
+  const edit = editable && ['초안', '반려'].includes(quote.status) ? action(visit ? 'pack-quote' : 'edit-quote', '견적 수정', '', visit?.id || id) : '';
   const submit = editable && quote.status === '초안' ? action('review-quote', '승인 요청', 'primary', id) : '';
-  const approval = hasTeamEdit() && quote.status === '승인 대기' ? `${action('approve-quote', '승인', 'primary', id)}${action('reject-quote', '반려', '', id)}` : '';
+  const approval = hasTeamEdit() && (!visit || visit.quoteId===quote.id && visit.disposition==='진행') && quote.status === '승인 대기' ? `${action('approve-quote', '승인', 'primary', id)}${action('reject-quote', '반려', '', id)}` : '';
   const contracts = data.contracts.filter(contract => contract.quoteId === id);
-  const handoff = editable && quote.status === '승인' && !contracts.length
-    ? deal.stage === '수주' ? action('contract-from-quote', '이 견적으로 계약 등록', 'primary', id)
-      : openDeals([deal]).length ? action('quote-win', '고객 수락 기록', 'primary', id) : ''
-    : '';
+  let handoff = '';
+  if (visit) {
+    const order = packOrderFor(visit.id);
+    handoff = action('pack-visit', '상담·샘플 이력', '', visit.id);
+    if (order?.quoteId === id) handoff += action('pack-purchase', '초도 발주 보기', '', order.id);
+    else if (!order && editable && quote.status === '승인' && deal.stage !== '수주') {
+      handoff += action('pack-order', '초도 발주 등록', 'primary', visit.id);
+    }
+  } else if (editable && quote.status === '승인' && !contracts.length) {
+    if (deal.stage === '수주') handoff = action('contract-from-quote', '이 견적으로 계약 등록', 'primary', id);
+    else if (openDeals([deal]).length) handoff = action('quote-win', '고객 수락 기록', 'primary', id);
+  }
   const print = quoteDocumentLink(quote, '견적서 보기');
   const send = editable && quote.status === '승인' ? quoteDeliveryAction(quote) : '';
-  const items = table(['품목', '수량', '단가', '금액'], quote.items.map(item => [
-    `${escapeHtml(item.name)}${item.catalogId ? `<span class="row-sub">${escapeHtml(item.code)} · 단위 ${escapeHtml(item.unit)}</span>` : ''}`,
-    number.format(item.quantity), krw(item.unitPrice), krw(item.quantity * item.unitPrice),
-  ]));
+  const items = quoteItemsTable(quote);
   const review = data.quoteEvents.filter(event => event.quoteId === id).map(event => ({ ...event, type: event.action, owner: event.actor, text: event.note || event.action }));
   const deliveries = data.quoteDeliveries.filter(item => item.quoteId === id).map(item => ({ date: item.updatedAt, owner: item.actor,
     deliveryId: item.id, hasPdf: item.hasPdf, hasMessage: item.hasMessage,

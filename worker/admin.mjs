@@ -1,4 +1,4 @@
-export const backupFormat = 'salesinfo-portable-v23';
+export const backupFormat = 'salesinfo-portable-v26';
 export const legacyBackupTables = ['members', 'accounts', 'contacts', 'deals', 'quotes', 'quote_events', 'contracts', 'leads', 'tickets', 'activities', 'ticket_alerts', 'web_submissions', 'inquiry_routes', 'followups', 'admin_events'];
 export const meetingBackupTables = [...legacyBackupTables, 'weekly_meeting_minutes', 'weekly_meeting_actions'];
 export const archiveBackupTables = [...meetingBackupTables, 'weekly_meeting_archives'];
@@ -16,13 +16,15 @@ export const catalogHistoryBackupTables = [...catalogBackupTables, 'catalog_item
 export const positionBackupTables = ['contact_positions', ...catalogHistoryBackupTables];
 export const catalogClassificationBackupTables = ['catalog_categories', 'catalog_units', ...positionBackupTables];
 export const sharedQuoteTemplateBackupTables = [...catalogClassificationBackupTables, 'shared_quote_email_templates'];
-export const backupTables = [...sharedQuoteTemplateBackupTables, 'shared_quote_email_default'];
+export const addressBackupTables = [...sharedQuoteTemplateBackupTables, 'shared_quote_email_default'];
+export const fieldBackupTables = [...addressBackupTables, 'pack_parts', 'field_visits', 'field_samples', 'field_orders'];
+export const backupTables = [...fieldBackupTables,'pack_design_events','pack_reorders','pack_contacts'];
 
 const csvLimit = 100;
 const csvRequestLimit = 384000;
 const importSchemas = {
   account: { table: 'accounts', name: '고객사', required: ['name', 'contact'], headers: { 회사명: 'name', 대표연락처: 'contact', 이메일: 'email', 업종: 'industry' } },
-  lead: { table: 'leads', name: '리드', required: ['company', 'name'], headers: { 회사명: 'company', 이름: 'name', 이메일: 'email', 다음연락일: 'followUp', 문의내용: 'note' } },
+  lead: { table: 'leads', name: '리드', required: ['company', 'name'], headers: { 회사명: 'company', 이름: 'name', 이메일: 'email', 다음연락일: 'followUp', 문의내용: 'note', 연락처:'phone', 포장용도:'application', 관심모델:'modelInterest', 월사용량:'monthlyQty', 공급희망일:'launchOn' } },
 };
 
 function adminEvent(db, user, action, detail, expectedChanges = 0) {

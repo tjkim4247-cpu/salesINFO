@@ -7,12 +7,12 @@ function meetingExportSheets(report, archive, actions) {
   const periods = [['selected', '선택 주'], ['previous', '전주']];
   const totals = Object.fromEntries(periods.map(([key]) => [key, Object.fromEntries(meetingExportMetrics.map(([metric]) =>
     [metric, report.members.reduce((sum, member) => sum + (member[key]?.[metric] ?? 0), 0)]))]));
-  const values = member => periods.flatMap(([key]) => meetingExportMetrics.map(([metric, , units]) => (member[key]?.[metric] ?? 0) * units));
+  const values = member => periods.flatMap(([key]) => meetingExportMetrics.map(([metric, , units]) => Math.round((member[key]?.[metric] ?? 0) * units)));
   const recordTypes = { leads: '신규 리드', won: '수주', lost: '실주' };
   const evidence = [[report.records, '선택 주'], [report.previousRecords, '전주']];
   const records = evidence.flatMap(([items, period]) => (items ?? []).map(item => [
     period, recordTypes[item.metric], item.id, item.company, item.title, item.ownerName, item.state,
-    xlsxDate(item.happened), item.metric === 'leads' ? null : item.amount * 10_000, item.source, xlsxDate(item.nextDate), item.note,
+    xlsxDate(item.happened), item.metric === 'leads' ? null : Math.round(item.amount * 10_000), item.source, xlsxDate(item.nextDate), item.note,
   ]));
   const minutes = report.minutes?.minutes;
   const status = items => items ? `보관됨 · ${items.length}건` : '확정 당시 건별 기록이 저장되지 않았습니다.';

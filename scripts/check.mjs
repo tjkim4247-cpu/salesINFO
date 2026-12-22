@@ -468,7 +468,11 @@ const operationsDuty = await registerDuty('서비스 운영');
 await request(dutyPath, 'owner', { name: '구매 승인' }, 422);
 const buyer = { name: '고객 구매 담당', email: 'buyer@customer.example', dutyId: buyerDuty,
   position: '구매팀장', phone: '02-1234-5678', memo: '구매 요청은 이메일 선호\n월요일 연락 가능' };
-const secondAccount = await mutate('create', 'account', { ...otherAccountFields, extraContacts: [buyer] }, { expected: 201 });
+const sampleAddress = { postalCode: '04524', baseAddress: '서울특별시 중구 세종대로 110', addressDetail: '시연용 3층' };
+const secondAccount = await mutate('create', 'account', { ...otherAccountFields, ...sampleAddress, extraContacts: [buyer] }, { expected: 201 });
+for (const invalid of [{ ...sampleAddress, postalCode: '1234' }, { ...sampleAddress, baseAddress: '' }, { ...sampleAddress, addressDetail: '가'.repeat(121) }]) {
+  await mutate('update', 'account', { ...otherAccountFields, ...invalid }, { id: secondAccount.id, version: 1, expected: 422 });
+}
 const otherAccount = async () => (await snapshot()).accounts.find(item => item.id === secondAccount.id);
 assert.deepEqual((await otherAccount()).extraContacts, [{ accountId: secondAccount.id, contactKey: buyer.email, ...buyer, positionId: null, responsibility: '구매 승인' }]);
 const contactUpdate = { ...otherAccountFields, extraContacts: [
@@ -478,6 +482,7 @@ const contactUpdate = { ...otherAccountFields, extraContacts: [
 await mutate('update', 'account', contactUpdate, { id: secondAccount.id, version: 1, user: 'staff', expected: 403 });
 await mutate('update', 'account', contactUpdate, { id: secondAccount.id, version: 1 });
 const accountWithContacts = await otherAccount();
+for (const [key, value] of Object.entries(sampleAddress)) assert.equal(accountWithContacts[key], value);
 await request('/api/quotes', 'staff', { action: 'create', values: { ...quoteFields, recipient: 'extra:updated@customer.example' } }, 422);
 assert.deepEqual(accountWithContacts.extraContacts.map(({ email, responsibility }) => [email, responsibility]), [
   ['updated@customer.example', '계약과 구매 승인'], ['', '서비스 운영'],
@@ -939,6 +944,7 @@ const preClassificationBackup = openLocalSqlite();
 const preSharedTemplatesBackup = openLocalSqlite();
 const preDefaultTemplateBackup = openLocalSqlite();
 const preDeliverySnapshotBackup = openLocalSqlite();
+const preAddressBackup = openLocalSqlite();
 try {
   const counts = restoreIntoEmptyDatabase(recovered, backup);
   assert.equal(counts.tickets, backup.tables.tickets.length);
@@ -962,7 +968,14 @@ try {
   assert.equal(recovered.prepare('SELECT contactPositionId FROM accounts WHERE id = ?').get(positionAccount.id).contactPositionId, positionId);
   assert.deepEqual({ ...recovered.prepare('SELECT categoryId, unitId FROM catalog_items WHERE id = ?').get(catalogItem.id) },
     { categoryId, unitId });
-  const preDeliverySnapshotTables = { ...backup.tables,
+  const readAddress = db => ({ ...db.prepare('SELECT postalCode, baseAddress, addressDetail FROM accounts WHERE id = ?').get(secondAccount.id) });
+  assert.deepEqual(readAddress(recovered), sampleAddress);
+  const {pack_parts, field_visits, field_samples, field_orders, pack_design_events, pack_reorders, pack_contacts, ...v24Tables} = backup.tables;
+  const preAddressTables = { ...v24Tables, accounts: backup.tables.accounts.map(({ postalCode, baseAddress, addressDetail, ...row }) => row) };
+  restoreIntoEmptyDatabase(preAddressBackup, { format: 'salesinfo-portable-v23', tables: preAddressTables,
+    sha256: createHash('sha256').update(JSON.stringify(preAddressTables)).digest('hex') });
+  assert.deepEqual(readAddress(preAddressBackup), { postalCode: '', baseAddress: '', addressDetail: '' });
+  const preDeliverySnapshotTables = { ...preAddressTables,
     quote_deliveries: backup.tables.quote_deliveries.map(({ templateSnapshot, ...row }) => row),
   };
   const legacyDeliverySnapshotBackup = { format: 'salesinfo-portable-v22', tables: preDeliverySnapshotTables,
@@ -1118,6 +1131,7 @@ try {
   preSharedTemplatesBackup.close();
   preDefaultTemplateBackup.close();
   preDeliverySnapshotBackup.close();
+  preAddressBackup.close();
 }
 const mailDb = localDatabase();
 const jobKey = 'isolated-mail-test-scheduler-credential-0001';

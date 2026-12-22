@@ -48,7 +48,8 @@ export default {
     headers.set('oai-authenticated-user-email', email);
     headers.set('oai-authenticated-user-full-name', encodeURIComponent('시안 운영 관리자'));
     headers.set('oai-authenticated-user-full-name-encoding', 'percent-encoded-utf-8');
-    const previewEnv = { DB: env.DB, SALESINFO_OWNER_ID: 'local-owner', SALESINFO_LOCAL_QUOTE_MAIL: true };
+    const previewEnv = { DB: env.DB, SALESINFO_OWNER_ID: 'local-owner', SALESINFO_LOCAL_QUOTE_MAIL: true,
+      SALESINFO_GOOGLE_MAPS_EMBED_KEY: env.SALESINFO_GOOGLE_MAPS_EMBED_KEY };
     return crm.fetch(new Request(request, { headers }), previewEnv, context);
   },
 };

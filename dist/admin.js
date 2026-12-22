@@ -2,7 +2,7 @@
 
 const csvTemplates = {
   account: '회사명,대표연락처,이메일,업종\r\n예시 기업,홍길동,contact@example.com,IT 서비스\r\n',
-  lead: '회사명,이름,이메일,다음연락일,문의내용\r\n예시 기업,홍길동,contact@example.com,2027-01-15,도입 상담 요청\r\n',
+  lead: '회사명,이름,이메일,다음연락일,문의내용,연락처,포장용도,관심모델,월사용량,공급희망일\r\n예시 기업,홍길동,contact@example.com,2027-01-15,샘플 요청,,배달 도시락,몸체와 투명 뚜껑,4000,2027-02-01\r\n',
 };
 let adminPreview = null;
 const catalogFilters = { query: '', status: '', categoryId: '', unitId: '' };
@@ -253,18 +253,17 @@ function catalogItemsPage(priceOnly = false) {
   const title = priceOnly ? '단가 관리' : '품목 마스터';
   if (data.user.role !== 'admin') return heading(title, '관리자 권한이 필요합니다.');
   const states = [{ value: '1', label: '사용 중' }, { value: '0', label: '사용 중지' }];
-  const actions = '<a class="button" href="#catalog-history">전체 변경 이력</a><a class="button" href="/api/admin/catalog-export" download>품목 엑셀 다운로드</a>' +
-    action('open-catalog-update', '엑셀 일괄 변경');
   const navigation = priceOnly ? '<a class="button" href="#catalog-items">품목 마스터</a>'
     : '<a class="button" href="#quotes">견적·승인</a><a class="button" href="#catalog-prices">단가 관리</a>';
-  const registration = priceOnly ? '' : '<a class="button" href="/api/admin/catalog-template" download>엑셀 양식 받기</a>' +
-    action('open-catalog-import', '엑셀 일괄 등록') + action('add-catalog-item', '+ 품목 등록', 'primary');
+  const registration = priceOnly ? '' : action('add-catalog-item', '+ 품목 등록', 'primary');
+  const excelActions = (priceOnly ? '' : '<a class="button" href="/api/admin/catalog-template" download>엑셀 양식 받기</a>' + action('open-catalog-import', '엑셀 일괄 등록')) +
+    action('open-catalog-update', '엑셀 일괄 변경') + '<a class="button" href="/api/admin/catalog-export" download>품목 엑셀 다운로드</a>';
   const classification = priceOnly ? '' : `
       ${select('catalogCategory', catalogFilterChoices('category'), catalogFilters.categoryId, 'data-catalog-filter="categoryId" aria-label="품목 분류"', '전체 분류')}
       ${select('catalogUnit', catalogFilterChoices('unit'), catalogFilters.unitId, 'data-catalog-filter="unitId" aria-label="판매 단위"', '전체 판매 단위')}`;
   return heading(title, priceOnly ? '견적에 불러올 품목별 기본 판매 단가를 개별 또는 엑셀로 변경하세요.'
-    : '견적에서 불러올 품목과 사용 상태를 관리하세요.', navigation + actions + registration) +
-    `<section class="panel"><div class="view-top"><div class="filters catalog-filters">
+    : '견적에서 불러올 품목과 사용 상태를 관리하세요.', navigation + '<a class="button" href="#catalog-history">전체 변경 이력</a>' + registration) +
+    `<section class="panel"><details class="catalog-excel"><summary>엑셀 작업</summary><div class="filters">${excelActions}</div></details><div class="view-top"><div class="filters catalog-filters">
       ${input('catalogQuery', catalogFilters.query, 'type="search" class="filter-search" data-catalog-query aria-label="품목 검색" placeholder="품목 코드, 품목명 또는 분류"')}
       ${classification}
       ${select('catalogStatus', states, catalogFilters.status, 'data-catalog-filter="status" aria-label="품목 상태"', '전체 상태')}
@@ -368,7 +367,7 @@ function catalogItemEditor(item) {
     '<p class="panel-caption">품목을 등록하려면 <a href="#catalog-units">판매 단위 마스터</a>에서 사용할 단위를 먼저 등록해 주세요.</p>';
   openDialog(item ? '품목 수정' : '품목 등록', item?.code || '',
     `<form data-catalog-item="${item?.id || ''}" data-version="${item?.version ?? 0}">
-      <div class="form-grid">${fields}</div>${unitHelp}<p class="form-error" role="alert"></p>
+      ${item ? action('pack-part', '용기 규격·샘플 설정', '', item.id) : ''}<div class="form-grid">${fields}</div>${unitHelp}<p class="form-error" role="alert"></p>
       <div class="form-end">${action('close', '닫기')}<button class="button primary" type="submit">${item ? '저장' : '등록'}</button></div>
     </form>`);
   const description = dialog.querySelector('[name="description"]');

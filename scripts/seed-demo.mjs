@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { openLocalSqlite } from './local-db.mjs';
 import { meetingSampleRecordsQuery } from '../worker/meetings.mjs';
 
-const output = fileURLToPath(new URL('../.salesinfo-local/demo.sqlite', import.meta.url));
+const { values: options } = parseArgs({ options: { large: { type: 'boolean' }, output: { type: 'string' } } });
+const large = Boolean(options.large);
+const output = options.output ? resolve(options.output) : fileURLToPath(new URL('../.salesinfo-local/demo.sqlite', import.meta.url));
 const scenarios = [
   ['제조', '생산 품질 대시보드', '공정 실적 검증', '설비 운영 연동'],
   ['물류', '출고 관제 시스템', '운송사 포털', '재고 추적 연동'],
@@ -27,6 +31,23 @@ const inquiryTopics = ['제품·도입', '견적', '기술 지원', '기타'];
 const ticketTopics = ['대시보드 접근 문의', 'CSV 일괄 등록 오류', '계정 권한 요청', '보고서 합계 확인', '연동 데이터 누락 문의', '알림 수신 확인'];
 const actions = ['요구사항 문서 공유', '예산·구매 일정 확인', '시연 일정 조율', '기술 검토 의견 회신', '제안 조건 재검토', '도입 범위 확인'];
 const lostReasons = ['예산 축소', '내부 우선순위 변경', '기존 솔루션 유지', '타사 제안 채택'];
+const sampleProducts = [
+  ['다용도 PET 투명 트레이', '트레이·용기', '개', 165],
+  ['수산 진공포장 트레이', '트레이·용기', '개', 480],
+  ['정육 흡수패드 트레이', '트레이·용기', '개', 330],
+  ['조리식품 PP 도시락 용기', '트레이·용기', '세트', 650],
+  ['베이커리 투명 샌드위치 케이스', '트레이·용기', '개', 420],
+  ['청과 통기형 포장 용기', '트레이·용기', '박스', 37000],
+  ['식품용 진공 포장봉투', '필름·봉투', '팩', 16900],
+  ['식품용 실링 필름', '필름·봉투', '롤', 28400],
+  ['맞춤 인쇄 포장 필름', '필름·봉투', '롤', 68500],
+  ['베이커리 크라프트 상자', '상자·완충재', '개', 570],
+  ['냉장 배송 골판지 상자', '상자·완충재', '개', 1350],
+  ['식품 식별 라벨', '라벨', '장', 64],
+];
+const samplePositions = ['주임', '대리', '과장', '팀장'];
+const sampleDuties = ['구매', '자재·물류', '품질관리'];
+const sampleStages = ['발굴', '상담', '제안', '협상', '실주'];
 const dayMs = 86_400_000;
 const clock = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'medium' });
 const now = clock.format(new Date()).replace(' ', 'T');
@@ -60,6 +81,29 @@ function idFor(prefix) {
   return `${prefix}-${next.toString(16).toUpperCase().padStart(8, '0')}${'0'.repeat(24)}`;
 }
 
+function seedSampleMasters(put) {
+  function seedMaster(table, prefix, names) {
+    return new Map([...new Set(names)].map(name => {
+      const id = idFor(prefix);
+      put(table, { id, name });
+      return [name, id];
+    }));
+  }
+  const categories = seedMaster('catalog_categories', 'CG', sampleProducts.map(([, category]) => category));
+  const units = seedMaster('catalog_units', 'CU', sampleProducts.map(([, , unit]) => unit));
+  const positions = seedMaster('contact_positions', 'CP', samplePositions);
+  const duties = seedMaster('contact_duties', 'CD', sampleDuties);
+  const catalog = sampleProducts.map(([name, category, unit, unitPrice], i) => {
+    const id = idFor('CI');
+    const code = `DEMO-${String(i + 1).padStart(2, '0')}`;
+    put('catalog_items', { id, code, codeKey: keyFor(code), name, category, unit, unitPrice,
+      categoryId: categories.get(category), unitId: units.get(unit), description: '시안 견적과 단가 관리를 위한 합성 품목입니다.',
+      createdAt: now, updatedAt: now });
+    return { catalogId: id, code, name, unit, unitPrice };
+  });
+  return { catalog, positions, duties };
+}
+
 function generateDemo(db) {
   const prepared = new Map();
   const counts = {};
@@ -72,9 +116,9 @@ function generateDemo(db) {
     counts[table] = (counts[table] || 0) + 1;
   };
   const admin = { id: 'local-owner', name: '시안 운영 관리자', role: 'admin', active: 1, verifiedEmail: 'admin@salesinfo.example' };
-  const staff = employeeNames.map((name, i) => ({
+  const staff = (large ? employeeNames : employeeNames.slice(0, 11)).map((name, i) => ({
     id: `demo-staff-${String(i + 1).padStart(2, '0')}`, name: `[샘플] ${name}`, role: 'member',
-    active: i < 18 ? 1 : 0, verifiedEmail: `staff${String(i + 1).padStart(2, '0')}@salesinfo.example`,
+    active: i < (large ? 18 : 10) ? 1 : 0, verifiedEmail: `staff${String(i + 1).padStart(2, '0')}@salesinfo.example`,
   }));
   const team = [admin, ...staff];
   const enabled = team.filter(user => user.active);
@@ -82,24 +126,29 @@ function generateDemo(db) {
   for (const [i, user] of staff.entries()) put('staff_access', { email: user.verifiedEmail, role: i < 3 ? 'manager' : 'member', enabled: user.active,
     memberId: user.id, lastSeenAt: user.active ? stamp(-random(1, 15)) : null, createdAt: stamp(-550), updatedAt: stamp(user.active ? -540 : -100) });
   for (const [i, topic] of ['기본', ...inquiryTopics].entries()) put('inquiry_routes', { topic, owner: enabled[i % enabled.length].id });
+  const masters = large ? null : seedSampleMasters(put);
 
   const writeActivity = (recordId, accountId, owner, date, type, text) =>
     put('activities', { id: idFor('E'), accountId, recordId, type, text, owner, date });
   const followup = (targetKind, targetId, accountId, owner, title, due, createdAt, completedAt = null, originKey = null, note = '') =>
     put('followups', { id: idFor('W'), targetKind, targetId, accountId, owner, title, due, note, status: completedAt ? '완료' : '대기', completedAt, originKey, createdAt });
 
-  const accounts = Array.from({ length: 480 }, (_, i) => {
+  const accounts = Array.from({ length: large ? 480 : 50 }, (_, i) => {
     const name = `[샘플] ${wellKnownCompanies[i] || `${brands[i % brands.length]}${divisions[Math.floor(i / brands.length) % divisions.length]} ${branches[Math.floor(i / (brands.length * divisions.length))]}`}`;
     const scenario = scenarios[i % scenarios.length];
     const code = String(i + 1).padStart(3, '0');
     const offset = -560 - (i % 180);
     const owner = enabled[i % enabled.length].id;
+    const contactPosition = samplePositions[i % samplePositions.length];
     const account = { id: idFor('A'), name, nameKey: keyFor(name), industry: scenario[0], contact: person(i),
-      email: `purchasing-${code}@customer.example`, owner, createdAt: stamp(offset) };
+      email: `purchasing-${code}@customer.example`, owner, createdAt: stamp(offset),
+      ...(masters ? { contactPosition, contactPositionId: masters.positions.get(contactPosition) } : {}) };
     put('accounts', account);
     for (const [j, position] of ['procurement', 'it', 'operations'].entries()) {
       const email = `${position}-${code}@customer.example`;
-      put('contacts', { accountId: account.id, contactKey: keyFor(email), name: person(i + j * 17 + 1), email });
+      const responsibility = sampleDuties[j];
+      put('contacts', { accountId: account.id, contactKey: keyFor(email), name: person(i + j * 17 + 1), email,
+        ...(masters ? { responsibility, dutyId: masters.duties.get(responsibility), position: contactPosition, positionId: account.contactPositionId } : {}) });
     }
     writeActivity(account.id, account.id, owner, account.createdAt, '고객사 등록', '구매·IT·운영 담당 연락처를 등록했습니다.');
     return { ...account, scenario };
@@ -116,12 +165,14 @@ function generateDemo(db) {
   }
 
   const accountContracts = new Map();
-  for (let i = 0; i < 2400; i++) {
+  for (let i = 0; i < (large ? 2400 : 65); i++) {
     const account = accounts[i % accounts.length];
     const round = Math.floor(i / accounts.length);
-    const product = account.scenario[1 + (round + i % 3) % 3];
-    const offset = random(0, 99) < 25 ? -random(0, 45) : -random(19, 470);
-    const converted = (i % accounts.length + round) % 5 < 3;
+    const sampleLines = masters ? [masters.catalog[i % masters.catalog.length], masters.catalog[(i + 5) % masters.catalog.length]]
+      .map((item, index) => ({ ...item, quantity: item.unit === '개' || item.unit === '장' ? 100 + (i % 5) * 25 : 4 + (i + index) % 6 })) : null;
+    const product = sampleLines?.[0].name ?? account.scenario[1 + (round + i % 3) % 3];
+    const offset = large ? (random(0, 99) < 25 ? -random(0, 45) : -random(19, 470)) : -5 - i % 29;
+    const converted = large ? (i % accounts.length + round) % 5 < 3 : i < accounts.length;
     const inactive = converted && offset < -120 && i % 83 === 0;
     const owner = inactive ? staff[18 + i % 2].id : enabled[(i + 3 * round) % enabled.length].id;
     const source = pick(leadSources);
@@ -134,10 +185,13 @@ function generateDemo(db) {
       leadStatus = '전환 완료';
       const openAt = Math.min(offset + random(2, 12), 0);
       const chance = random(0, 99);
-      const closed = inactive || (openAt <= -4 && chance < 61);
-      const stage = closed ? (chance < 44 ? '수주' : '실주') : pick(['발굴', '상담', '제안', '제안', '협상']);
+      const stage = large
+        ? (inactive || (openAt <= -4 && chance < 61) ? (chance < 44 ? '수주' : '실주') : pick(['발굴', '상담', '제안', '제안', '협상']))
+        : (i < 30 ? '수주' : sampleStages[(i - 30) % sampleStages.length]);
+      const closed = stage === '수주' || stage === '실주';
       const closeDay = closed ? Math.min(openAt + random(4, 55), 0) : Math.max(openAt + 1, random(-18, 100));
-      const amount = random(9, 780) * 50;
+      const sampleNet = sampleLines?.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+      const amount = sampleNet === undefined ? random(9, 780) * 50 : Math.max(1, Math.round(sampleNet / 10000));
       const outcome = stage === '실주' ? pick(lostReasons) : stage === '수주' ? '고객이 공급 범위와 도입 일정을 확정했습니다.' : '';
       const createdAt = stamp(openAt, '11:00:00');
       put('deals', { id: dealId, name: `${account.name} ${product}`, accountId: account.id, owner, stage, amount,
@@ -148,11 +202,13 @@ function generateDemo(db) {
       if (closed) writeActivity(dealId, account.id, owner, stamp(closeDay, '14:00:00'), '상태 변경', `${stage} 확정 · ${outcome}`);
       let quoteId = null;
       let quoteTotal = amount * 10000;
-      if (stage === '수주' || stage === '제안' || stage === '협상' || (stage === '실주' && i % 2 === 0)) {
-        const quoteStatus = stage === '수주' ? '승인' : pick(['초안', '승인 대기', '승인 대기', '승인', '반려']);
+      if (sampleLines || stage === '수주' || stage === '제안' || stage === '협상' || (stage === '실주' && i % 2 === 0)) {
+        const quoteStatus = sampleLines
+          ? ({ 수주: '승인', 실주: '반려', 협상: '승인', 제안: '승인 대기' }[stage] || '초안')
+          : stage === '수주' ? '승인' : pick(['초안', '승인 대기', '승인 대기', '승인', '반려']);
         const quoteAt = Math.min(0, openAt + 1);
-        const validUntil = quoteStatus === '승인 대기' ? day(random(3, 45)) : day(quoteAt + 45);
-        const items = [
+        const validUntil = quoteStatus === '승인 대기' || (sampleLines && !closed) ? day(random(3, 45)) : day(quoteAt + 45);
+        const items = sampleLines || [
           { name: product, quantity: 1, unitPrice: Math.round((amount * 10000 * .8) / 1000) * 1000 },
           { name: '운영 교육 및 구축 지원', quantity: 2, unitPrice: Math.round((amount * 10000 * .1) / 1000) * 1000 },
         ];
@@ -161,7 +217,10 @@ function generateDemo(db) {
         const id = idFor('Q');
         const version = quoteStatus === '초안' ? 1 : quoteStatus === '승인 대기' ? 2 : 3;
         put('quotes', { id, dealId, owner, customerName: account.name, customerContact: account.contact, title: `${account.name} ${product} 견적`,
-          validUntil, itemsJson: JSON.stringify(items), taxRate: 10, net, tax, total: net + tax, note: '부가세 포함 · 구축 범위와 지원 조건을 포함한 시안 견적입니다.', status: quoteStatus, version, createdAt: stamp(quoteAt, '10:30:00') });
+          validUntil, itemsJson: JSON.stringify(items), taxRate: 10, net, tax, total: net + tax,
+          note: sampleLines ? '시연용 품목, 수량과 공급 조건입니다.' : '부가세 포함 · 구축 범위와 지원 조건을 포함한 시안 견적입니다.',
+          status: quoteStatus, version, createdAt: stamp(quoteAt, '10:30:00'),
+          ...(sampleLines ? { recipientDuty: '대표 연락처', recipientPosition: account.contactPosition, recipientEmail: account.email } : {}) });
         const event = (action, actor, note, hours) => put('quote_events', { id: idFor('QE'), quoteId: id, action, note, actor, date: stamp(quoteAt, `${hours}:30:00`) });
         event('초안 생성', owner, '단가와 공급 범위를 입력했습니다.', '10');
         if (version >= 2) event('승인 요청', owner, '할인율과 유지보수 조건 검토를 요청했습니다.', '11');
@@ -208,8 +267,8 @@ function generateDemo(db) {
     if (i % 3 === 0 && leadStatus !== '신규') writeActivity(leadId, account.id, owner, stamp(Math.min(0, offset + 2), '15:00:00'), '이메일', '제품 자료와 다음 상담 후보 일정을 공유했습니다.');
   }
 
-  for (let i = 0; i < 1440; i++) {
-    const account = accounts[(i * 37 + Math.floor(i / 480)) % accounts.length];
+  for (let i = 0; i < (large ? 1440 : 32); i++) {
+    const account = accounts[(i * 37 + Math.floor(i / accounts.length)) % accounts.length];
     const liveCase = i < enabled.length * 2;
     const offset = random(0, 99) < 22 ? -random(1, 38) : -random(12, 435);
     const createdAt = liveCase ? moveMinutes(now, -140 - (i % 10) * 9) : stamp(offset, '10:00:00');
@@ -239,7 +298,7 @@ function generateDemo(db) {
 
   const startOfWeek = -((weekday(0) + 6) % 7);
   const archivedRecords = db.prepare(meetingSampleRecordsQuery);
-  for (let i = 53; i >= 0; i--) {
+  for (let i = large ? 53 : 5; i >= 0; i--) {
     const offset = startOfWeek - 7 * i;
     const week = day(offset);
     const completed = i > 0 && i % 11 !== 0;
@@ -289,7 +348,7 @@ if (existsSync(output)) {
     const counts = generateDemo(db);
     if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('샘플 데이터의 레코드 연결을 확인해 주세요.');
     db.exec('COMMIT');
-    mkdirSync(new URL('../.salesinfo-local/', import.meta.url), { recursive: true });
+    mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, '', { flag: 'wx' });
     reserved = true;
     db.prepare('VACUUM INTO ?').run(output);

@@ -2,14 +2,17 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
+import { fieldBackupTables, addressBackupTables, archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
 import { openLocalSqlite } from './local-db.mjs';
 
 function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
-    ['salesinfo-portable-v22', backupTables],
+    ['salesinfo-portable-v25', fieldBackupTables],
+    ['salesinfo-portable-v24', addressBackupTables],
+    ['salesinfo-portable-v23', addressBackupTables],
+    ['salesinfo-portable-v22', addressBackupTables],
     ['salesinfo-portable-v21', sharedQuoteTemplateBackupTables],
     ['salesinfo-portable-v20', catalogClassificationBackupTables],
     ['salesinfo-portable-v19', positionBackupTables],
@@ -40,6 +43,15 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version < 26) {
+    const demand = {modelInterest:'',monthlyQty:null,launchOn:''};
+    normalized.leads = normalized.leads.map(row=>withDefaults(row,{...demand,phone:'',application:''}));
+    normalized.field_visits = normalized.field_visits.map(row=>withDefaults(row,{...demand,disposition:'진행',dispositionNote:'',reorderDue:''}));
+    normalized.tickets = normalized.tickets.map(row=>withDefaults(row,{fieldOrderId:'',fieldItemCode:'',issueKind:''}));
+  }
+  if (version < 24) {
+    normalized.accounts = normalized.accounts.map(row => withDefaults(row, { postalCode: '', baseAddress: '', addressDetail: '' }));
+  }
   if (version === 13) {
     normalized.quote_deliveries = normalized.quote_deliveries.map(row => withDefaults(row, { attachmentPdf: '' }));
   }
@@ -97,6 +109,7 @@ export function restoreIntoEmptyDatabase(database, backup) {
       counts[table] = Number(database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count);
       if (counts[table] !== tables[table].length) throw new Error(`${table}의 복구 개수가 백업과 일치하지 않습니다.`);
     }
+    if (version === 25) database.exec("UPDATE leads SET phone=COALESCE(NULLIF(leads.phone,''), v.contactPhone),application=COALESCE(NULLIF(leads.application,''),v.purpose) FROM field_visits v WHERE v.leadId=leads.id");
     if (version < 11) {
       database.exec(readFileSync(new URL('../drizzle/0016_link_contact_duties.sql', import.meta.url), 'utf8'));
       counts.contact_duties = database.prepare('SELECT COUNT(*) AS count FROM contact_duties').get().count;

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#eff4fc">
+  <meta name="theme-color" content="#f4f6f8">
+  <meta name="google-maps-embed-key" content="">
   <meta name="description" content="고객, 영업 파이프라인과 지원 티켓을 연결하는 salesINFO CRM">
   <title>salesINFO | 영업 워크스페이스</title>
   <link rel="stylesheet" href="style.css">
@@ -20,73 +21,159 @@
   <script src="workspace-tabs.js" defer></script>
   <script src="sales-progress.js" defer></script>
   <script src="business-flows.js" defer></script>
+  <script src="account-address.js" defer></script>
+  <script src="pack-lifecycle.js" defer></script>
+  <script src="field-sales.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main-content">본문으로 건너뛰기</a>
+  <!-- Lucide navigation and metric icons.
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+
+Feather-derived icons: MIT License
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+  -->
+  <svg class="icon-definitions" aria-hidden="true" width="0" height="0"><defs>
+      <symbol id="icon-book-open" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+      <symbol id="icon-briefcase-business" viewBox="0 0 24 24"><path d="M12 12h.01"/><path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><path d="M22 13a18.15 18.15 0 0 1-20 0"/><rect width="20" height="14" x="2" y="6" rx="2"/></symbol>
+      <symbol id="icon-building2" viewBox="0 0 24 24"><path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/></symbol>
+      <symbol id="icon-calendar-days" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol>
+      <symbol id="icon-chart-no-axes-combined" viewBox="0 0 24 24"><path d="M12 16v5"/><path d="M16 14v7"/><path d="M20 10v11"/><path d="m22 3-8.646 8.646a.5.5 0 0 1-.708 0L9.354 8.354a.5.5 0 0 0-.707 0L2 15"/><path d="M4 18v3"/><path d="M8 14v7"/></symbol>
+      <symbol id="icon-clipboard-check" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol>
+      <symbol id="icon-clock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol>
+      <symbol id="icon-columns3" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></symbol>
+      <symbol id="icon-contact" viewBox="0 0 24 24"><path d="M16 2v2"/><path d="M7 22v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"/><path d="M8 2v2"/><circle cx="12" cy="11" r="3"/><rect x="3" y="4" width="18" height="18" rx="2"/></symbol>
+      <symbol id="icon-contact-round" viewBox="0 0 24 24"><path d="M16 2v2"/><path d="M17.915 22a6 6 0 0 0-12 0"/><path d="M8 2v2"/><circle cx="12" cy="12" r="4"/><rect x="3" y="4" width="18" height="18" rx="2"/></symbol>
+      <symbol id="icon-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+      <symbol id="icon-files" viewBox="0 0 24 24"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></symbol>
+      <symbol id="icon-folder-tree" viewBox="0 0 24 24"><path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M3 5a2 2 0 0 0 2 2h3"/><path d="M3 3v13a2 2 0 0 0 2 2h3"/></symbol>
+      <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+      <symbol id="icon-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+      <symbol id="icon-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+      <symbol id="icon-list-todo" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/></symbol>
+      <symbol id="icon-mail" viewBox="0 0 24 24"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></symbol>
+      <symbol id="icon-menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+      <symbol id="icon-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></symbol>
+      <symbol id="icon-package-check" viewBox="0 0 24 24"><path d="M12 22V12"/><path d="m16 17 2 2 4-4"/><path d="M21 11.127V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.729l7 4a2 2 0 0 0 2 .001l1.32-.753"/><path d="M3.29 7 12 12l8.71-5"/><path d="m7.5 4.27 8.997 5.148"/></symbol>
+      <symbol id="icon-panels-top-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></symbol>
+      <symbol id="icon-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+      <symbol id="icon-ruler" viewBox="0 0 24 24"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></symbol>
+      <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="icon-shuffle" viewBox="0 0 24 24"><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></symbol>
+      <symbol id="icon-tags" viewBox="0 0 24 24"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z"/><path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193"/><circle cx="10.5" cy="6.5" r=".5" fill="currentColor"/></symbol>
+      <symbol id="icon-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+      <symbol id="icon-ticket" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></symbol>
+      <symbol id="icon-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></symbol>
+      <symbol id="icon-user-round-plus" viewBox="0 0 24 24"><path d="M2 21a8 8 0 0 1 13.292-6"/><circle cx="10" cy="8" r="5"/><path d="M19 16v6"/><path d="M22 19h-6"/></symbol>
+      <symbol id="icon-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol>
+      <symbol id="icon-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+      <symbol id="icon-workflow" viewBox="0 0 24 24"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></symbol>
+  </defs></svg>
   <div class="shell">
     <aside class="sidebar" id="sidebar">
       <a class="brand" data-workspace-home href="#overview" aria-label="영업 현황으로 이동" title="영업 현황으로 이동"><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark">sales<span class="brand-accent">INFO</span></span></a>
       <nav class="sidebar-groups" aria-label="업무 메뉴">
         <details class="nav-group" data-nav-group="workspace" open>
           <summary class="nav-label"><h2>워크스페이스</h2></summary>
-          <a href="#workspace-flow" aria-label="워크스페이스 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
-          <a href="#overview"><span aria-hidden="true">◫</span>영업 현황</a>
-          <a href="#workday"><span aria-hidden="true">☷</span>오늘 할 일</a>
-          <a href="#weekly"><span aria-hidden="true">▦</span>주간 영업회의</a>
-          <a href="#followups"><span aria-hidden="true">☑</span>후속 업무</a>
+          <a href="#overview"><svg class="ui-icon" aria-hidden="true"><use href="#icon-panels-top-left"></use></svg>영업 현황</a>
+          <a href="#workday"><svg class="ui-icon" aria-hidden="true"><use href="#icon-list-checks"></use></svg>오늘 할 일</a>
+          <a href="#followups"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clipboard-check"></use></svg>후속 업무</a>
+          <a href="#weekly"><svg class="ui-icon" aria-hidden="true"><use href="#icon-calendar-days"></use></svg>주간 영업회의</a>
+          <a href="#workspace-flow" aria-label="워크스페이스 업무 흐름"><svg class="ui-icon" aria-hidden="true"><use href="#icon-workflow"></use></svg>업무 흐름</a>
         </details>
         <details class="nav-group" data-nav-group="sales" open>
           <summary class="nav-label"><h2>영업</h2></summary>
-          <a href="#sales-flow" aria-label="영업 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
-          <a href="#leads"><span aria-hidden="true">◎</span>리드</a>
-          <a href="#intake"><span aria-hidden="true">⊕</span>웹 문의</a>
-          <a href="#accounts"><span aria-hidden="true">▥</span>고객사</a>
-          <a href="#pipeline"><span aria-hidden="true">◧</span>파이프라인</a>
-          <a href="#quotes"><span aria-hidden="true">▤</span>견적·승인</a>
-          <a href="#contracts"><span aria-hidden="true">▧</span>계약·갱신</a>
+          <a href="#sales-flow" aria-label="영업 업무 흐름"><svg class="ui-icon" aria-hidden="true"><use href="#icon-workflow"></use></svg>업무 흐름</a>
+          <a href="#intake"><svg class="ui-icon" aria-hidden="true"><use href="#icon-inbox"></use></svg>웹 문의</a>
+          <a href="#leads"><svg class="ui-icon" aria-hidden="true"><use href="#icon-contact-round"></use></svg>리드</a>
+          <a href="#accounts"><svg class="ui-icon" aria-hidden="true"><use href="#icon-building2"></use></svg>고객사</a>
+          <a href="#field-sales"><svg class="ui-icon" aria-hidden="true"><use href="#icon-briefcase-business"></use></svg>방문·샘플 영업</a>
+          <a href="#pipeline"><svg class="ui-icon" aria-hidden="true"><use href="#icon-columns3"></use></svg>파이프라인</a>
+          <a href="#quotes"><svg class="ui-icon" aria-hidden="true"><use href="#icon-file-text"></use></svg>견적·승인</a>
+          <a href="#pack-orders"><svg class="ui-icon" aria-hidden="true"><use href="#icon-package-check"></use></svg>고객 발주·재주문</a>
+          <a href="#contracts"><svg class="ui-icon" aria-hidden="true"><use href="#icon-files"></use></svg>계약·갱신</a>
         </details>
         <details class="nav-group" data-nav-group="operations" open>
           <summary class="nav-label"><h2>서비스·운영</h2></summary>
-          <a href="#operations-flow" aria-label="서비스·운영 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
-          <a href="#tickets"><span aria-hidden="true">◇</span>지원 티켓</a>
-          <a href="#activities"><span aria-hidden="true">◷</span>활동</a>
-          <a href="#reports"><span aria-hidden="true">◒</span>운영 리포트</a>
-          <a href="#admin" data-admin-only hidden><span aria-hidden="true">⚙</span>운영 관리</a>
-          <a href="#staff" data-admin-only hidden><span class="nav-person" aria-hidden="true"></span>사용자 관리</a>
+          <a href="#operations-flow" aria-label="서비스·운영 업무 흐름"><svg class="ui-icon" aria-hidden="true"><use href="#icon-workflow"></use></svg>업무 흐름</a>
+          <a href="#tickets"><svg class="ui-icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>지원 티켓</a>
+          <a href="#activities"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock3"></use></svg>활동</a>
+          <a href="#reports"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chart-no-axes-combined"></use></svg>운영 리포트</a>
         </details>
         <details class="nav-group" data-nav-group="reference" data-admin-only open hidden>
           <summary class="nav-label"><h2>기준정보</h2></summary>
-          <a href="#reference-flow" aria-label="기준정보 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
-          <a href="#catalog-items"><span aria-hidden="true">▣</span>품목 마스터</a>
-          <a href="#catalog-categories"><span aria-hidden="true">▦</span>품목 분류 마스터</a>
-          <a href="#catalog-units"><span aria-hidden="true">◩</span>판매 단위 마스터</a>
-          <a href="#catalog-prices"><span aria-hidden="true">₩</span>단가 관리</a>
-          <a href="#catalog-history"><span aria-hidden="true">◷</span>전체 품목 변경 이력</a>
-          <a href="#contact-duties"><span aria-hidden="true">☷</span>담당 업무 마스터</a>
-          <a href="#contact-positions"><span class="nav-person" aria-hidden="true"></span>직책 마스터</a>
-          <a href="#quote-email-templates"><span aria-hidden="true">✉</span>견적 이메일 템플릿</a>
-          <a href="#inquiry-routing"><span aria-hidden="true">⇄</span>웹 문의 배정 규칙</a>
+          <a href="#reference-flow" aria-label="기준정보 업무 흐름"><svg class="ui-icon" aria-hidden="true"><use href="#icon-workflow"></use></svg>업무 흐름</a>
+          <a href="#catalog-categories"><svg class="ui-icon" aria-hidden="true"><use href="#icon-folder-tree"></use></svg>품목 분류 마스터</a>
+          <a href="#catalog-units"><svg class="ui-icon" aria-hidden="true"><use href="#icon-ruler"></use></svg>판매 단위 마스터</a>
+          <a href="#catalog-items"><svg class="ui-icon" aria-hidden="true"><use href="#icon-package"></use></svg>품목 마스터</a>
+          <a href="#catalog-prices"><svg class="ui-icon" aria-hidden="true"><use href="#icon-tags"></use></svg>단가 관리</a>
+          <a href="#catalog-history"><svg class="ui-icon" aria-hidden="true"><use href="#icon-history"></use></svg>전체 품목 변경 이력</a>
+          <a href="#contact-positions"><svg class="ui-icon" aria-hidden="true"><use href="#icon-contact"></use></svg>직책 마스터</a>
+          <a href="#contact-duties"><svg class="ui-icon" aria-hidden="true"><use href="#icon-list-todo"></use></svg>담당 업무 마스터</a>
+          <a href="#quote-email-templates"><svg class="ui-icon" aria-hidden="true"><use href="#icon-mail"></use></svg>견적 이메일 템플릿</a>
+          <a href="#inquiry-routing"><svg class="ui-icon" aria-hidden="true"><use href="#icon-shuffle"></use></svg>웹 문의 배정 규칙</a>
         </details>
         <details class="nav-group" data-nav-group="design" open>
-          <summary class="nav-label"><h2>설계 자료</h2></summary>
-          <a href="#design-flow" aria-label="설계 자료 업무 흐름"><span aria-hidden="true">⇢</span>업무 흐름</a>
-          <a href="#analysis"><span aria-hidden="true">≣</span>Salesforce 기능 분석</a>
+          <summary class="nav-label"><h2>맞춤 용기·설계 자료</h2></summary>
+          <a href="#design-flow" aria-label="맞춤 용기 개발 흐름"><svg class="ui-icon" aria-hidden="true"><use href="#icon-workflow"></use></svg>업무 흐름</a>
+          <a href="#analysis"><svg class="ui-icon" aria-hidden="true"><use href="#icon-book-open"></use></svg>Salesforce 기능 분석</a>
+        </details>
+        <details class="nav-group" data-nav-group="administration" data-admin-only open hidden>
+          <summary class="nav-label"><h2>관리자</h2></summary>
+          <a href="#staff" data-admin-only hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-users"></use></svg>사용자 관리</a>
+          <a href="#admin" data-admin-only hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg>운영 관리</a>
         </details>
       </nav>
       <nav class="sidebar-rail" aria-label="업무 메뉴 아이콘"></nav>
       <div class="sidebar-foot" id="profile" aria-live="polite"></div>
     </aside>
+    <button type="button" class="menu-scrim" data-action="close-menu" aria-label="업무 메뉴 닫기"></button>
     <div class="work-area">
       <header class="workspace-header">
         <div class="topbar">
-          <button class="icon-button menu-toggle" data-action="menu" aria-label="메뉴 열기" aria-controls="sidebar" aria-expanded="false">☰</button>
+          <button class="icon-button menu-toggle" data-action="menu" aria-label="메뉴 열기" aria-controls="sidebar" aria-expanded="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-menu"></use></svg></button>
           <a class="mobile-home-link" data-workspace-home href="#overview" aria-label="영업 현황으로 이동" title="영업 현황으로 이동"><span class="brand-mark" aria-hidden="true"></span></a>
           <button type="button" class="icon-button desktop-sidebar-toggle" aria-label="왼쪽 메뉴 접기" title="왼쪽 메뉴 접기" aria-controls="sidebar" aria-expanded="true"><span class="sidebar-toggle-icon" aria-hidden="true"></span></button>
           <div class="breadcrumb"><span id="crumb-group">워크스페이스</span><span aria-hidden="true">/</span><strong id="crumb">영업 현황</strong></div>
           <button class="search-button" data-action="search" aria-label="통합 검색"><span class="magnifier" aria-hidden="true"></span><span>통합 검색</span><kbd>Ctrl K</kbd></button>
           <a class="button alert-link" href="#alerts" aria-label="응답 기한 알림"><span class="alert-icon" aria-hidden="true"></span><span class="alert-link-label">알림</span><span class="alert-count" id="alert-count" hidden></span></a>
-          <button class="icon-button refresh-button" data-action="refresh" title="서버에서 새로고침" aria-label="서버에서 새로고침">⟳</button>
+          <button class="icon-button refresh-button" data-action="refresh" title="서버에서 새로고침" aria-label="서버에서 새로고침"><svg class="ui-icon" aria-hidden="true"><use href="#icon-refresh-cw"></use></svg></button>
         </div>
         <nav id="workspace-menu-tabs" class="workspace-menu-tabs" aria-label="열린 메뉴" hidden>
           <div class="workspace-menu-scroll"></div>

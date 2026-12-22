@@ -1,6 +1,7 @@
 'use strict';
 
 const workdayTypes = {
+  'pack-visit': '방문·샘플',
   followup: '후속 업무', lead: '리드 연락', deal: '거래 마감', quote: '견적 승인', contract: '계약 갱신', ticket: '첫 응대',
 };
 const workdayPeriods = {
@@ -72,15 +73,16 @@ function workdayItems(today) {
   const tasks = data.followups.filter(item => item.status === '대기');
   const intakeByLead = new Map(data.followups.filter(item => item.originKey && item.targetKind === 'lead').map(item => [item.targetId, item]));
   const activeLeads = data.leads.filter(item => {
-    if (item.dealId || item.status === '전환 완료') return false;
+    if (data.fieldVisits.some(v => v.leadId === item.id) || item.dealId || item.status === '전환 완료') return false;
     const intake = intakeByLead.get(item.id);
     return !intake || (intake.status !== '대기' && item.followUp && item.followUp !== intake.due);
   });
   const dealOwners = new Map(data.deals.map(item => [item.id, item.owner]));
   return [
+    ...packWorkItems(),
     ...tasks.map(workdayFollowup),
     ...activeLeads.map(item => ({ kind: 'lead', id: item.id, title: item.name, owner: item.owner, due: item.followUp, context: item.company })),
-    ...openDeals(data.deals).map(item => ({ kind: 'deal', id: item.id, title: item.name, owner: item.owner, due: item.close, context: customer(item.accountId) })),
+    ...openDeals(data.deals).filter(d=>!data.fieldVisits.some(v=>v.dealId===d.id)).map(item => ({ kind: 'deal', id: item.id, title: item.name, owner: item.owner, due: item.close, context: customer(item.accountId) })),
     ...data.quotes.filter(item => hasTeamEdit() && item.status === '승인 대기')
       .map(item => ({ kind: 'quote', id: item.id, title: item.title, owner: dealOwners.get(item.dealId), due: '', context: item.customerName })),
     ...data.contracts.filter(item => item.status === '유효' && item.renewalOn && item.startsOn <= today && (!item.endsOn || item.endsOn >= today))
@@ -252,8 +254,8 @@ function workdayPage() {
       <button type="button" class="button" data-workday-status="completed"${activeClass(workdayCompleted)}>완료한 후속 업무</button>
     </div>${select('workdayOwner', scope, workdayOwner, 'data-workday-filter aria-label="업무 범위"')}
     ${workdayCompleted ? '' : select('workdayType', types, workdayType, 'data-workday-filter aria-label="업무 유형"', '모든 유형')}`;
-  return heading('오늘 할 일', '연락, 승인, 갱신과 첫 응대를 한곳에서 확인하고 기록을 열어 처리하세요.', controls, `${shortDate(day())} · 한국 시간`) +
-    `<div data-live-followups>${workdayContent()}</div>`;
+  return heading('오늘 할 일', '연락, 승인, 갱신과 첫 응대를 한곳에서 확인하고 기록을 열어 처리하세요.', '', `${shortDate(day())} · 한국 시간`) +
+    `<div class="view-controls" role="group" aria-label="업무 목록 보기 및 필터">${controls}</div><div data-live-followups>${workdayContent()}</div>`;
 }
 
 function broadcastFollowupChange() {

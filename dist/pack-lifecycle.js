@@ -1,0 +1,237 @@
+'use strict';
+
+function packOrdersPage() {
+  const orders = packAllPurchases().reverse().sort((a, b) => b.orderedOn.localeCompare(a.orderedOn));
+  const rows = orders.map(order => {
+    const visit = packVisitById(order.visitId);
+    return [order.orderedOn, recordLink('pack-visit', visit.id, `${customer(visit.accountId)} · ${visit.purpose}`),
+      order.quoteId ? '초도 발주' : '재주문', order.items.map(item => `${escapeHtml(item.name)} ${number.format(item.quantity)}개`).join('<br>'),
+      krw(order.total), order.deliveryOn, recordLink('pack-purchase', order.id, order.reference)];
+  });
+  return heading(routes['pack-orders'], '고객이 확정한 주문 수량과 납품 일정을 확인하고, 직전 발주 조건으로 재주문을 기록하세요.',
+    '<a class="button" href="#quotes">견적·승인 열기</a>') +
+    `<section class="panel operation-body"><h3>확정 발주 ${rows.length}건</h3>${table(['발주일', '고객사·상담', '구분', '품목·수량', '발주액', '납품 요청일', '발주 근거·상세'], rows,
+      '승인된 용기 견적에서 초도 발주를 등록하면 이 목록에 표시됩니다.', ['발주액'])}</section>${packCycleTable()}`;
+}
+
+function packDemandFields(v={}) {
+  return field('관심 모델·파트',input('modelInterest',v.modelInterest,'maxlength="140" placeholder="예: 도시락 몸체와 투명 뚜껑"'))+
+    field('예상 월 사용량 (개)',input('monthlyQty',v.monthlyQty,'type="number" min="1" max="1000000000" placeholder="미정"'))+
+    field('희망 공급 시작일',input('launchOn',v.launchOn,'type="date"'));
+}
+
+function packPipeline(owner){
+ const leads=byOwner(data.leads,owner).filter(l=>!l.dealId&&!data.fieldVisits.some(v=>v.leadId===l.id));
+ const visits=byOwner(data.fieldVisits,owner);
+ const groups=[['방문 상담',['방문 상담']],['샘플 전달·평가',['샘플 협의','회신 대기']],['맞춤 개발',['맞춤 개발']],['채택·견적',['채택 후 미발주','견적 협의']],['발주·재주문',['초도 발주','재주문']],['보류·종료',['보류','종료']]];
+ const lanes=groups.map(([title,states])=>{
+ const rows=visits.filter(v=>states.includes(packStage(v)));
+ return `<details class="panel operation-body"><summary>${title} · ${rows.length}건</summary>${packVisitList(rows)}</details>`;
+ });
+ return `<section class="pack-pipeline"><details class="panel operation-body"><summary>상담 전 리드 · ${leads.length}건</summary>${leads.map(l=>`<p>${recordLink('lead',l.id,l.company+' · '+l.name)}</p>`).join('')||'<p>접수된 리드가 없습니다.</p>'}</details>${lanes.join('')}</section>`;
+}
+
+function packLeadDue(l){
+ const visit=data.fieldVisits.find(v=>v.leadId===l.id);
+ if(!visit) return l.dealId?'':l.followUp;
+ return visit.disposition==='종료'?'':packOrderFor(visit.id)?visit.reorderDue:visit.due;
+}
+
+function packDesignPending(visit) {
+  return ['요청','시안 등록','시제품 평가','보완 요청'].includes(packDesignFor(visit).at(-1)?.stage);
+}
+
+function packQuoteStart() {
+ const candidates=data.fieldVisits.filter(v=>canEdit(v)&&v.disposition==='진행'&&!packDesignPending(v)&&
+ (!v.quoteId||['초안','반려'].includes(data.quotes.find(q=>q.id===v.quoteId)?.status))&&packSamplesFor(v.id).some(s=>s.status==='채택'));
+ openDialog('채택 조합 견적 작성','고객사와 상담을 선택하세요.',candidates.length?candidates.map(v=>`<p>${action('pack-quote',escapeHtml(customer(v.accountId)+' · '+v.purpose),'',v.id)}</p>`).join(''):'<p>채택한 파트가 있는 상담이 없습니다. 방문·샘플 영업에서 고객 평가를 먼저 기록하세요.</p><a class="button" href="#field-sales">방문·샘플 영업</a>');
+}
+
+function packLeadStatus(l) {
+ const v=data.fieldVisits.find(v=>v.leadId===l.id);
+ return l.dealId ? l.status : v ? '상담 '+v.disposition : l.status;
+}
+
+function packLeadEditor(id) {
+ const l=data.leads.find(row=>row.id===id);
+ const fields=field('상담 용도',input('purpose',l.application || l.modelInterest?.slice(0,80),'required maxlength="80"'))+
+ field('상담일',input('visitedOn',day(),'type="date" required'))+field('상담 경로',select('channel',['전화 상담','현장 방문','웹 신청'],l.source==='현장 방문'?'현장 방문':'전화 상담'))+
+ field('연락처',input('contactPhone',l.phone,'type="tel" maxlength="60"'))+packDemandFields(l)+memo('고객 요구', 'needs', l.note)+
+ field('다음 행동',input('nextAction','후보 용기 샘플 전달','required maxlength="140"'))+field('다음 연락일',input('due',l.followUp||day(),'type="date" required'));
+ openDialog('리드에서 용기 상담 시작',l.company+' · '+l.name,packForm('lead-visit',l,`<div class="form-grid">${fields}</div>`,'상담 저장 및 첫 연락 완료'));
+}
+
+function packDesignFor(v) { return data.packDesignEvents.filter(e=>e.visitId===v.id); }
+
+function packPurchases(v) { return [packOrderFor(v.id),...data.packReorders.filter(o=>o.visitId===v.id)].filter(Boolean); }
+
+function packAllPurchases() { return [...data.fieldOrders,...data.packReorders]; }
+
+function packPurchaseTools(visit, order, delivery) {
+  const confirm = delivery ? badge('납품 확인') : canEdit(visit) ? action('pack-delivery-confirm', '납품 완료 기록', '', order.id) : '';
+  const tickets = data.tickets.filter(ticket => ticket.fieldOrderId === order.id);
+  return `<div class="pack-tools">${confirm}${action('pack-ticket', '납품·품질 문의 접수', '', order.id)}
+    ${tickets.map(ticket => recordLink('ticket', ticket.id, ticket.title)).join('')}</div>`;
+}
+
+function showPackPurchase(id) {
+  const order = packAllPurchases().find(item => item.id === id);
+  if (!order) return;
+  const visit = packVisitById(order.visitId);
+  if (!visit) return;
+  const delivery = data.packContacts.find(contact => contact.orderId === id);
+  const latest = packPurchases(visit).at(-1);
+  const dealId = order.dealId || visit.dealId;
+  const priorId = order.quoteId ? '' : order.priorId || packOrderFor(visit.id)?.id;
+  const source = order.quoteId ? recordLink('quote', order.quoteId, '승인 견적 보기')
+    : priorId ? recordLink('pack-purchase', priorId, '이전 발주 보기') : '';
+  let reorder = '';
+  if (latest.id !== id) reorder = recordLink('pack-purchase', latest.id, '최근 발주 보기');
+  else if (canEdit(visit) && visit.disposition === '진행') reorder = action('pack-reorder', '직전 발주로 재주문', 'primary', visit.id);
+  const details = [['발주일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference],
+    ['실제 납품일', delivery?.occurredOn || '납품 미확인']];
+  if (delivery) details.push(['수령 확인 근거', delivery.note]);
+  openDialog(order.quoteId ? '초도 발주 상세' : '재주문 상세', `${customer(visit.accountId)} · ${visit.purpose}`,
+    `<div class="pack-tools">${source}${recordLink('pack-visit', visit.id, '상담·샘플 이력')}${dealId ? recordLink('deal', dealId, '수주 거래 보기') : ''}</div>
+    ${facts(details)}<section class="section-stack"><h3 class="subhead">실제 발주 품목</h3>${quoteItemsTable(order)}
+    ${facts([['공급가액', krw(order.net)], ['부가세', krw(order.tax)], ['발주 총액', krw(order.total)]])}</section>
+    ${packPurchaseTools(visit, order, delivery)}${reorder}`);
+}
+
+function packCycles() {
+ const rows=new Map();
+ for(const o of packAllPurchases()) {
+  const visit=packVisitById(o.visitId);
+  for(const item of o.items) {
+    const key=visit.accountId+'/'+item.catalogId;
+    if (!rows.has(key)) rows.set(key,{accountId:visit.accountId,item,dates:new Set(),last:'',visit});
+    const r=rows.get(key);
+    r.dates.add(o.orderedOn);
+    if(o.orderedOn>=r.last) Object.assign(r,{last:o.orderedOn,visit,item});
+  }
+ }
+ return [...rows.values()].map(r=>{
+  const dates=[...r.dates].sort();
+  const interval=dates.length<2 ? 0 : Math.round((Date.parse(r.last)-Date.parse(dates[0]))/86400000/(dates.length-1));
+  return {...r,interval,due:interval ? shiftCalendarDate(r.last,interval) : ''};
+ });
+}
+
+function packEditVisit(v) {
+ const owner=ownerField(v.owner);
+ const fields=owner+field('상담 용도',input('purpose',v.purpose,'maxlength="80" required'))+field('고객 담당자',input('contact',v.contact,'maxlength="65" required'))+
+ field('연락처',input('contactPhone',v.contactPhone,'type="tel" maxlength="60"'))+packDemandFields(v)+memo('고객 요구', 'needs',v.needs)+
+ field('다음 행동',input('nextAction',v.nextAction,'required maxlength="140"'))+field('다음 연락일',input('due',v.due,`type="date" ${v.disposition==='보류'?'required':''}`));
+ openDialog('상담 정보 수정',customer(v.accountId),packForm('visit-edit',v,`<div class="form-grid">${fields}</div>`,'상담 저장'));
+}
+
+function packDesignEditor(v) {
+ const prev=packDesignFor(v).at(-1);
+ const steps={'요청':['시안 등록','중단'],'시안 등록':['시제품 평가','보완 요청','중단'],'시제품 평가':['고객 확정','보완 요청','중단'],'보완 요청':['시안 등록','중단'],'고객 확정':['금형 진행','양산 준비'],'금형 진행':['양산 준비'],'양산 준비':[]};
+ const fresh=!prev || prev.stage==='중단';
+ const stages=fresh?['요청']:steps[prev.stage];
+ const samples=packSamplesFor(v.id).filter(s=>s.deliveredOn);
+ const fields=(fresh?field('개발명',input('title',v.purpose,'maxlength="80" required')):'')+
+ field('단계',select('stage',stages,stages[0],'required'))+
+ field('개발 담당자',select('assignee',owners(),prev?.assignee||v.owner,'required','담당자 선택'))+
+ field('다음 확인일',input('due',prev?.due||shiftCalendarDate(day(),7),'type="date"'))+
+ (stages.includes('시제품 평가')?field('평가할 시제품',select('sampleId',samples.map(s=>({value:s.id,label:s.bundle+' · '+s.spec.name+' · '+s.deliveredOn})),'','','전달한 파트 선택')):'')+
+ field('도면 번호·버전 또는 고객 확정 근거',input('documentRef','','maxlength="250" placeholder="예: 도면 A-02 또는 고객 확인 메일 번호"'),true)+
+ field('요구 사양·변경점·고객 의견','<textarea name="spec" maxlength="1000" required></textarea>',true);
+ openDialog('맞춤 용기 개발',prev?.title||v.purpose,packForm('design',v,`<div class="form-grid">${fields}</div>`,'개발 이력 저장'));
+}
+
+function packReorderEditor(v) {
+ const prior=packPurchases(v).at(-1);
+ const tax=prior.taxRate??data.quotes.find(q=>q.id===prior.quoteId).taxRate;
+ const fields=field('발주일',input('orderedOn',day(),'type="date" required'))+
+ field('납품 요청일',input('deliveryOn','','type="date" required'))+field('발주 근거',input('reference','','maxlength="250" required'),true)+
+ field('다음 재주문 연락일',input('reorderDue','','type="date"'));
+ const rows=prior.items.map(i=>`<fieldset class="pack-line" data-price-line data-box-qty="${i.boxQty}" data-sample-id="${escapeHtml(i.sampleId)}">
+ <legend><label><input type="checkbox" name="included" checked> ${escapeHtml(i.bundle)} · ${escapeHtml(i.name)}</label></legend>
+ <small>${escapeHtml(i.code)} · 박스당 ${i.boxQty}개</small>${field('박스 수',input('boxes',i.quantity/i.boxQty,'type="number" required min="1" max="1000000"'))}
+ ${field('낱개 단가 (원)',input('unitPrice',i.unitPrice,'type="number" readonly'))}<output data-pack-subtotal></output></fieldset>`).join('');
+ openDialog('직전 발주로 재주문',prior.orderedOn+' · '+prior.reference,packForm('reorder',v,`${input('priorId',prior.id,'type="hidden"')}<div class="form-grid">${fields}</div>${rows}<output class="pack-total" data-pack-total></output>`,'재주문 확정',`data-tax="${tax}"`));
+ packMath(dialog.querySelector('form'));
+}
+
+function packVisitExtras(v) {
+ const contacts=data.packContacts.filter(c=>c.visitId===v.id);
+ const events=packDesignFor(v), last=events.at(-1), orders=packPurchases(v), editable=canEdit(v), active=v.disposition==='진행';
+ const quote=data.quotes.find(q=>q.id===v.quoteId);
+ const designAllowed=(editable||last?.assignee===data.user.id) && active && last?.stage!=='양산 준비' &&
+ ((!quote||['초안','반려'].includes(quote.status))||['고객 확정','금형 진행'].includes(last?.stage));
+ const designs=events.map(e=>`<article class="pack-sample"><header><strong>${escapeHtml(e.title)} · ${e.revision}차</strong>${badge(e.stage)}</header><p>${escapeHtml(e.spec)}</p>
+ <small>${escapeHtml([e.documentRef, data.fieldSamples.find(s=>s.id===e.sampleId)?.spec.name,ownerName(e.assignee), e.due && '확인 '+e.due].filter(Boolean).join(' · '))}</small></article>`).join('');
+ return `<div class="pack-tools">${v.leadId?recordLink('lead',v.leadId,'접수 리드'):''}${editable?action('pack-contact','재방문·통화 기록','',v.id):''}${editable?action('pack-visit-edit','상담 정보 수정','',v.id):''}${editable&&!orders.length?action('pack-disposition','상담 상태 변경','',v.id):''}</div>
+ ${facts([['관심 모델·파트',v.modelInterest],['예상 월 사용량',v.monthlyQty?number.format(v.monthlyQty)+'개':'미정'],['희망 공급 시작일',v.launchOn||'미정'],...(v.dispositionNote?[['상태 변경 사유',v.dispositionNote]]:[])])}
+ ${contacts.length?`<section class="section-stack"><h3>후속 상담·납품 이력</h3>${contacts.map(c=>`<article class="pack-sample"><strong>${c.occurredOn} · ${escapeHtml(c.channel)}</strong><p>${escapeHtml(c.note)}</p><small>${escapeHtml([ownerName(c.actor),c.nextAction,c.due].filter(Boolean).join(' · '))}</small></article>`).join('')}</section>`:''}
+ ${(events.length||designAllowed)?`<section class="section-stack"><h3>맞춤 용기 개발</h3>${designs}${designAllowed?action('pack-design',events.length?'개발 단계 기록':'맞춤 개발 요청','',v.id):''}</section>`:''}
+ ${orders.length?`<section class="section-stack"><h3>재주문 · ${orders.length-1}건</h3>
+ ${orders.map((o,i)=>`<article class="pack-sample"><header><strong>${i?'재주문 '+i+'차':'초도 발주'} · ${o.orderedOn}</strong>${krw(o.total)}</header>
+ <p>${recordLink('pack-purchase',o.id,o.reference)} · 납품 요청 ${o.deliveryOn}</p>${i?quoteItemsTable(o):''}
+ ${packPurchaseTools(v,o,contacts.find(c=>c.orderId===o.id))}</article>`).join('')}
+ <p>다음 재주문 연락일 · ${v.reorderDue||'품목별 구매 주기 기준'}</p>${editable?action('pack-reorder','직전 발주로 재주문','primary',v.id)+action('pack-cadence','재연락일 설정','',v.id):''}</section>`:''}`;
+}
+
+function packExtraAction(cmd,id) {
+ const v=packVisitById(id);
+ switch(cmd) {
+ case 'pack-visit-edit':packEditVisit(v);break;
+ case 'pack-lead-visit':packLeadEditor(id);break;
+ case 'pack-design':packDesignEditor(v);break;
+ case 'pack-purchase':showPackPurchase(id);break;
+ case 'pack-reorder':packReorderEditor(v);break;
+ case 'pack-quote-start': packQuoteStart();break;
+ case 'pack-ticket-start':{
+ const rows=packAllPurchases().slice().reverse().sort((a,b)=>b.orderedOn.localeCompare(a.orderedOn));
+ openDialog('납품·품질 문의 접수','문의가 발생한 발주를 선택하세요.',rows.map(o=>`<p>${action('pack-ticket',escapeHtml(customer(packVisitById(o.visitId).accountId)+' · '+o.orderedOn+' · '+o.reference),'',o.id)}</p>`).join('')||'<p>확정된 발주가 없습니다.</p>');break;
+ }
+ case 'pack-contact':
+ openDialog('재방문·통화 기록',v.purpose,packForm('contact',v,`<div class="form-grid">${field('접촉 경로',select('channel',['현장 방문','전화 상담','이메일']))}${field('접촉일',input('occurredOn',day(),'type="date" required'))}
+ ${field('상담 내용','<textarea name="note" maxlength="1000" required></textarea>',true)}${field('다음 행동',input('nextAction',v.nextAction,'maxlength="140" required'))}${field('다음 연락일',input('due',v.due,'type="date" required'))}</div>`,'상담 이력 저장'));break;
+ case 'pack-delivery-confirm':{
+ const o=packAllPurchases().find(o=>o.id===id);
+ openDialog('납품 완료 기록',o.reference,packForm('delivery-confirm',packVisitById(o.visitId),input('orderId',o.id,'type="hidden"')+field('실제 납품일',input('occurredOn',day(),'type="date" required'))+field('수령 확인 근거',input('note','','maxlength="1000" required')),'납품 확인'));break;
+ }
+ case 'pack-ticket':newTicket(packAllPurchases().find(o=>o.id===id));break;
+ case 'pack-disposition':
+ openDialog('상담 상태 변경',v.purpose,packForm('disposition',v,`<div class="form-grid">${field('상담 상태',select('disposition',['진행','보류','종료'],v.disposition))}
+ ${field('다음 연락일 (보류 시 필수)',input('due',v.due,'type="date"'))}${field('변경 사유',input('dispositionNote','','maxlength="500" required'),true)}</div>`,'상태 저장'));break;
+ case 'pack-cadence':
+ openDialog('재주문 연락일',v.purpose,packForm('cadence',v,field('다음 연락일',input('reorderDue',v.reorderDue,'type="date"')),'저장'));break;
+ default:return false;
+ }
+ return true;
+}
+
+function packExtraWork() {
+ const result=[];
+ const task=(v,title,due,owner=v.owner)=>result.push({kind:'pack-visit',id:v.id,title,due,owner,context:customer(v.accountId)+' · '+v.purpose});
+ for(const v of data.fieldVisits) {
+  if(v.disposition==='보류') {task(v,'보류 상담 재확인',v.due);continue;}
+  if(v.disposition==='종료') continue;
+  const e=packDesignFor(v).at(-1);
+  if(e && !['양산 준비','중단'].includes(e.stage)) task(v,'맞춤 개발 · '+e.title+' · '+e.stage,e.due,e.assignee);
+  if(v.reorderDue) task(v,'재주문 연락',v.reorderDue);
+ }
+ for(const o of packAllPurchases()) if(!data.packContacts.some(c=>c.orderId===o.id)) task(packVisitById(o.visitId),'납품 확인 · '+o.reference,o.deliveryOn);
+ for(const c of packCycles()) if(c.due && !c.visit.reorderDue) task(c.visit,'재주문 예상 · '+c.item.name,c.due);
+ return result;
+}
+
+function packCycleTable(accountId) {
+ const cycles=packCycles().filter(c=>!accountId||c.accountId===accountId);
+ if(!cycles.length)return '';
+ return `<section class="panel operation-body"><h3>품목별 재주문 주기</h3>${table(['고객사·품목','최근 발주일','평균 간격','다음 연락일'],cycles.map(c=>[recordLink('pack-visit',c.visit.id,customer(c.accountId)+' · '+c.item.name),c.last,c.interval?c.interval+'일':'발주일 2회부터 계산',c.visit.reorderDue||c.due||'미정']))}</section>`;
+}
+
+function packMetrics(month,owner='') {
+ const visits=byOwner(data.fieldVisits,owner), cohort=visits.filter(v=>v.visitedOn.startsWith(month));
+ const adopted=cohort.filter(v=>packSamplesFor(v.id).some(s=>s.status==='채택'));
+ const converted=cohort.filter(v=>packOrderFor(v.id));
+ const inPeriod=o=>o.orderedOn.startsWith(month)&&(!owner||data.deals.find(d=>d.id===(o.dealId||packVisitById(o.visitId).dealId))?.owner===owner);
+ const first=data.fieldOrders.filter(inPeriod),repeat=data.packReorders.filter(inPeriod);
+ const sum=rows=>krw(rows.reduce((a,o)=>a+o.total,0));
+ return `<section class="panel operation-body"><h3>${escapeHtml(month)} 용기 영업</h3>${facts([['해당 월 상담',cohort.length+'건'],['해당 상담 중 채택',adopted.length+'건'],['해당 상담 중 초도 발주',converted.length+'건'],['월 초도 발주액',sum(first)+' · '+first.length+'건'],['월 재주문액',sum(repeat)+' · '+repeat.length+'건']])}</section>`;
+}
