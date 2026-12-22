@@ -17,11 +17,13 @@
     {
       "binding": "WORK_DB",
       "database_name": "salesinfo-work",
+      "database_id": "694a307b-d528-4309-9545-72d06f7ca1b4",
       "migrations_dir": "drizzle"
     },
     {
       "binding": "DEMO_DB",
       "database_name": "salesinfo-demo",
+      "database_id": "9d866061-960a-4bb0-828e-e7c6ec56a6b8",
       "migrations_dir": "drizzle"
     }
   ]
