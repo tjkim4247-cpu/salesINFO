@@ -928,6 +928,8 @@ dialog::backdrop { background: #1224417a; }
 .pack-monthly-groups header span { font-size: .78rem; color: var(--muted); }
 .pack-monthly-groups dl, .pack-monthly-groups dd { margin: 0; }
 .pack-monthly-groups dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pack-monthly-count { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; white-space: nowrap; }
+.pack-monthly-count small { color: inherit; }
 .pack-monthly-stages {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: 10px;
   border-radius: 8px; background: var(--surface);
@@ -936,7 +938,7 @@ dialog::backdrop { background: #1224417a; }
 .pack-monthly-stages > div + div { border-inline-start: 1px solid var(--line); }
 .pack-monthly-stages dt { font-size: .82rem; font-weight: 600; color: var(--muted); }
 .pack-monthly-stages dd { margin-top: 4px; font-size: 1.4rem; line-height: 1.2; font-weight: 700; }
-.pack-monthly-stages small { margin-inline-start: 2px; color: var(--muted); font-size: .8rem; font-weight: 500; }
+.pack-monthly-stages small { margin-inline-start: 2px; font-size: .8rem; font-weight: 500; }
 .pack-monthly-orders { display: grid; grid-template-columns: minmax(4.2rem, 1fr) max-content minmax(7rem, max-content); column-gap: 16px; }
 .pack-monthly-orders > div {
   grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline;
@@ -945,7 +947,8 @@ dialog::backdrop { background: #1224417a; }
 .pack-monthly-orders > div + div { border-top: 1px solid var(--line-light); }
 .pack-monthly-orders dt { font-size: .88rem; font-weight: 600; }
 .pack-monthly-orders dd { text-align: right; font-weight: 700; }
-.pack-monthly-orders dd:first-of-type { color: var(--muted); font-size: .84rem; font-weight: 500; }
+.pack-monthly-orders dd:first-of-type { font-size: .84rem; }
+.pack-monthly-orders small { font-size: inherit; }
 @container pack-month (max-width: 660px) {
   .pack-monthly-groups { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .pack-monthly-groups > section + section { padding: 0; border: 0; }

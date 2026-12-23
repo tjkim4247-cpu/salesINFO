@@ -204,6 +204,10 @@ function packVisitExtras(v) {
 }
 
 function packExtraAction(cmd,id) {
+ if(cmd==='pack-monthly-records') {
+  showPackMonthlyRecords(id);
+  return true;
+ }
  const v=packVisitById(id);
  switch(cmd) {
  case 'pack-visit-edit':packEditVisit(v);break;
@@ -253,25 +257,79 @@ function packCycleTable(accountId) {
  return `<section class="panel operation-body"><h3>품목별 재주문 주기</h3>${table(['고객사·품목','최근 발주일','평균 간격','다음 연락일'],cycles.map(c=>[recordLink('pack-visit',c.visit.id,customer(c.accountId)+' · '+c.item.name),c.last,c.interval?c.interval+'일':'발주일 2회부터 계산',c.visit.reorderDue||c.due||'미정']))}</section>`;
 }
 
-function packMetrics(month,owner='') {
- const visits=byOwner(data.fieldVisits,owner), cohort=visits.filter(v=>v.visitedOn.startsWith(month));
- const adopted=cohort.filter(v=>packSamplesFor(v.id).some(s=>s.status==='채택'));
- const converted=cohort.filter(v=>packOrderFor(v.id));
- const inPeriod=o=>o.orderedOn.startsWith(month)&&(!owner||data.deals.find(d=>d.id===(o.dealId||packVisitById(o.visitId).dealId))?.owner===owner);
- const first=data.fieldOrders.filter(inPeriod),repeat=data.packReorders.filter(inPeriod);
- const [year, monthNumber] = month.split('-');
- const stages = [['전체 상담', cohort.length], ['샘플 채택', adopted.length], ['초도 발주', converted.length]];
- const orders = [['초도 발주', first], ['재주문', repeat]];
- return `<section class="panel operation-body pack-monthly" aria-labelledby="pack-monthly-title">
-   <h2 id="pack-monthly-title">${escapeHtml(year)}년 ${Number(monthNumber)}월 용기 영업</h2>
-   <div class="pack-monthly-groups">
-     <section><header><h3>상담 진행 현황</h3><span>상담일 기준</span></header>
-       <dl class="pack-monthly-stages">${stages.map(([label, count]) =>
-         `<div><dt>${label}</dt><dd>${number.format(count)}<small>건</small></dd></div>`).join('')}</dl>
-     </section>
-     <section><header><h3>발주 실적</h3><span>발주일 기준</span></header>
-       <dl class="pack-monthly-orders">${orders.map(([label, rows]) =>
-         `<div><dt>${label}</dt><dd>${number.format(rows.length)}건</dd><dd>${krw(rows.reduce((sum, order) => sum + order.total, 0))}</dd></div>`).join('')}</dl>
-     </section>
-   </div></section>`;
+function packMonthlyOrderOwner(order) {
+  const dealId = order.dealId || packVisitById(order.visitId)?.dealId;
+  return data.deals.find(deal => deal.id === dealId)?.owner;
+}
+
+function packMonthlyRecords(month, owner) {
+  const visits = byOwner(data.fieldVisits, owner).filter(visit => visit.visitedOn.startsWith(month));
+  const inPeriod = order => order.orderedOn.startsWith(month) && (!owner || packMonthlyOrderOwner(order) === owner);
+  return {
+    stages: [
+      { key: 'visits', label: '전체 상담', rows: visits },
+      { key: 'adopted', label: '샘플 채택', rows: visits.filter(visit => packSamplesFor(visit.id).some(sample => sample.status === '채택')) },
+      { key: 'converted', label: '초도 발주', rows: visits.filter(visit => packOrderFor(visit.id)) },
+    ],
+    orders: [
+      { key: 'first', label: '초도 발주', rows: data.fieldOrders.filter(inPeriod) },
+      { key: 'repeat', label: '재주문', rows: data.packReorders.filter(inPeriod) },
+    ],
+  };
+}
+
+function packMonthlyLabel(month) {
+  const [year, monthNumber] = month.split('-');
+  return `${year}년 ${Number(monthNumber)}월`;
+}
+
+function packMonthlyAmount(orders) {
+  return krw(orders.reduce((sum, order) => sum + order.total, 0));
+}
+
+function packMetrics(month, owner = '') {
+  const { stages, orders } = packMonthlyRecords(month, owner);
+  const countButton = ({ key, label, rows }, basis) => `<button type="button" class="row-link pack-monthly-count"
+    data-action="pack-monthly-records" data-id="${escapeHtml(`${key}|${month}|${owner}`)}" aria-haspopup="dialog"
+    aria-label="${basis} ${label} ${number.format(rows.length)}건 상세 목록">${number.format(rows.length)}<small>건</small></button>`;
+  return `<section class="panel operation-body pack-monthly" aria-labelledby="pack-monthly-title">
+    <h2 id="pack-monthly-title">${escapeHtml(packMonthlyLabel(month))} 용기 영업</h2>
+    <div class="pack-monthly-groups">
+      <section><header><h3>상담 진행 현황</h3><span>상담일 기준</span></header>
+        <dl class="pack-monthly-stages">${stages.map(metric =>
+          `<div><dt>${metric.label}</dt><dd>${countButton(metric, '상담일 기준')}</dd></div>`).join('')}</dl>
+      </section>
+      <section><header><h3>발주 실적</h3><span>발주일 기준</span></header>
+        <dl class="pack-monthly-orders">${orders.map(metric =>
+          `<div><dt>${metric.label}</dt><dd>${countButton(metric, '발주일 기준')}</dd><dd>${packMonthlyAmount(metric.rows)}</dd></div>`).join('')}</dl>
+      </section>
+    </div></section>`;
+}
+
+function showPackMonthlyRecords(selection) {
+  const [key, month, ...ownerParts] = selection.split('|');
+  if (!/^\d{4,}-(0[1-9]|1[0-2])$/.test(month)) return;
+  const owner = ownerParts.join('|');
+  const { stages, orders } = packMonthlyRecords(month, owner);
+  const orderMetric = orders.find(metric => metric.key === key);
+  const metric = orderMetric || stages.find(metric => metric.key === key);
+  if (!metric) return;
+
+  const title = `${metric.label} ${number.format(metric.rows.length)}건`;
+  const scope = `${packMonthlyLabel(month)} · ${owner ? ownerName(owner) : '전체 담당자'}`;
+  if (!orderMetric) {
+    openDialog(title, `${scope} · 상담일 기준`, packVisitList(metric.rows));
+    return;
+  }
+
+  const rows = metric.rows.slice().sort((a, b) => b.orderedOn.localeCompare(a.orderedOn)).map(order => {
+    const visit = packVisitById(order.visitId);
+    const delivered = data.packContacts.some(contact => contact.orderId === order.id);
+    return [badge(delivered ? '납품 완료' : '납품 대기'), titleDate(order.orderedOn),
+      recordLink('pack-purchase', order.id, order.reference) + (visit ?
+        `<span class="row-sub">${escapeHtml(customer(visit.accountId))} · ${escapeHtml(visit.purpose)}</span>` : ''),
+      escapeHtml(ownerName(packMonthlyOrderOwner(order))), krw(order.total)];
+  });
+  openDialog(`${title} · ${packMonthlyAmount(metric.rows)}`, `${scope} · 발주일 기준`,
+    table(['상태', '발주일', '발주 근거·고객사', '담당자', '발주액'], rows, '선택한 조건에 해당하는 발주가 없습니다.', ['발주액']));
 }
