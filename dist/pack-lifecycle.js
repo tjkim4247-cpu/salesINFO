@@ -2,9 +2,16 @@
 
 function packOrderNextStep(order) {
   const delivery = data.packContacts.find(contact => contact.orderId === order.id);
-  if (!delivery) return { title: '납품 완료 확인 및 기록', due: order.deliveryOn };
   const visit = packVisitById(order.visitId);
-  return { title: delivery.nextAction || '재주문 일정 확인', due: visit?.reorderDue || delivery.due };
+  const context = { owner: visit.owner, dealId: order.dealId || visit.dealId };
+  if (!delivery) return { ...context, title: '납품 완료 확인 및 기록', due: order.deliveryOn,
+    command: canEdit(visit) ? 'pack-delivery-confirm' : '', id: order.id };
+  if (visit.disposition !== '진행') return { ...context, title: visit.disposition === '종료' ? '상담 종료' : '재연락 보류' };
+  if (packPurchases(visit).at(-1)?.id !== order.id) return { ...context, title: '후속 발주 등록 완료' };
+  const latestContact = data.packContacts.filter(contact => contact.visitId === visit.id).at(-1);
+  const title = latestContact?.id !== delivery.id && latestContact?.nextAction
+    ? latestContact.nextAction : delivery.nextAction || '재주문 일정 확인';
+  return { ...context, title, due: visit.reorderDue || delivery.due, command: canEdit(visit) ? 'pack-contact' : '', id: visit.id };
 }
 
 function packOrdersPage() {
@@ -15,7 +22,7 @@ function packOrdersPage() {
     const delivered = data.packContacts.some(item => item.orderId === order.id);
     return [badge(delivered ? '납품 완료' : '납품 대기'), order.orderedOn, recordLink('pack-visit', visit.id, `${customer(visit.accountId)} · ${visit.purpose}`),
       order.quoteId ? '초도 발주' : '재주문', order.items.map(item => `${escapeHtml(item.name)} ${number.format(item.quantity)}개`).join('<br>'),
-      krw(order.total), order.deliveryOn, nextStepCell(next.title, next.due === order.deliveryOn ? '' : next.due), recordLink('pack-purchase', order.id, order.reference)];
+      krw(order.total), order.deliveryOn, nextStepCell(next, 'order', order.id, next.due !== order.deliveryOn), recordLink('pack-purchase', order.id, order.reference)];
   });
   return heading(routes['pack-orders'], '고객이 확정한 주문 수량과 납품 일정을 확인하고, 직전 발주 조건으로 재주문을 기록하세요.',
     '<a class="button" href="#quotes">견적·승인 열기</a>') +
@@ -150,6 +157,17 @@ function packDesignEditor(v) {
  openDialog('맞춤 용기 개발',prev?.title||v.purpose,packForm('design',v,`<div class="form-grid">${fields}</div>`,'개발 이력 저장'));
 }
 
+function packContactEditor(visit, due = '') {
+  const next = due && packPurchases(visit).length ? '다음 발주 수량과 납품 일정 확인' : visit.nextAction;
+  openDialog('재방문·통화 기록', visit.purpose, packForm('contact', visit, `<div class="form-grid">
+    ${field('접촉 경로', select('channel', ['현장 방문', '전화 상담', '이메일']))}
+    ${field('접촉일', input('occurredOn', day(), 'type="date" required'))}
+    ${field('상담 내용', '<textarea name="note" maxlength="1000" required></textarea>', true)}
+    ${field('다음 행동', input('nextAction', next, 'maxlength="140" required'))}
+    ${field('다음 연락일', input('due', due ? (due >= day() ? due : day()) : visit.due, 'type="date" required'))}
+    </div>`, '상담 이력 저장'));
+}
+
 function packReorderEditor(v) {
  const prior=packPurchases(v).at(-1);
  const tax=prior.taxRate??data.quotes.find(q=>q.id===prior.quoteId).taxRate;
@@ -196,9 +214,7 @@ function packExtraAction(cmd,id) {
  const rows=packAllPurchases().slice().reverse().sort((a,b)=>b.orderedOn.localeCompare(a.orderedOn));
  openDialog('납품·품질 문의 접수','문의가 발생한 발주를 선택하세요.',rows.map(o=>`<p>${action('pack-ticket',escapeHtml(customer(packVisitById(o.visitId).accountId)+' · '+o.orderedOn+' · '+o.reference),'',o.id)}</p>`).join('')||'<p>확정된 발주가 없습니다.</p>');break;
  }
- case 'pack-contact':
- openDialog('재방문·통화 기록',v.purpose,packForm('contact',v,`<div class="form-grid">${field('접촉 경로',select('channel',['현장 방문','전화 상담','이메일']))}${field('접촉일',input('occurredOn',day(),'type="date" required'))}
- ${field('상담 내용','<textarea name="note" maxlength="1000" required></textarea>',true)}${field('다음 행동',input('nextAction',v.nextAction,'maxlength="140" required'))}${field('다음 연락일',input('due',v.due,'type="date" required'))}</div>`,'상담 이력 저장'));break;
+ case 'pack-contact':packContactEditor(v);break;
  case 'pack-delivery-confirm':{
  const o=packAllPurchases().find(o=>o.id===id);
  openDialog('납품 완료 기록',o.reference,packForm('delivery-confirm',packVisitById(o.visitId),input('orderId',o.id,'type="hidden"')+field('실제 납품일',input('occurredOn',day(),'type="date" required'))+field('수령 확인 근거',input('note','','maxlength="1000" required')),'납품 확인'));break;

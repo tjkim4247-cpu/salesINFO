@@ -346,6 +346,11 @@ function showFollowup(id) {
   openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${workflowBadge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section><div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
 }
 
+function finishFollowupEditor(item) {
+  openDialog('후속 업무 완료 기록', item.title, workflowForm('followup', 'complete', item,
+    `<p>연결 기록 · ${escapeHtml(followupTargetTitle(item))}</p>`, '완료 저장'));
+}
+
 function ticketContractOptions(accountId) {
   return data.contracts.filter(item => item.accountId === accountId).map(item => ({ value: item.id, label: `${item.title} · ${contractLabel(item)}` }));
 }
@@ -354,17 +359,24 @@ function ticketContractField(accountId, id) {
   return field('연결 계약', select('contractId', ticketContractOptions(accountId), id, 'data-ticket-contract', '연결 없음'));
 }
 
+function contractNextStep(item) {
+  const label = contractLabel(item);
+  const title = ({ 준비: '계약 내용과 시작일 확인', '시작 예정': '계약 시작 확인', 만료: '종료 또는 갱신 여부 확인', 종료: '종료 처리 완료' })[label]
+    || (item.renewalOn ? '갱신 범위와 조건 검토' : '갱신 검토일 확인');
+  const due = ['준비', '시작 예정'].includes(label) ? item.startsOn
+    : label === '만료' ? item.endsOn : item.renewalOn;
+  return { title, due: label === '종료' ? '' : due, owner: item.owner, dealId: item.dealId,
+    command: label !== '종료' && canEdit(item) ? 'edit-contract' : '', id: item.id };
+}
+
 function contractsPage() {
   const { owner, status } = lifecycleListSelection('contracts');
   const today = day();
   const matches = matchingContracts(owner, status, today);
   if (status === renewalReview) matches.sort((a, b) => a.renewalOn.localeCompare(b.renewalOn));
   const rows = matches.map(item => {
-    const label = contractLabel(item, today);
-    const next = ({ 준비: '계약 내용과 시작일 확인', '시작 예정': '계약 시작 확인', 만료: '종료 또는 갱신 여부 확인', 종료: '종료 처리 완료' })[label]
-      || (item.renewalOn ? '갱신 범위와 조건 검토' : '갱신 검토일 확인');
-    return [recordLink('contract', item.id, item.title), escapeHtml(customer(item.accountId)), workflowBadge(label), krw(item.amount),
-      escapeHtml(fullDate(item.endsOn)), escapeHtml(fullDate(item.renewalOn)), nextStepCell(next)];
+    return [recordLink('contract', item.id, item.title), escapeHtml(customer(item.accountId)), workflowBadge(contractLabel(item, today)), krw(item.amount),
+      escapeHtml(fullDate(item.endsOn)), escapeHtml(fullDate(item.renewalOn)), nextStepCell(contractNextStep(item), 'contract', item.id, false)];
   });
   return heading('계약·갱신', '수주한 거래를 계약으로 등록하고 종료일과 갱신 검토일을 관리하세요.', action('new-contract', '+ 계약 등록', 'primary')) +
     `<section class="panel"><div class="view-top"><span class="muted">계약 ${number.format(matches.length)}건</span><div class="filters">
@@ -392,7 +404,7 @@ function refreshContractAmount(form) {
     : deal ? `계약 금액 ${krw(deal.amount * 10000)} · 거래 금액` : '수주 거래를 선택하면 계약 금액이 표시됩니다.';
 }
 
-function contractEditor(item = null, dealId = '', quoteId = '') {
+function contractEditor(item = null, dealId = '', quoteId = '', due = '') {
   const deals = data.deals.filter(deal => deal.stage === '수주' && canEdit(deal));
   if (!item && !deals.length) {
     openDialog('수주한 거래가 필요합니다', '', '<p class="panel-caption">파이프라인에서 거래를 수주 상태로 저장하면 계약을 등록할 수 있습니다.</p><div class="form-end"><a class="button primary" href="#pipeline">파이프라인 보기</a></div>');
@@ -406,7 +418,7 @@ function contractEditor(item = null, dealId = '', quoteId = '') {
     item ? '' : '<output class="panel-caption full" data-contract-amount aria-live="polite"></output>',
     field('계약명', input('title', item?.title || source?.name, 'required maxlength="80"')),
     field('계약 번호', input('reference', item?.reference, 'maxlength="60"')),
-    field('시작일', input('startsOn', item?.startsOn || day(), 'type="date" required')),
+    field('시작일', input('startsOn', item?.startsOn || (due >= day() ? due : day()), 'type="date" required')),
     field('종료일', input('endsOn', item?.endsOn, 'type="date"')),
     field('갱신 검토일', input('renewalOn', item?.renewalOn, 'type="date"')),
     field('계약 상태', select('status', contractStates, item?.status || '준비')),

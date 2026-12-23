@@ -10,18 +10,11 @@ function ecoLeadSource(lead) {
   return receipt?ecoOrigin(receipt):[lead.source,lead.topic].filter(Boolean).join(' · ');
 }
 
-function ecoSalesStage(visit,receipt) {
-  if (visit.disposition!=='진행' || visit.dealId || packSamplesFor(visit.id).some(s=>s.deliveredOn)) return packStage(visit);
-  if (receipt.status==='접수') return '신청 내용 검토';
-  if (receipt.status==='출고 완료') return '샘플 수령 확인';
-  return visit.nextAction;
-}
-
 function ecoInbox() {
   const rows=data.ecoRequests.map(r=>{
     const v=packVisitById(r.visitId);
     return [recordLink('pack-visit',v.id,ecoOrigin(r)),escapeHtml(customer(v.accountId)),escapeHtml(v.purpose),
-      badge(r.status),nextStepCell(ecoSalesStage(v,r),v.due),escapeHtml(ownerName(v.owner)),titleDate(r.requestedAt.slice(0,10))];
+      badge(r.status),nextStepCell(packNextStep(v), 'visit', v.id),escapeHtml(ownerName(v.owner)),titleDate(r.requestedAt.slice(0,10))];
   });
   return `<section class="panel operation-panel">${panelHead('에코두레 샘플 접수','게시글 신청과 샘플실 전화 예약을 기록합니다. 현재는 담당자가 직접 접수합니다.')}
     <div class="operation-body"><div class="pack-tools">${action('pack-eco-board','게시글 신청 접수','primary')}${action('pack-eco-room','샘플실 전화 예약 접수')}</div>

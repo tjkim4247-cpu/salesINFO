@@ -24,7 +24,7 @@ function rememberForms(container) {
 
 function changedForms(container) {
   return [...container.querySelectorAll('form')].filter(form =>
-    form.isConnected && savedFields.has(form) && savedFields.get(form) !== formValues(form));
+    form.isConnected && !form.closest('dialog:not([open])') && savedFields.has(form) && savedFields.get(form) !== formValues(form));
 }
 
 function afterDraftCheck(container, proceed) {

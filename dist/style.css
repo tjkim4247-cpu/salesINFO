@@ -339,6 +339,8 @@ tbody tr:hover, tbody tr:focus-within { background: var(--surface); }
 .status-column { width: 1%; }
 .status-column .badge { font-weight: 700; }
 .next-step { display: inline-block; min-width: 11ch; max-width: 28ch; white-space: normal; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.next-step.row-link { min-height: 28px; }
+.next-work-context { margin-bottom: 18px; }
 .deal-card .deal-next { margin-top: 6px; color: #324f77; }
 .row-link, .source-link { border: 0; background: transparent; color: var(--accent); padding: 2px 0; text-align: left; font-weight: 700; font-size: inherit; text-decoration: none; }
 .row-link:hover, .source-link:hover { text-decoration: underline; text-underline-offset: 3px; }
