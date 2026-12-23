@@ -259,6 +259,19 @@ function packMetrics(month,owner='') {
  const converted=cohort.filter(v=>packOrderFor(v.id));
  const inPeriod=o=>o.orderedOn.startsWith(month)&&(!owner||data.deals.find(d=>d.id===(o.dealId||packVisitById(o.visitId).dealId))?.owner===owner);
  const first=data.fieldOrders.filter(inPeriod),repeat=data.packReorders.filter(inPeriod);
- const sum=rows=>krw(rows.reduce((a,o)=>a+o.total,0));
- return `<section class="panel operation-body"><h3>${escapeHtml(month)} 용기 영업</h3>${facts([['해당 월 상담',cohort.length+'건'],['해당 상담 중 채택',adopted.length+'건'],['해당 상담 중 초도 발주',converted.length+'건'],['월 초도 발주액',sum(first)+' · '+first.length+'건'],['월 재주문액',sum(repeat)+' · '+repeat.length+'건']])}</section>`;
+ const [year, monthNumber] = month.split('-');
+ const stages = [['전체 상담', cohort.length], ['샘플 채택', adopted.length], ['초도 발주', converted.length]];
+ const orders = [['초도 발주', first], ['재주문', repeat]];
+ return `<section class="panel operation-body pack-monthly" aria-labelledby="pack-monthly-title">
+   <h2 id="pack-monthly-title">${escapeHtml(year)}년 ${Number(monthNumber)}월 용기 영업</h2>
+   <div class="pack-monthly-groups">
+     <section><header><h3>상담 진행 현황</h3><span>상담일 기준</span></header>
+       <dl class="pack-monthly-stages">${stages.map(([label, count]) =>
+         `<div><dt>${label}</dt><dd>${number.format(count)}<small>건</small></dd></div>`).join('')}</dl>
+     </section>
+     <section><header><h3>발주 실적</h3><span>발주일 기준</span></header>
+       <dl class="pack-monthly-orders">${orders.map(([label, rows]) =>
+         `<div><dt>${label}</dt><dd>${number.format(rows.length)}건</dd><dd>${krw(rows.reduce((sum, order) => sum + order.total, 0))}</dd></div>`).join('')}</dl>
+     </section>
+   </div></section>`;
 }

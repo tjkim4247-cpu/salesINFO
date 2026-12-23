@@ -917,6 +917,40 @@ dialog::backdrop { background: #1224417a; }
 .shell .metric-icon .ui-icon { width: 15px; height: 15px; }
 .panel.operation-body { padding: 18px 20px; }
 .panel.operation-body h3 { margin-bottom: 12px; font-size: 1rem; }
+.pack-monthly { container: pack-month / inline-size; }
+.pack-monthly-groups {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 24px; margin-top: 14px;
+}
+.pack-monthly-groups > section + section { padding-inline-start: 24px; border-inline-start: 1px solid var(--line); }
+.pack-monthly-groups header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 8px; }
+.pack-monthly .pack-monthly-groups h3 { margin: 0; font-size: .91rem; }
+.pack-monthly-groups header span { font-size: .78rem; color: var(--muted); }
+.pack-monthly-groups dl, .pack-monthly-groups dd { margin: 0; }
+.pack-monthly-groups dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pack-monthly-stages {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: 10px;
+  border-radius: 8px; background: var(--surface);
+}
+.pack-monthly-stages > div { padding-inline: clamp(8px, 2cqi, 20px); }
+.pack-monthly-stages > div + div { border-inline-start: 1px solid var(--line); }
+.pack-monthly-stages dt { font-size: .82rem; font-weight: 600; color: var(--muted); }
+.pack-monthly-stages dd { margin-top: 4px; font-size: 1.4rem; line-height: 1.2; font-weight: 700; }
+.pack-monthly-stages small { margin-inline-start: 2px; color: var(--muted); font-size: .8rem; font-weight: 500; }
+.pack-monthly-orders { display: grid; grid-template-columns: minmax(4.2rem, 1fr) max-content minmax(7rem, max-content); column-gap: 16px; }
+.pack-monthly-orders > div {
+  grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline;
+  padding-block: 7px; line-height: 1.4;
+}
+.pack-monthly-orders > div + div { border-top: 1px solid var(--line-light); }
+.pack-monthly-orders dt { font-size: .88rem; font-weight: 600; }
+.pack-monthly-orders dd { text-align: right; font-weight: 700; }
+.pack-monthly-orders dd:first-of-type { color: var(--muted); font-size: .84rem; font-weight: 500; }
+@container pack-month (max-width: 660px) {
+  .pack-monthly-groups { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .pack-monthly-groups > section + section { padding: 0; border: 0; }
+  .pack-monthly-orders { column-gap: 8px; grid-template-columns: minmax(4rem, 1fr) minmax(3ch, auto) minmax(0, 1.6fr); }
+}
 
 main > .page-heading { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .page-heading > div { min-width: 0; }
