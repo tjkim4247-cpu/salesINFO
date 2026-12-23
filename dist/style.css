@@ -321,6 +321,21 @@ main { max-width: 1600px; margin: 0 auto; padding: 30px var(--page-gutter) 48px;
 .search-result small { display: block; margin-top: 4px; color: var(--muted); font-size: .76rem; }
 .tone-blue, .status-select:has(> .tone-blue:checked) { --status-ink: #224f98; --status-fill: #e3edff; }
 .tone-cyan, .status-select:has(> .tone-cyan:checked) { --status-ink: #075b79; --status-fill: #d8eff8; }
+.pack-flow-head { padding: 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.pack-flow-head ol { list-style: none; display: grid; grid-template-columns: repeat(auto-fit,minmax(80px,1fr)); gap: 10px; margin: 14px 0 0; padding: 0; }
+.pack-flow-head li { border-top: 2px solid var(--control-line); padding-top: 5px; font-size: .8rem; }
+.pack-flow-head li[aria-current=step] { border-color: var(--accent); color: var(--accent-hover); }
+.pack-flow-head li span,.pack-flow-head li strong { display: block; }
+.pack-flow-head li span { color: var(--muted); }
+.record-files { margin: 12px 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.record-files summary { cursor: pointer; font-weight: 600; }
+.record-files input[type=file] { max-width: 100%; }
+.file-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.file-entry span { overflow-wrap: anywhere; }
+.file-preview img,.file-preview iframe { max-width: 100%; max-height: 55vh; }
+.file-preview iframe { width: 100%; height: 50vh; border: 1px solid var(--line); }
+.file-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; }
+.tone-indigo, .status-select:has(> .tone-indigo:checked) { --status-ink: #303e92; --status-fill: #e1e6ff; }
 .tone-violet, .status-select:has(> .tone-violet:checked) { --status-ink: #5e3794; --status-fill: #efe5fc; }
 .tone-plum, .status-select:has(> .tone-plum:checked) { --status-ink: #823c79; --status-fill: #f7e4f2; }
 .tone-amber, .status-select:has(> .tone-amber:checked) { --status-ink: #765000; --status-fill: #ffedc0; }

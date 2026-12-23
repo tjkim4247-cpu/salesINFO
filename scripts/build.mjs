@@ -20,6 +20,7 @@ const files = [
   ['/account-address.js', 'account-address.js', 'text/javascript; charset=utf-8'],
   ['/eco-samples.js', 'eco-samples.js', 'text/javascript; charset=utf-8'],
   ['/pack-lifecycle.js', 'pack-lifecycle.js', 'text/javascript; charset=utf-8'],
+  ['/attachments.js', 'attachments.js', 'text/javascript; charset=utf-8'],
   ['/field-sales.js', 'field-sales.js', 'text/javascript; charset=utf-8'],
   ['/form-guard.js', 'form-guard.js', 'text/javascript; charset=utf-8'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
@@ -55,6 +56,7 @@ ${pdfkit}
 }
 const quotePdfFontSource = '${quotePdfFont.toString('base64')}';`;
 const ecoSamples = await readFile(new URL('worker/eco-samples.mjs',project),'utf8');
+const attachments = await readFile(new URL('worker/attachments.mjs', project), 'utf8');
 const fieldSales = await readFile(new URL('worker/field-sales.mjs', project), 'utf8');
 const packLifecycle = await readFile(new URL('worker/pack-lifecycle.mjs', project), 'utf8');
 const lifecycle = await readFile(new URL('worker/lifecycle.mjs', project), 'utf8');
@@ -71,4 +73,4 @@ await mkdir(output, { recursive: true });
 const catalogExportSchema = `const catalogChangeHeaders = ${JSON.stringify(catalogChangeHeaders)};
 const catalogChangeSheet = ${JSON.stringify(catalogChangeSheet)};
 const catalogStatusLabels = ${JSON.stringify(catalogStatusLabels)};`;
-await writeFile(new URL('index.js', output), `${worker}\n${fieldSales}\n${ecoSamples}\n${packLifecycle}\n${operations}\n${quoteDelivery}\n${quotePdf}\n${quotePdfLibrary}\n${lifecycle}\n${admin}\n${meetings}\n${xlsx}\n${meetingExport}\n${staff}\n${emailAuth}\n${enrollment}\n${catalogExportSchema}\nconst catalogTemplateSource = '${catalogTemplate.toString('base64')}';\nconst staticAssets = new Map(${JSON.stringify(assets)});\n`);
+await writeFile(new URL('index.js', output), `${worker}\n${attachments}\n${fieldSales}\n${ecoSamples}\n${packLifecycle}\n${operations}\n${quoteDelivery}\n${quotePdf}\n${quotePdfLibrary}\n${lifecycle}\n${admin}\n${meetings}\n${xlsx}\n${meetingExport}\n${staff}\n${emailAuth}\n${enrollment}\n${catalogExportSchema}\nconst catalogTemplateSource = '${catalogTemplate.toString('base64')}';\nconst staticAssets = new Map(${JSON.stringify(assets)});\n`);

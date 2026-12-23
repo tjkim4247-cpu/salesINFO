@@ -171,10 +171,12 @@ const review = async (action, user = 'rep', status = 200) => request('/api/quote
 await review('submit');
 await review('approve', 'rep', 403);
 await review('approve', 'owner');
+await change('accept',{quoteId:qid,acceptedOn:today});
 const previous = qid;
 await change('revise');
 qid = (await getVisit()).quoteId;
 assert.notEqual(qid, previous);
+assert.equal((await quote()).acceptedOn, '');
 await change('quote', {
   ...quoteForm,
   recipient: 'saved',
@@ -189,11 +191,34 @@ assert.match(await print.text(),/400개\/박스 · 30박스/);
 const pdf = await crm.fetch(new Request(origin+'/quotes/'+qid+'/pdf',{headers:documentHeaders}),env);
 assert.equal(pdf.headers.get('content-type'),'application/pdf');
 assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
+// Model a quote approved last week and accepted on its final valid day.
+const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
+const approvedDay = new Date(Date.parse(today)-3*86400000).toISOString().slice(0,10);
+await db.batch([db.prepare('UPDATE field_visits SET visitedOn=? WHERE id=?').bind(approvedDay,id),
+  db.prepare('UPDATE quotes SET validUntil=?,createdAt=? WHERE id=?').bind(yesterday,approvedDay,qid),
+  db.prepare("UPDATE quote_events SET date=? WHERE quoteId=? AND action='승인'").bind(approvedDay,qid)]);
+await change('order',{quoteId:qid},409);
+await change('accept',{quoteId:qid,acceptedOn:today},422);
+await change('accept',{quoteId:previous,acceptedOn:yesterday},409);
+await change('accept',{quoteId:qid,acceptedOn:yesterday});
+await change('accept',{quoteId:qid,acceptedOn:yesterday},409);
+await change('order',{quoteId:qid,orderedOn:new Date(Date.parse(yesterday)-86400000).toISOString().slice(0,10),deliveryOn:due,
+  reference:'수락 전 발주일 확인',lines:[{sampleId:base.id,boxes:1}]},422);
+await change('order',{quoteId:qid,orderedOn:today,deliveryOn:due,reference:'첨부 저장 검증',lines:[{sampleId:base.id,boxes:1}],
+  file:{name:'빈 발주서.pdf',encoded:''}},422);
+assert.equal((await snapshot()).fieldOrders.length,0);
+const filePayload={action:'add',kind:'quote',recordId:qid,name:'고객 확인.txt',encoded:Buffer.from('확인'.repeat(50000)).toString('base64')};
+const proof=await request('/api/attachments',filePayload,201);
+assert.equal((await snapshot()).attachments.find(f=>f.id===proof.id).recordId,qid);
+await request('/api/attachments',{...filePayload,kind:'sample',recordId:'missing'},404);
+const preview=await crm.fetch(new Request(origin+'/api/attachments/'+proof.id+'/preview',{headers:documentHeaders}),env);
+assert.equal(await preview.text(),'확인'.repeat(50000));
 const staleRevision = (await getVisit()).version;
 await request(path, {
   action: 'order',
   id,
   version: staleRevision,
+  quoteId: qid,
   orderedOn: today,
   deliveryOn: due,
   reference: '누락 검증',
@@ -203,9 +228,11 @@ await request(path, {
   }]
 }, 422);
 const orderForm = {
+  quoteId: qid,
   orderedOn: today,
   deliveryOn: due,
   reference: '고객 발주서 T-01',
+  file: {name:'발주서.txt',encoded:Buffer.from('고객 발주서 T-01').toString('base64')},
   lines: [{
     sampleId: base.id,
     boxes: 1
@@ -237,6 +264,7 @@ await change('order', orderForm, 409);
 const state = await snapshot(),
   order = state.fieldOrders[0];
 assert.equal(state.fieldOrders.length, 1);
+assert.equal(state.attachments.filter(f=>f.kind==='order' && f.recordId===order.id).length,1);
 assert.deepEqual(order.items.map(i => [i.code, i.quantity]), [[body.code, 400], [other.code, 800]]);
 assert.equal(order.total, 125400);
 const deal = state.deals.find(d => d.id === state.fieldVisits.find(v => v.id === id).dealId);
@@ -282,6 +310,8 @@ await request(path, {
 const recovery = openLocalSqlite();
 try {
   restoreIntoEmptyDatabase(recovery, await request('/api/admin/backup', null, 200, 'owner'));
+  assert.equal(recovery.prepare('SELECT acceptedOn FROM quotes WHERE id=?').get(qid).acceptedOn,yesterday);
+  assert.equal(recovery.prepare('SELECT sum(length(encoded)) AS n FROM attachment_chunks WHERE attachmentId=?').get(proof.id).n,filePayload.encoded.length);
   assert.equal(recovery.prepare('SELECT total FROM field_orders').get().total, 125400);
   assert.equal(recovery.prepare('SELECT COUNT(*) AS n FROM field_samples').get().n, 5);
 } finally {
@@ -289,7 +319,8 @@ try {
 }
 
 const v25=await request('/api/admin/backup',null,200,'owner');
-for(const key of ['eco_sample_requests','pack_contacts','pack_reorders','pack_design_events']) delete v25.tables[key];
+for(const row of v25.tables.quotes) delete row.acceptedOn;
+for(const key of ['attachment_chunks','record_attachments','eco_sample_requests','pack_contacts','pack_reorders','pack_design_events']) delete v25.tables[key];
 for(const row of v25.tables.leads) for(const k of ['phone','application','modelInterest','monthlyQty','launchOn']) delete row[k];
 for(const row of v25.tables.field_visits) for(const k of ['modelInterest','monthlyQty','launchOn','reorderDue','disposition','dispositionNote']) delete row[k];
 for(const row of v25.tables.tickets) for(const k of ['fieldOrderId','fieldItemCode','issueKind']) delete row[k];
@@ -375,7 +406,8 @@ assert.equal(cycles.find(c=>c.accountId==='a').interval,7);
 assert.equal(cycles.find(c=>c.accountId==='a').due,'2026-01-23');
 assert.equal(cycles.find(c=>c.accountId==='b').due,'');
 const backup26=await request('/api/admin/backup',null,200,'owner');
-delete backup26.tables.eco_sample_requests;
+for (const key of ['eco_sample_requests','record_attachments','attachment_chunks']) delete backup26.tables[key];
+for (const row of backup26.tables.quotes) delete row.acceptedOn;
 backup26.format='salesinfo-portable-v26';
 backup26.sha256=createHash('sha256').update(JSON.stringify(backup26.tables)).digest('hex');
 const restored=openLocalSqlite();
@@ -413,6 +445,7 @@ assert.equal(intakeVisit.dealId,null);
 const ecoAction=async (visitId,action,values,expected=200,actor='owner')=>request(path,{action,id:visitId,version:(await snapshot()).fieldVisits.find(v=>v.id===visitId).version,...values},expected,actor);
 const review={plannedOn:today,reviewOn:due,address:'합성 수령처',decisions:[{itemId:body.itemId,quantity:2},{itemId:lid.itemId,quantity:1},...Array.from({length:4},()=>({reason:'재고·제공 제한'}))]};
 await ecoAction(intakeVisit.id,'eco-review',review,403,'rep');
+await request('/api/attachments',{action:'add',kind:'visit',recordId:intakeVisit.id,name:'자료.txt',encoded:'dGVzdA=='},403,'rep');
 await ecoAction(intakeVisit.id,'samples',delivery,409);
 await ecoAction(intakeVisit.id,'eco-review',{...review,address:''},422);
 await ecoAction(intakeVisit.id,'eco-review',{...review,decisions:review.decisions.slice(1)},422);
@@ -436,7 +469,8 @@ for (const action of ['submit','approve']) {
   const {version}=(await snapshot()).quotes.find(q=>q.id===adoptedQuote);
   await request('/api/quotes',{action,id:adoptedQuote,version,values:{}},200,'owner');
 }
-await ecoAction(intakeVisit.id,'order',{...orderForm,reference:'합성 초도 발주',lines:[{sampleId:deliveredId,boxes:1}]});
+await ecoAction(intakeVisit.id,'accept',{quoteId:adoptedQuote,acceptedOn:today});
+await ecoAction(intakeVisit.id,'order',{...orderForm,quoteId:adoptedQuote,reference:'합성 초도 발주',lines:[{sampleId:deliveredId,boxes:1}]});
 const firstOrder=(await snapshot()).fieldOrders.find(o=>o.visitId===intakeVisit.id);
 assert.equal(firstOrder.quoteId,adoptedQuote);
 assert.equal(firstOrder.items[0].sampleId,deliveredId);

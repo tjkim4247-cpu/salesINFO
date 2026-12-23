@@ -77,10 +77,12 @@ async function designWrites(db,user,visit,values,previous) {
     const history = [...JSON.parse(sample.historyJson),{status,feedback:details,date:time(),actor:user.name}];
     writes.push(statement(db,'UPDATE field_samples SET status=?,feedback=?,reviewOn=?,historyJson=? WHERE id=?',[status,details,calendarDate(values,'due','다음 확인일'),JSON.stringify(history),sampleId]));
   }
-  writes.push(insert(db,'pack_design_events',{id:idFor('DE'),requestId:newRequest ? idFor('DR') : previous.requestId,visitId:visit.id,stage,
+  const eventId=idFor('DE');
+  writes.push(insert(db,'pack_design_events',{id:eventId,requestId:newRequest ? idFor('DR') : previous.requestId,visitId:visit.id,stage,
     title:newRequest ? field(values,'title','개발명',80,true) : previous.title,spec:details,documentRef:doc,
     revision:(newRequest ? 0 : previous.revision)+(stage === '시안 등록' ? 1 : 0),sampleId,
     assignee:staff,due:calendarDate(values,'due','다음 확인일',!['양산 준비','중단'].includes(stage)),actor:user.id,createdAt:time()}));
+  if (values.file) writes.push(...attachmentWrites(db,user,'design',eventId,values.file).writes);
   return writes;
 }
 async function reorderWrites(db,user,visit,values) {
@@ -105,8 +107,10 @@ async function reorderWrites(db,user,visit,values) {
   const reference = field(values,'reference','발주 근거',250,true), dealId=idFor('D');
   const deal = {id:dealId,accountId:visit.accountId,owner:visit.owner,name:(visit.purpose+' · 재주문').slice(0,80),
     stage:'수주',amount:Math.max(1,Math.round(amounts.total/10000)),close:orderedOn,closedAt:orderedOn+'T'+time().slice(11),next:'재주문 납품 확인',outcome:reference,createdAt:time()};
-  return [insert(db,'deals',deal),insert(db,'pack_reorders',{id:idFor('RO'),visitId:visit.id,dealId,priorId:last?.id || null,
+  const orderId=idFor('RO');
+  return [insert(db,'deals',deal),insert(db,'pack_reorders',{id:orderId,visitId:visit.id,dealId,priorId:last?.id || null,
     owner:user.id,orderedOn,deliveryOn,reference,itemsJson:JSON.stringify(items),taxRate,...amounts}),
+    ...(values.file ? attachmentWrites(db,user,'reorder',orderId,values.file).writes : []),
     statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[calendarDate(values,'reorderDue','다음 재주문 연락일'),visit.id]),
     logEntry(db,user,deal,'deal','재주문',reference,time())];
 }

@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packLifecycleBackupTables, fieldBackupTables, addressBackupTables, archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
+import { ecoBackupTables, packLifecycleBackupTables, fieldBackupTables, addressBackupTables, archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
 import { openLocalSqlite } from './local-db.mjs';
 
 function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v27',ecoBackupTables],
     ['salesinfo-portable-v26',packLifecycleBackupTables],
     ['salesinfo-portable-v25', fieldBackupTables],
     ['salesinfo-portable-v24', addressBackupTables],
@@ -44,6 +45,7 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version < 28) normalized.quotes = normalized.quotes.map(row=>withDefaults(row,{acceptedOn:''}));
   if (version < 26) {
     const demand = {modelInterest:'',monthlyQty:null,launchOn:''};
     normalized.leads = normalized.leads.map(row=>withDefaults(row,{...demand,phone:'',application:''}));

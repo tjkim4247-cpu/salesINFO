@@ -257,10 +257,15 @@ function salesProgress() {
   </section>`;
   if (selected?.visit) {
     const visit=selected.visit, samples=packSamplesFor(visit.id), purchased=packPurchases(visit);
-    const completed=[Boolean(visit.leadId),true,samples.some(s=>s.deliveredOn),samples.some(s=>s.status==='채택'),data.quotes.some(q=>q.id===visit.quoteId && q.status==='승인'),Boolean(purchased.length),purchased.length>1];
-    const activeIndex=visit.disposition==='진행' ? completed.findIndex((ok,i)=>i>0&&!ok) : -1;
-    const rows=completed.map((ok,i)=>({status:i===0&&!ok?'직접 상담':ok?'완료':i===activeIndex?'현재':visit.disposition==='진행'?'대기':visit.disposition,detail:i===2 ? packDesignFor(visit).at(-1)?.stage || '' : ''}));
-    return {markup,visit,steps:packSalesSteps,rows,activeIndex};
+    const quote=data.quotes.find(q=>q.id===visit.quoteId);
+    const completed=[Boolean(visit.leadId),true,samples.some(s=>s.deliveredOn),samples.some(s=>s.status==='채택'),quote?.status==='승인',Boolean(quote?.acceptedOn),Boolean(purchased.length),purchased.length>1];
+    let activeIndex = completed.findIndex((ok,i)=>i>0 && !ok);
+    if (quote?.status==='승인') activeIndex=5;
+    if (purchased.length) activeIndex=purchased.length===1 ? 7 : -1;
+    if (visit.disposition!=='진행') activeIndex=-1;
+    const rows=completed.map((ok,i)=>({status:i===5&&!ok&&purchased.length?'미기록':i===0&&!ok?'직접 상담':i===activeIndex?'현재':ok?'완료':visit.disposition==='진행'?'대기':visit.disposition,detail:i===5 ? quote?.acceptedOn || '' : i===2 ? packDesignFor(visit).at(-1)?.stage || '' : ''}));
+    const steps=packSalesSteps.map((step,i)=>i===5 && !quote?.acceptedOn ? [step[0],'고객 수락 확인',...step.slice(2)] : step);
+    return {markup,visit,steps,rows,activeIndex};
   }
   if (selected?.deal) return {markup,selected,steps:legacySalesSteps,rows:progress.rows,activeIndex:progress.activeIndex};
   if (selected?.lead) {

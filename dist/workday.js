@@ -94,7 +94,7 @@ function workdayItems(today) {
 
 function calendarRecordLink(item, className) {
   const id = escapeHtml(item.id);
-  const title = escapeHtml(item.title);
+  const title = escapeHtml(item.stage ? `${item.stage} · ${item.title}` : item.title);
   const drag = item.canMove ? `data-workday-drag="${id}"` : '';
   return `<button type="button" class="${className}" data-action="${item.kind}" data-id="${id}" title="${title}" ${drag}>${title}</button>`;
 }
@@ -118,7 +118,7 @@ function workdayRow(item, calendarActions) {
     ${canEdit(item) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
     : status;
   return `<li class="workday-row">
-    <div class="workday-record">${record}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
+    <div class="workday-record">${record}${item.stage ? badge(item.stage) : ''}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
       ${item.kind === 'followup' ? followupHistory(item) : ''}</div>
     <span class="workday-type">${workdayTypes[item.kind]}</span>
     <span class="workday-owner">${ownerLabel} ${escapeHtml(ownerName(item.owner))}${reassign}</span>
@@ -176,7 +176,7 @@ function workdayMonthStart(date, offset = 0) {
 function workdayCalendarDay(date, entries, today, selected, weekday = '') {
   const dateNumber = Number(date.slice(-2));
   const limit = weekday ? 5 : 2;
-  const previews = entries.slice(0, limit).map(item => calendarRecordLink(item, `workday-preview ${toneByStatus.get(workdayStatus(item))}`)).join('');
+  const previews = entries.slice(0, limit).map(item => calendarRecordLink(item, `workday-preview ${toneByStatus.get(item.stage || workdayStatus(item))}`)).join('');
   const summary = `${shortDate(date)} ${workdayCompleted ? '완료 업무' : '업무'} ${entries.length}건`;
   return `<div class="workday-day${date === selected ? ' workday-day-selected' : ''}"${workdayCompleted ? '' : ` data-workday-drop="${date}"`}>
     <div class="workday-day-top"><button type="button" class="workday-day-select" data-workday-day="${date}" aria-label="${summary}"${activeClass(date === selected)}${date === today ? ' aria-current="date"' : ''}>

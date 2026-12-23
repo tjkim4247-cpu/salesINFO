@@ -84,7 +84,8 @@ async function dataSnapshot(db, user, env) {
   const reorderAmounts = new Map(fieldSales.packReorders.map(o=>[o.dealId,o.total]));
   for (const deal of deals) if (reorderAmounts.has(deal.id)) deal.amount = reorderAmounts.get(deal.id)/10000;
   for (const deal of deals) if (fieldQuotesByDeal.has(deal.id)) deal.amount = exactAmounts.get(fieldQuotesByDeal.get(deal.id)) / 10000;
-  return { ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
+  const files = await db.prepare('SELECT * FROM record_attachments ORDER BY createdAt,id').run();
+  return { attachments: files.results, ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
     inactiveMembers: roster.filter(person => !person.active).map(({ id, name }) => ({ id, name })),
     accounts, leads, deals, tickets, activities, contactDuties, contactPositions, catalogCategories, catalogUnits, catalogItems,
     date: time(), ...quoteData, ...await lifecycleSnapshot(db) };
@@ -447,6 +448,7 @@ async function api(request, url, env, context) {
   const operation = await operationsApi(request, url, env);
   if (operation) return operation;
   const { user } = await authenticatedActor(request, env);
+  if (url.pathname === '/api/attachments' || url.pathname.startsWith('/api/attachments/')) return attachmentApi(request,url,db,user);
   if (request.method === 'GET' && url.pathname === '/api/workspace') return json(await dataSnapshot(db, user, env));
   if (request.method === 'GET' && url.pathname === '/api/export') {
     if (user.role !== 'admin') fail(403, '관리자만 데이터를 내보낼 수 있습니다.');

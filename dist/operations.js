@@ -49,7 +49,7 @@ function inquiryRoutingPage() {
 function quotesPage() {
   const master = data.user.role === 'admin' ? '<a class="button" href="#catalog-items">품목 마스터</a>' : '';
   return heading('견적·승인', '고객이 채택한 파트의 견적을 만들고 승인 결과를 확인하세요.', master + action('new-quote', '일반 견적 생성') + action('pack-quote-start', '채택 조합 견적 작성', 'primary')) +
-    `<section class="panel"><div class="view-top"><span class="muted" data-quote-count role="status"></span><div class="filters">${input('quoteQuery', quoteQuery, 'class="filter-search" type="search" data-quote-query aria-label="견적 검색" placeholder="견적 제목, 고객사 또는 번호"')}${select('quoteOwner', owners(), quoteOwner, 'data-quote-filter aria-label="견적 담당자"', '전체 담당자')}${select('quoteFilter', quoteStates, activeQuoteFilter, 'data-quote-filter aria-label="견적 상태"', '모든 상태')}</div></div><div data-quote-results></div></section>`;
+    `<section class="panel"><div class="view-top"><span class="muted" data-quote-count role="status"></span><div class="filters">${input('quoteQuery', quoteQuery, 'class="filter-search" type="search" data-quote-query aria-label="견적 검색" placeholder="견적 제목, 고객사 또는 번호"')}${select('quoteOwner', owners(), quoteOwner, 'data-quote-filter aria-label="견적 담당자"', '전체 담당자')}${select('quoteFilter', [...quoteStates, packAcceptanceStage], activeQuoteFilter, 'data-quote-filter aria-label="견적 상태"', '모든 상태')}</div></div><div data-quote-results></div></section>`;
 }
 
 function quoteNextStep(quote) {
@@ -77,19 +77,27 @@ function quoteNextStep(quote) {
     return { ...base, title: expired ? '유효일이 지난 견적 반려' : '견적 검토 후 승인·반려',
       command: hasTeamEdit() ? expired ? 'reject-quote' : 'next-quote-decision' : '' };
   }
+  if (visit && quote.status === '승인') {
+    return { ...base, title: quote.acceptedOn ? '발주서 확인 후 초도 발주 등록' : '고객 수락일 확인·기록',
+      command: edit ? quote.acceptedOn ? 'pack-order' : 'pack-accept' : '', id: visit.id, due: visit.due };
+  }
   if (quote.validUntil < day()) {
     return { ...base, title: '유효일이 지난 견적의 변경안 준비', command: edit ? visit ? 'pack-revise' : 'new-quote' : '',
       id: visit?.id || deal.id, due: day() };
   }
-  return { ...base, title: visit ? '고객 수락 확인 후 초도 발주 등록' : '고객 수락 확인 후 수주 기록',
-    command: edit ? visit ? 'pack-order' : 'quote-win' : '', id: visit?.id || quote.id, due: visit?.due || base.due };
+  return { ...base, title: '고객 수락 확인 후 수주 기록', command: edit ? 'quote-win' : '' };
+}
+
+function quoteListStage(quote) {
+  const visit = data.fieldVisits.find(v => v.quoteId === quote.id);
+  return visit && packStage(visit) === packAcceptanceStage ? packAcceptanceStage : quote.status;
 }
 
 function drawQuoteResults() {
   const host = main.querySelector('[data-quote-results]');
   if (!host) return;
   const term = normalizeSearch(quoteQuery.trim());
-  const matches = data.quotes.filter(quote => (!activeQuoteFilter || quote.status === activeQuoteFilter) &&
+  const matches = data.quotes.filter(quote => (!activeQuoteFilter || (activeQuoteFilter === packAcceptanceStage ? quoteListStage(quote) : quote.status) === activeQuoteFilter) &&
     (!quoteOwner || quote.dealOwner === quoteOwner) &&
     (!term || [quote.title, quote.customerName, quote.dealName, quote.id].some(value => normalizeSearch(value).includes(term))));
   const requested = new Map();
@@ -99,7 +107,7 @@ function drawQuoteResults() {
   main.querySelector('[data-quote-count]').textContent = `견적 ${number.format(matches.length)}건`;
   host.innerHTML = table(['견적 제목', '고객사', '담당자', '상태', '총액', '최근 요청일', '유효일', '다음 업무'], matches.map(quote => [
       `${recordLink('quote', quote.id, quote.title)}<span class="row-sub">${escapeHtml(quote.dealName)}</span>`,
-      escapeHtml(quote.customerName), escapeHtml(ownerName(quote.dealOwner)), badge(quote.status), krw(quote.total), titleDate(requested.get(quote.id)),
+      escapeHtml(quote.customerName), escapeHtml(ownerName(quote.dealOwner)), badge(quoteListStage(quote)), krw(quote.total), titleDate(requested.get(quote.id)),
       escapeHtml(fullDate(quote.validUntil)), nextStepCell(quoteNextStep(quote), 'quote', quote.id, false),
     ]), '조건에 맞는 견적이 없습니다.', ['총액']);
 }
@@ -473,7 +481,8 @@ function showQuote(id) {
     handoff = action('pack-visit', '상담·샘플 이력', '', visit.id);
     if (order?.quoteId === id) handoff += action('pack-purchase', '초도 발주 보기', '', order.id);
     else if (!order && editable && quote.status === '승인' && deal.stage !== '수주') {
-      handoff += action('pack-order', '초도 발주 등록', 'primary', visit.id);
+      handoff += action(quote.acceptedOn ? 'pack-order' : 'pack-accept', quote.acceptedOn ? '초도 발주 등록' : '고객 수락 기록', 'primary', visit.id);
+      if (!quote.acceptedOn && quote.validUntil < day()) handoff += action('pack-revise','변경 견적 작성','',visit.id);
     }
   } else if (editable && quote.status === '승인' && !contracts.length) {
     if (deal.stage === '수주') handoff = action('contract-from-quote', '이 견적으로 계약 등록', 'primary', id);
@@ -491,13 +500,13 @@ function showQuote(id) {
   }));
   const links = `${recordLink('deal', quote.dealId, '연결 거래 보기')}${contracts.map(item => ` · ${recordLink('contract', item.id, item.title)}`).join('')}`;
   const details = facts([['연결 거래', quote.dealName], ['담당자', ownerName(quote.dealOwner)], ['유효일', fullDate(quote.validUntil)],
-    ['다음 업무', quoteNextStep(quote).title], ['공급가액', krw(quote.net)], ['부가세 및 총액', `${krw(quote.tax)} · ${krw(quote.total)}`]]);
+    ...(visit ? [['고객 수락일', quote.acceptedOn || '미기록']] : []), ['다음 업무', quoteNextStep(quote).title], ['공급가액', krw(quote.net)], ['부가세 및 총액', `${krw(quote.tax)} · ${krw(quote.total)}`]]);
   const history = timeline([...deliveries, ...review], entry => {
     if (!entry.hasMessage && !entry.hasPdf) return '';
     return `<div class="quote-delivery-actions">${entry.hasMessage ? action('show-quote-email', '발송 내용 보기', 'text', entry.deliveryId) : ''}
       ${entry.hasPdf ? quotePdfLink(quote, '첨부 PDF 보기', entry.deliveryId) : ''}</div>`;
   });
-  openDialog(quote.title, `${quote.customerName} · ${shortId(quote.id)}`, `${badge(quote.status)}<section class="section-stack">${links}${details}</section><section class="section-stack"><h3 class="subhead">수신 담당자</h3>${quoteRecipientDetails(savedQuoteRecipient(quote))}</section><section class="section-stack">${items}</section>${quote.note ? `<p class="note">${escapeHtml(quote.note)}</p>` : ''}<div class="form-end">${print}${edit}${submit}${approval}${handoff}${send}</div><section class="section-stack"><h3 class="subhead">견적 이력</h3>${history}</section>`);
+  openDialog(quote.title, `${quote.customerName} · ${shortId(quote.id)}`, `${visit?.quoteId === id ? packFlowHeader(visit) : badge(quote.status)}<section class="section-stack">${links}${details}</section><section class="section-stack"><h3 class="subhead">수신 담당자</h3>${quoteRecipientDetails(savedQuoteRecipient(quote))}</section><section class="section-stack">${items}</section>${quote.note ? `<p class="note">${escapeHtml(quote.note)}</p>` : ''}<div class="form-end">${print}${edit}${submit}${approval}${handoff}${send}</div>${attachmentPanel('quote',id,'견적·고객 수락 자료',editable)}<section class="section-stack"><h3 class="subhead">견적 이력</h3>${history}</section>`);
 }
 
 function recordQuoteAcceptance(id) {
