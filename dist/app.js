@@ -187,7 +187,10 @@ const customer = id => account(id)?.name || '고객사 미지정';
 const owners = () => data.members.map(item => ({ value: item.id, label: item.name }));
 const ownerName = id => data.members.find(item => item.id === id)?.name || data.inactiveMembers.find(item => item.id === id)?.name || '담당자 미지정';
 const canEdit = item => hasTeamEdit() || item.owner === data.user?.id;
-const shortId = id => `${id.split('-')[0]}-${id.split('-')[1].slice(0, 8)}`;
+const shortId = id => {
+  const [kind, value] = id.split('-');
+  return kind + '-' + (/^C00{20}/.test(value) ? value.slice(-8) : value.slice(0,8));
+};
 const responseDue = ticket => !ticket.firstResponseAt && ticket.status !== '해결';
 const openDeals = list => list.filter(deal => !['수주', '실주'].includes(deal.stage));
 const unresolved = list => list.filter(ticket => ticket.status !== '해결');
@@ -300,8 +303,8 @@ function dealNextStep(deal) {
   const quote = data.quotes.filter(item => item.dealId === deal.id).sort(byNewest('createdAt'))[0];
   const context = { owner: deal.owner, due: deal.close, dealId: deal.id };
   if (deal.stage === '실주') return { title: '실주 처리 완료' };
-  if (deal.stage !== '수주' && quote) return quoteNextStep(quote);
   if (task) return { ...context, ...next, owner: task.owner, command: canEdit(task) ? 'finish-followup' : '', id: task.id };
+  if (deal.stage !== '수주' && quote) return quoteNextStep(quote);
   if (next.record?.kind === 'contract') return contractNextStep(contractById(next.record.id));
   if (deal.stage === '수주') return { ...context, title: '수주 거래에 계약 등록', command: canEdit(deal) ? 'new-contract' : '', id: deal.id };
   if (['발굴', '상담'].includes(deal.stage)) {
@@ -487,7 +490,7 @@ function overview() {
         ${overviewResponseList(firstResponse.slice(0, 3), now())}
       </section>
     </div>
-    ${packMetrics(month,owner)}${dashboardWork(owner)}
+    ${salesReview(owner)}${packMetrics(month,owner)}${dashboardWork(owner)}
     <section class="panel overview-deals-panel">
       ${panelHead('마감이 가까운 거래', '진행 중 거래 · 예상 마감일순', '<a class="button text" href="#pipeline">전체 거래</a>')}
       ${overviewDueDeals(dueDeals)}
@@ -549,10 +552,10 @@ function ticketsPage() {
 }
 
 function activitiesPage() {
-  const list = byOwner(data.activities, filters.activities).slice().sort((a, b) => b.date.localeCompare(a.date));
+  const list = byOwner(data.activities, filters.activities).slice().sort((a,b)=>activityWhen(b).localeCompare(activityWhen(a)));
   return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? '<a class="button" href="/api/export" download>데이터 내보내기</a>' : '') +
-    `<section class="panel"><div class="view-top"><span class="muted">활동 ${list.length}건</span>${select('activities', owners(), filters.activities, 'data-filter aria-label="활동 기록자"', '전체 기록자')}</div>${table(['유형', '내용', '고객사', '기록자', '기록 시각'], list.map(item => [
-      escapeHtml(item.type), escapeHtml(item.text) + quickEntryTrail(item), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(item.date),
+    `<section class="panel"><div class="view-top"><span class="muted">활동 ${list.length}건</span>${select('activities', owners(), filters.activities, 'data-filter aria-label="활동 기록자"', '전체 기록자')}</div>${table(['유형', '내용', '고객사', '기록자', '활동 시각', '등록 시각'], list.map(item => [
+      escapeHtml(item.type), escapeHtml(item.text) + quickEntryTrail(item), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(activityWhen(item)), titleDate(item.date),
     ]))}</section>`;
 }
 
@@ -793,10 +796,44 @@ function timeline(list, entryAction = () => '') {
   return `<ul class="timeline">${rows}</ul>`;
 }
 
+const contactTypes = new Set(['전화','전화 상담','현장 방문','방문','이메일','미팅','후속 상담','용기 상담','샘플실 전화']);
+const activityWhen = log => log.occurredAt || log.date;
+
+function activityRows(logs,expandFirst=true) {
+  return logs.map((log,i)=>{
+    const title = log.text.trim().split(/\r?\n/)[0];
+    return `<details class="contact-row" data-fold="${escapeHtml(log.id)}" ${expandFirst&&i===0?'open':''}>
+      <summary><span class="contact-type">${escapeHtml(log.type)}</span><strong>${escapeHtml(title.slice(0,50))}${title.length>50?'…':''}</strong>
+      <time>${titleDate(activityWhen(log))}</time></summary>
+      <div class="contact-body"><p>${escapeHtml(log.text)}</p>
+      <small>${escapeHtml(ownerName(log.owner))} · 등록 ${titleDate(log.date)}</small>${quickEntryTrail(log)}</div></details>`;
+  }).join('');
+}
+
+function activityBlock(list) {
+  const personal = list.filter(log=>contactTypes.has(log.type)||log.type==='메모')
+    .sort((a,b)=>activityWhen(b).localeCompare(activityWhen(a)));
+  const changes = list.filter(log=>!contactTypes.has(log.type)&&log.type!=='메모');
+  return `<div class="record-log">
+    <h3 class="subhead">상담·메모 · ${personal.length}건</h3>
+    ${personal.length?activityRows(personal.slice(0,3)):'<p class="panel-caption">아직 기록한 상담이나 메모가 없습니다.</p>'}
+    ${personal.length>3?`<details class="record-fold" data-fold="prior"><summary>이전 상담·메모 ${personal.length-3}건</summary>${activityRows(personal.slice(3),false)}</details>`:''}
+    ${changes.length?`<details class="record-fold" data-fold="events"><summary>업무 변경 이력 · ${changes.length}건</summary>${timeline(changes)}</details>`:''}
+  </div>`;
+}
+
+function activityClock() {
+  return `<label class="activity-clock">실제 활동 시각 (한국 시간)
+    <input type="datetime-local" name="occurredAt" value="${now().slice(0,16)}" required></label>`;
+}
+
 function recordHistory(kind, item) {
   const list = data.activities.filter(log => kind === 'account' ? log.accountId === item.id : log.recordId === item.id);
-  const add = canEdit(item) ? `<form class="note-form" data-form="activity" data-kind="${kind}" data-id="${item.id}">${field('유형', select('type', ['메모', '전화', '이메일', '미팅'], '메모'))}${field('활동 내용', input('text', '', 'required maxlength="350"'))}<p class="form-error full" role="alert"></p><button class="button" type="submit">활동 추가</button></form>` : '';
-  return `${recordFollowups(kind, item)}<section class="section-stack"><h3 class="subhead">활동 이력</h3>${timeline(list,quickEntryTrail)}${add}</section>`;
+  const add = canEdit(item) ? `<form class="note-form" data-form="activity" data-kind="${kind}" data-id="${item.id}">${field('유형', select('type',quickChannelsForEntry,'메모'))}${field('활동 내용','<textarea required rows="2" name="text" maxlength="1000"></textarea>')}${activityClock()}<p class="form-error full" role="alert"></p><button class="button" type="submit">활동 추가</button></form>` : '';
+  return `<section class="record-activity" aria-label="활동 이력">
+    ${recordFollowups(kind,item)}
+    ${add?`<details class="record-fold add-activity" data-fold="compose"><summary>＋ 활동 추가</summary>${add}</details>`:''}
+    ${activityBlock(list)}</section>`;
 }
 
 const statusFacts = new Set(['거래 단계', '처리 상태', '우선순위', '발송 상태', '당시 리드 상태', '당시 거래 단계']);
@@ -863,7 +900,7 @@ function showLead(item, review = false) {
   const visit = linkedVisit;
   const convert = visit ? recordLink('pack-visit',visit.id,'샘플 상담 열기') : item.dealId ? recordLink('deal', item.dealId, '전환된 거래 보기') : editable ? action('pack-lead-visit','용기 상담 시작','primary',item.id) + action('convert', '일반 거래로 전환', '', item.id) : '';
   openDialog(review ? '리드 검토 결과 등록' : item.name, `${item.company} · ${shortId(item.id)}${item.topic ? ` · ${item.topic}` : ''}`,
-    review ? detail : `${quickLinkForLead(item,visit)}${visit ? packFlowHeader(visit) : ''}${convert ? `<div class="pack-tools">${convert}</div>` : ''}${detail}${attachmentPanel('lead',item.id,'문의 첨부 자료',canEdit(item))}${recordHistory('lead', item)}`);
+    review ? detail : `${quickLinkForLead(item,visit)}${visit ? packFlowHeader(visit) : ''}${convert ? `<div class="pack-tools">${convert}</div>` : ''}${recordHistory('lead',item)}${detail}${attachmentPanel('lead',item.id,'문의 첨부 자료',canEdit(item))}`);
 }
 
 function showAccount(item) {
@@ -873,7 +910,7 @@ function showAccount(item) {
   const detail = editable ? form('update-account', item.id, accountFields(item)) : facts([['업종', item.industry], ['대표 연락처', item.contact], ['대표 이메일', item.email],
     ['대표 연락처 직책', item.contactPosition], ['대표 연락처 전화번호', item.contactPhone], ['담당자', ownerName(item.owner)]]);
   const extra = editable ? '' : accountAddressSection(item, false) + accountContactsReadOnly(item.extraContacts || []);
-  openDialog(item.name, `${item.industry || '업종 미지정'} · ${shortId(item.id)}`, `${quickLink('account',item)}${packAccountActions(item)}${detail}${extra}${attachmentPanel('account',item.id,'고객사 공통 서류',editable)}${relatedContracts('account', item)}<section class="section-stack"><h3 class="subhead">영업 기회 · ${deals.length}건</h3>${table(['거래명', '단계', '금액'], deals.map(deal => [recordLink('deal', deal.id, deal.name), badge(deal.stage), money(deal.amount)]))}</section><section class="section-stack"><h3 class="subhead">지원 티켓 · ${tickets.length}건</h3>${table(['문의 제목', '상태'], tickets.map(ticket => [recordLink('ticket', ticket.id, ticket.title), badge(ticket.status)]))}</section>${recordHistory('account', item)}`);
+  openDialog(item.name, `${item.industry || '업종 미지정'} · ${shortId(item.id)}`, `${quickLink('account',item)}${customerChronology(item.id)}${recordHistory('account',item)}${packAccountActions(item)}${detail}${extra}${attachmentPanel('account',item.id,'고객사 공통 서류',editable)}${relatedContracts('account', item)}<section class="section-stack"><h3 class="subhead">영업 기회 · ${deals.length}건</h3>${table(['거래명', '단계', '금액'], deals.map(deal => [recordLink('deal', deal.id, deal.name), badge(deal.stage), money(deal.amount)]))}</section><section class="section-stack"><h3 class="subhead">지원 티켓 · ${tickets.length}건</h3>${table(['문의 제목', '상태'], tickets.map(ticket => [recordLink('ticket', ticket.id, ticket.title), badge(ticket.status)]))}</section>`);
 }
 
 function accountContactsReadOnly(contacts) {
@@ -888,11 +925,17 @@ function accountContactsReadOnly(contacts) {
 }
 
 function dealEditForm(item, stage = item.stage) {
+  const {task,completed}=salesProgressFor(data,{deal:item,lead:data.leads.find(l=>l.dealId===item.id)},day());
+  const finished=completed.some(t=>t.title===item.next);
+  const next=finished?'':item.next;
   return form('update-deal', item.id, [
     input('accountId', item.accountId, 'type="hidden"'), field('거래명', input('name', item.name, 'required maxlength="80"'), true),
-    field('단계', select('stage', stages.map(stage => stage.name), stage)), ownerField(item.owner),
+    `<fieldset class="deal-stages full"><legend>단계</legend><div>
+      ${stages.map(({name})=>`<label class="${toneByStatus.get(name)}">
+        <input type="radio" name="stage" value="${name}" required ${name===stage?'checked':''}><span>${name}</span>
+      </label>`).join('')}</div></fieldset>`, ownerField(item.owner),
     field('거래 금액 (만원)', input('amount', item.amount, 'required type="number" min="1" max="99999999" step="1"')),
-    field('예상 마감일', input('close', item.close, 'required type="date"')), field('다음 조치', input('next', item.next, 'maxlength="140"'), true),
+    field('예상 마감일', input('close', item.close, 'required type="date"')), field(task?'다음 조치 (대기 업무 우선)':'다음 조치', input('next',next,'maxlength="140"'+(task?' placeholder="'+escapeHtml(task.title)+'"':'')), true),
     memo('종료 메모 (실주 시 필수)', 'outcome', item.outcome),
   ].join(''), '거래 저장');
 }
@@ -917,7 +960,10 @@ function showDeal(item) {
   const links = [recordLink('account', item.accountId, '고객사 상세 보기'),
     source ? recordLink('lead', source.id, '전환 전 리드 보기') : '',
     item.closedAt ? meetingWeekAction(item.closedAt) : ''].filter(Boolean).join(' · ');
-  openDialog(item.name, `${customer(item.accountId)} · ${shortId(item.id)}`, `${links}${quotes}<div class="section-stack">${detail}</div>${item.closedAt ? facts([['수주·실주 확정일', shortDate(item.closedAt)]]) : ''}${attachmentPanel('deal',item.id,'제안·협상 자료',canEdit(item))}${relatedContracts('deal', item)}${recordHistory('deal', item)}`);
+  openDialog(item.name, `${customer(item.accountId)} · ${shortId(item.id)}`, `<div class="record-head">${badge(item.stage)}<span>${escapeHtml(ownerName(item.owner))} · ${money(item.amount)}</span>${quickLink('deal',item)}</div>
+    ${recordHistory('deal',item)}
+    <details class="record-fold record-edit" data-fold="deal"><summary>거래 정보${canEdit(item)?' 수정':''} · 마감 ${titleDate(item.close)}</summary>${detail}</details>
+    <div class="record-links">${links}</div>${quotes}${item.closedAt ? facts([['수주·실주 확정일', shortDate(item.closedAt)]]) : ''}${attachmentPanel('deal',item.id,'제안·협상 자료',canEdit(item))}${relatedContracts('deal', item)}`);
 }
 
 function showTicket(item, nextWork = false) {
@@ -937,7 +983,7 @@ function showTicket(item, nextWork = false) {
     openDialog('지원 티켓 처리 결과 등록', item.title, detail + attachmentPanel('ticket',item.id,'현장 사진·처리 증빙',canEdit(item)));
     return;
   }
-  openDialog(item.title, `${customer(item.accountId)} · ${shortId(item.id)} · ${item.source}`, `${recordLink('account', item.accountId, '고객사 상세 보기')}${order ? ' · '+recordLink('pack-purchase',order.id,'발주 보기 · '+order.reference) : ''}${facts([['문의 구분',item.issueKind],['대상 품목',item.fieldItemCode || (order?'발주 전체':'')]])}${item.contractId ? ` · ${recordLink('contract', item.contractId, '계약 상세 보기')}` : ''}<div class="section-stack">${facts([['첫 응대 시각', shortDate(item.firstResponseAt)], ['해결 시각', shortDate(item.resolvedAt)]])}</div><div class="section-stack">${detail}</div>${attachmentPanel('ticket',item.id,'현장 사진·처리 증빙',canEdit(item))}${recordHistory('ticket', item)}`);
+  openDialog(item.title, `${customer(item.accountId)} · ${shortId(item.id)} · ${item.source}`, `${recordLink('account', item.accountId, '고객사 상세 보기')}${order ? ' · '+recordLink('pack-purchase',order.id,'발주 보기 · '+order.reference) : ''}${facts([['문의 구분',item.issueKind],['대상 품목',item.fieldItemCode || (order?'발주 전체':'')]])}${item.contractId ? ` · ${recordLink('contract', item.contractId, '계약 상세 보기')}` : ''}<div class="section-stack">${facts([['첫 응대 시각', shortDate(item.firstResponseAt)], ['해결 시각', shortDate(item.resolvedAt)]])}</div>${recordHistory('ticket',item)}<div class="section-stack">${detail}</div>${attachmentPanel('ticket',item.id,'현장 사진·처리 증빙',canEdit(item))}`);
 }
 
 const recordTypes = {
@@ -951,7 +997,10 @@ function getRecord(kind, id) {
 
 function showRecord(kind, id) {
   const item = getRecord(kind, id);
-  if (item) recordTypes[kind].show(item);
+  if (item) {
+    if (['lead','account','deal'].includes(kind)) rememberQuickTarget(kind,item);
+    recordTypes[kind].show(item);
+  }
 }
 
 const searchKinds = { 'pack-visit':'용기 상담·발주', lead: '리드', account: '고객사', deal: '영업 기회', quote: '견적', contract: '계약', ticket: '지원 티켓', followup: '후속 업무' };
@@ -1022,7 +1071,34 @@ async function submitRecord(element, values) {
   try {
     const result = await api('/api/records', { action, kind, values, id, version: Number(version) });
     const message = action === 'activity' ? '활동을 기록했습니다.' : action === 'convert' ? '리드를 영업 기회로 전환했습니다.' : operationMessages[kind][action === 'update' ? 1 : 0];
-    showDialogSave(element, await refreshWorkspace(), () => showRecord(action === 'convert' ? 'deal' : kind, result.id), message);
+    const refreshed = await refreshWorkspace();
+    // Keep sibling forms intact, including dynamic contacts, addresses and their original version.
+    if (element.isConnected && dialog.open && element.closest('#record-dialog') && !element.dataset.nextWork) {
+      const scroll = dialog.scrollTop;
+      const pending = changedForms(dialog).filter(other => other !== element);
+      const folded = new Map([...dialog.querySelectorAll('details[data-fold]')].map(d=>[d.dataset.fold,d.open]));
+      rememberForm(element);
+      if (refreshed) {
+        showRecord(action === 'convert' ? 'deal' : kind, result.id);
+        for (const other of pending) {
+          const slot = [...dialog.querySelectorAll('form[data-form]')].find(f =>
+            f.dataset.form === other.dataset.form && f.dataset.id === other.dataset.id);
+          if (slot) slot.replaceWith(other);
+          else dialog.querySelector('.dialog-body').append(other);
+        }
+        for (const fold of dialog.querySelectorAll('[data-fold]')) {
+          if (folded.has(fold.dataset.fold)) fold.open = folded.get(fold.dataset.fold);
+          if (action==='activity' && fold.classList.contains('contact-row') && folded.has(fold.dataset.fold)) fold.open=false;
+          if (pending.some(f=>fold.contains(f))) fold.open=true;
+        }
+        dialog.scrollTop = scroll;
+      } else if (action === 'activity') {
+        element.reset();
+        rememberForm(element);
+      }
+      notify(message + (pending.length ? ' 다른 입력은 아직 저장되지 않았습니다.' : '') +
+        (refreshed ? '' : ' 새로고침 후 확인하세요.'), 'success', dialog.querySelector('[data-dialog-feedback]'));
+    } else showDialogSave(element, refreshed, () => showRecord(action === 'convert' ? 'deal' : kind, result.id), message);
   } catch (error) {
     showActionError(errorSlot, error);
     if (error.status === 409 && id) {
@@ -1108,6 +1184,13 @@ document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
   const { action: command, id } = control.dataset;
+  if (dialog.contains(control) && dialog.querySelector('form[data-form]') &&
+      !control.closest('form') && !['close','quick-open','attachment-download','attachment-remove'].includes(command) &&
+      (changedForms(dialog).length || dialog.querySelector('form [data-pending]'))) {
+    event.preventDefault();
+    afterDraftCheck(dialog, () => control.click());
+    return;
+  }
   if (command.startsWith('quick-')) return quickClick(command,id,control);
   if (command === 'open-next-work') return openNextWork(id, control);
   if (command === 'refresh') return afterDraftCheck(document, async () => {
@@ -1128,6 +1211,7 @@ document.addEventListener('click', async event => {
     case 'menu': toggleMenu(control.getAttribute('aria-expanded') !== 'true'); break;
     case 'close-menu': toggleMenu(false); break;
     case 'search': openSearch(); break;
+    case 'review-more': reviewLimit+=8;refreshReview('[data-review-topic="'+reviewTopic+'"]');break;
     case 'close': afterDraftCheck(dialog, () => dialog.close()); break;
     case 'new-lead': newLead(); break;
     case 'new-account': newAccount(); break;
@@ -1211,7 +1295,7 @@ document.addEventListener('submit', event => {
   const form = event.target;
   if (!form.dataset.form) return;
   event.preventDefault();
-  if (form.querySelector('[type="submit"]').disabled) return;
+  if (form.querySelector('[type="submit"]').disabled || (dialog.contains(form) && dialog.querySelector('form [data-pending]'))) return;
   for (const control of form.elements) {
     if (control.required && !control.value.trim()) {
       control.setCustomValidity('내용을 입력해 주세요.');

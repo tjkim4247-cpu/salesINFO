@@ -29,15 +29,15 @@ function followupHistoryEntry(db, user, stamp, where, params, updates, meeting =
       FROM ${meeting ? 'weekly_meeting_actions' : 'followups'} WHERE ${where}
     )
     INSERT INTO ${followupHistoryTable(meeting)} (followupId, version, actorId, actorName, changedAt, ownerBefore, ownerAfter,
-      ownerBeforeName, ownerAfterName, dueBefore, dueAfter, statusBefore, statusAfter)
+      ownerBeforeName, ownerAfterName, dueBefore, dueAfter, statusBefore, statusAfter, reason)
     SELECT updated.id, updated.version, ?, ?, ?, ownerBefore, ownerAfter,
       COALESCE(previousOwner.name, ownerBefore), COALESCE(nextOwner.name, ownerAfter),
-      dueBefore, dueAfter, statusBefore, statusAfter
+      dueBefore, dueAfter, statusBefore, statusAfter, ?
     FROM updated
     LEFT JOIN members AS previousOwner ON previousOwner.id = ownerBefore
     LEFT JOIN members AS nextOwner ON nextOwner.id = ownerAfter
     WHERE ownerBefore <> ownerAfter OR dueBefore <> dueAfter OR statusBefore <> statusAfter`,
-  [updates.owner ?? null, updates.due ?? null, updates.status ?? null, ...params, user.id, user.name, stamp]);
+  [updates.owner ?? null, updates.due ?? null, updates.status ?? null, ...params, user.id, user.name, stamp, updates.reason||'']);
 }
 
 function syncIntakeFollowup(db, user, lead, version, stamp) {
@@ -82,16 +82,20 @@ async function checkTicketContract(db, accountId, contractId) {
   if (contract.accountId !== accountId) fail(422, '선택한 고객사의 계약을 연결해 주세요.');
 }
 
-async function updateWorkflow(db, user, table, kind, item, updates, label, activityType = '업무 변경', stamp = time()) {
+async function updateWorkflow(db, user, table, kind, item, updates, label, activityType = '업무 변경', stamp = time(), reason = '') {
+  const mirrorDeal = kind==='followup' && item.targetKind==='deal' && updates.title &&
+    item.title!==updates.title && !await statement(db,'SELECT id FROM field_visits WHERE dealId=?',[item.targetId]).first();
   const auditTarget = kind === 'followup' ? { ...item, id: item.targetId } : item;
   const where = 'id = ? AND version = ?';
   const params = [item.id, item.version];
-  const history = kind === 'followup' ? [followupHistoryEntry(db, user, stamp, where, params, updates, item.targetKind === 'meeting')] : [];
+  const history = kind === 'followup' ? [followupHistoryEntry(db, user, stamp, where, params, {...updates,reason}, item.targetKind === 'meeting')] : [];
   const results = await db.batch([
     ...history,
     statement(db, `UPDATE ${table} SET ${Object.keys(updates).map(key => `${key} = ?`).join(', ')}, version = version + 1 WHERE ${where}`, [...Object.values(updates), ...params]),
     logEntry(db, user, { ...auditTarget, ...updates }, kind === 'followup' ? item.targetKind : kind, activityType, label, stamp, true),
-    ...(kind === 'followup' ? quickScheduleChanges(db, item, updates) : []),
+    ...(mirrorDeal ? [statement(db,`UPDATE deals SET next=?,version=version+1 WHERE changes()=1
+      AND id=? AND next=? AND (owner=? OR ?=1)`,[updates.title,item.targetId,item.title,user.id,Number(teamEditor(user))])]
+      : kind === 'followup' ? quickScheduleChanges(db, item, updates) : []),
   ]);
   if (results[history.length].meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 기록을 다시 열어 주세요.');
   return item.id;
@@ -148,7 +152,7 @@ function followupFields(values) {
   return { title: field(values, 'title', '업무명', 80, true), due: calendarDate(values, 'due', '업무 기한', true), note: field(values, 'note', '업무 메모', 1000) };
 }
 
-async function updateIntakeFollowup(db, user, item, updates, label) {
+async function updateIntakeFollowup(db, user, item, updates, label, reason='') {
   const lead = await record(db, 'lead', item.targetId);
   checkEditor(user, lead);
   if (lead.dealId || await statement(db,'SELECT id FROM field_visits WHERE leadId=?',[lead.id]).first()) fail(409, '연결된 상담 또는 거래에서 후속 업무를 관리해 주세요.');
@@ -161,13 +165,25 @@ async function updateIntakeFollowup(db, user, item, updates, label) {
   )`;
   const params = [item.id, item.version, lead.id, lead.version];
   const [, saved] = await db.batch([
-    followupHistoryEntry(db, user, stamp, where, params, updates),
+    followupHistoryEntry(db, user, stamp, where, params, {...updates,reason}),
     statement(db, `UPDATE followups SET ${taskField} = ?, version = version + 1 WHERE ${where}`, [value, ...params]),
     statement(db, `UPDATE leads SET ${leadField} = ?, version = version + 1 WHERE id = ? AND changes() = 1`, [value, lead.id]),
     logEntry(db, user, lead, 'lead', '업무 변경', label, stamp, true),
   ]);
   if (saved.meta.changes !== 1) fail(409, '업무 또는 리드가 먼저 변경됐습니다. 최신 기록을 다시 열어 주세요.');
   return item.id;
+}
+
+// Enforce the same rule in one INSERT even when two clients save at once.
+// Separate deals can legitimately have similar tasks. Account-wide tasks overlap both.
+function insertPendingTask(db, item) {
+  const keys = Object.keys(item).filter(k=>k!=='id');
+  return statement(db, `INSERT INTO followups (id,${keys.join(',')})
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM followups WHERE status='대기'
+      AND owner=? AND due=? AND lower(replace(title,' ',''))=lower(replace(?,' ','')) AND
+      (targetId=? OR (accountId=? AND (targetKind='account' OR ?='account')))) THEN ? END,
+      ${keys.map(()=>'?').join(',')}`,
+    [item.owner,item.due,item.title,item.targetId,item.accountId,item.targetKind,item.id,...keys.map(k=>item[k])]);
 }
 
 async function handleFollowup(db, user, payload) {
@@ -191,7 +207,7 @@ async function handleFollowup(db, user, payload) {
       owner: await ownerFor(db, user, values.owner || target.owner), createdAt: time(), status: '대기',
     };
     await db.batch([
-      insert(db, 'followups', item),
+      insertPendingTask(db, item),
       logEntry(db, user, { ...item, id: target.id }, targetKind, '후속 업무', `${item.title} 업무를 등록했습니다.`, item.createdAt),
     ]);
     return item.id;
@@ -212,15 +228,20 @@ async function handleFollowup(db, user, payload) {
   if (action === 'reschedule' && item.status === '대기') {
     const due = calendarDate(values, 'due', '업무 기한', true);
     if (due === item.due) return item.id;
-    const label = `${item.title} 기한을 ${item.due}에서 ${due}로 변경했습니다.`;
-    if (item.originKey) return updateIntakeFollowup(db, user, item, { due }, label);
-    return updateWorkflow(db, user, table, 'followup', item, { due }, label);
+    const reason=field(values,'reason','기한 변경 사유',200);
+    const label = `${item.title} 기한을 ${item.due}에서 ${due}로 변경했습니다.`+(reason?' · '+reason:'');
+    if (item.originKey) return updateIntakeFollowup(db, user, item, { due }, label, reason);
+    return updateWorkflow(db, user, table, 'followup', item, { due }, label,'업무 변경',time(),reason);
   }
   if (action === 'update' && item.status === '대기') {
     const fields = followupFields(values);
     if (item.originKey && fields.due !== item.due) fail(422, '후속 업무 기한은 연결된 리드의 다음 연락일에서 변경해 주세요.');
     const owner = item.originKey ? item.owner : await ownerFor(db, user, values.owner || item.owner);
-    return updateWorkflow(db, user, table, 'followup', item, { ...fields, owner }, '후속 업무 정보를 수정했습니다.');
+    const reason=fields.due!==item.due?field(values,'reason','기한 변경 사유',200):'';
+    const changes=[item.title!==fields.title && item.title+' → '+fields.title,
+      item.due!==fields.due && item.due+' → '+fields.due,owner!==item.owner&&'담당자 변경',reason].filter(Boolean);
+    const label=changes.length?item.title+' · '+changes.join(' · '):item.title+' 업무 메모 수정';
+    return updateWorkflow(db,user,table,'followup',item,{...fields,owner},label,'업무 변경',time(),reason);
   }
   const complete = action === 'complete' && item.status === '대기';
   const reopen = action === 'reopen' && item.status !== '대기';
@@ -234,19 +255,25 @@ async function handleFollowup(db, user, payload) {
     [item.targetId]).first()) fail(409, '이 리드에 이미 대기 중인 연락 업무가 있습니다.');
   if (reopen && item.targetKind==='account' && await statement(db,`SELECT 1 FROM quick_entries old
     JOIN quick_entries other ON other.targetKind=old.targetKind AND other.targetId=old.targetId
-    JOIN followups f ON f.id=other.followupId AND f.status='대기' WHERE old.followupId=? LIMIT 1`,
+    JOIN followups f ON f.id=other.followupId AND f.status='대기' WHERE old.followupId=? AND old.independent=0 AND other.independent=0 LIMIT 1`,
     [item.id]).first()) fail(409, '이 상담에 이미 대기 중인 연락 업무가 있습니다.');
   return updateWorkflow(db, user, table, 'followup', item, { status, completedAt: complete ? stamp : null },
     `${item.title} · ${reopen ? '다시 열기' : status}`, '후속 업무', stamp);
 }
 
-async function lifecycleSnapshot(db) {
-  const [contracts, followups, revisions] = await db.batch([
+async function lifecycleSnapshot(db, user) {
+  const [contracts, followups, revisions, delays] = await db.batch([
     db.prepare('SELECT * FROM contracts ORDER BY startsOn DESC, id'),
     db.prepare(followupRowsSql),
     db.prepare(followupRevisionSql),
+    ...(teamEditor(user)?[db.prepare(`WITH postponed AS (
+      SELECT h.followupId,h.changedAt,h.reason,h.version FROM followup_history h
+        JOIN followups f ON f.id=h.followupId WHERE f.status='대기' AND h.dueAfter>h.dueBefore
+    ) SELECT followupId,COUNT(*) AS times,MAX(version) AS latest,changedAt,reason
+      FROM postponed GROUP BY followupId`)]:[]),
   ]);
-  return { contracts: contracts.results, followups: followups.results, followupRevision: revisions.results[0].revision };
+  return { contracts: contracts.results, followups: followups.results, followupRevision: revisions.results[0].revision,
+    postponed:delays?.results||[] };
 }
 
 async function syncFollowups(db, user, knownRevision) {
@@ -276,7 +303,7 @@ async function lifecycleApi(request, url, env) {
     const id = url.searchParams.get('id');
     const task = await workflowRecord(env.DB, 'followup', id);
     const { results } = await statement(env.DB, `SELECT version, actorId, actorName, changedAt, ownerBefore, ownerAfter,
-      ownerBeforeName, ownerAfterName, dueBefore, dueAfter, statusBefore, statusAfter
+      ownerBeforeName, ownerAfterName, dueBefore, dueAfter, statusBefore, statusAfter, reason
       FROM ${followupHistoryTable(task.targetKind === 'meeting')} WHERE followupId = ? ORDER BY version DESC`, [id]).run();
     return json({ events: results });
   }

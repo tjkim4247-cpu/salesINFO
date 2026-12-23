@@ -9,6 +9,7 @@ function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v30', backupTables],
     ['salesinfo-portable-v29', deliveryBackupTables],
     ['salesinfo-portable-v28', deliveryBackupTables],
     ['salesinfo-portable-v27',ecoBackupTables],
@@ -47,6 +48,13 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version < 31) {
+    normalized.activities = normalized.activities.map(row=>withDefaults(row,{occurredAt:'',replyDeliveryId:''}));
+    normalized.quick_entries = normalized.quick_entries.map(row=>withDefaults(row,{independent:0}));
+    for (const name of ['followup_history','meeting_followup_history']) {
+      normalized[name] = normalized[name].map(row=>withDefaults(row,{reason:''}));
+    }
+  }
   if (version < 29) normalized.accounts = normalized.accounts.map(row=>withDefaults(row,{deliverySitesJson:'[]'}));
   if (version < 28) normalized.quotes = normalized.quotes.map(row=>withDefaults(row,{acceptedOn:''}));
   if (version < 26) {

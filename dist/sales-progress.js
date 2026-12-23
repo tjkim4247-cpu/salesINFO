@@ -144,7 +144,7 @@ function salesFollowupActions(task) {
   if (task.originKey) return complete;
   const fields = `<div class="form-grid">
     ${ownerField(task.owner)}
-    ${field('업무 기한', input('due', task.due, 'type="date" required'))}
+    ${field('업무 기한', input('due', task.due, 'type="date" required'))}${scheduleReasonField()}
   </div>`;
   return `${complete}<details class="sales-followup-editor sales-followup-edit">
     <summary class="button">업무 수정</summary>
@@ -279,4 +279,154 @@ function salesStepProgress(item) {
   if (!item) return '';
   return `<div class="sales-step-progress">${badge(item.status)}
     ${item.detail ? `<span>${toneByStatus.has(item.detail) ? badge(item.detail) : escapeHtml(item.detail)}</span>` : ''}${salesProgressLink(item.record)}</div>`;
+}
+
+// Follow the latest successful send per quote. Other contacts are not proof of a reply.
+function unansweredDeliveries() {
+  const replied=new Set(data.activities.map(a=>a.replyDeliveryId).filter(Boolean));
+  const current=new Map();
+  for(const item of data.quoteDeliveries) {
+    if(!['accepted','simulated'].includes(item.status) || current.has(item.quoteId)) continue;
+    current.set(item.quoteId,item);
+  }
+  const open=new Set(openDeals(data.deals).map(d=>d.id));
+  const visits=new Map(data.fieldVisits.filter(v=>v.dealId).map(v=>[v.dealId,v]));
+  return data.quotes.flatMap(quote=>{
+    const delivery=current.get(quote.id),visit=visits.get(quote.dealId);
+    if(!delivery || replied.has(delivery.id) || !open.has(quote.dealId) || quote.acceptedOn ||
+       visit && (visit.disposition!=='진행'||visit.quoteId!==quote.id))return [];
+    return [{quote,delivery,visit}];
+  });
+}
+
+const reviewTopics={
+  unscheduled:'다음 연락 미정',inactive:'장기 미접촉',waiting:'견적 회신 대기',
+  duplicate:'중복 의심',postponed:'반복 연기',late:'기한 경과'
+};
+let reviewTopic='', reviewDays='14', reviewLimit=8;
+
+function salesReviewRows(owner,today,days) {
+  const lists=Object.fromEntries(Object.keys(reviewTopics).map(k=>[k,[]]));
+  const cutoff=shiftCalendarDate(today,-days);
+  const inScope=row=>!owner||row.owner===owner;
+  const pending=data.followups.filter(t=>t.status==='대기' && t.targetKind!=='meeting');
+  const visitByTask=new Map(data.quickEntries.filter(e=>e.targetKind==='visit' && e.followupId).map(e=>[e.followupId,e.targetId]));
+  const scheduled=new Set(pending.map(t=>visitByTask.get(t.id)||t.targetId));
+  const last=new Map();
+  function touch(id,date) {
+    if(id && date && (!last.has(id)||last.get(id)<date))last.set(id,date);
+  }
+  for(const a of data.activities)if(contactTypes.has(a.type))touch(a.recordId,activityWhen(a));
+  for(const c of data.packContacts)if(contactTypes.has(c.channel)) touch(c.visitId,c.occurredOn);
+  const visits=new Map(data.fieldVisits.map(v=>[v.dealId,v]));
+  const leads=new Set(data.fieldVisits.map(v=>v.leadId));
+  const ordered=new Set(data.fieldOrders.map(o=>o.visitId));
+  function inspect(kind,item,company,name,start,hasPlan) {
+    if(!inScope(item))return;
+    const date=last.get(item.id);
+    const entry={name,company,owner:item.owner,kind,id:item.id,when:date||start,
+      note:date?'최근 접촉 '+shortDate(date):'접촉 기록 없음 · 등록 '+shortDate(start)};
+    if(date && !hasPlan)lists.unscheduled.push(entry);
+    if((date||start)?.slice(0,10)<=cutoff)lists.inactive.push(entry);
+  }
+  for(const d of openDeals(data.deals)){
+    if(!visits.has(d.id))inspect('deal',d,customer(d.accountId),d.name,d.createdAt,scheduled.has(d.id));
+  }
+  for(const l of data.leads)if(!l.dealId&&!leads.has(l.id)){
+    inspect('lead',l,l.company,l.name,l.date,scheduled.has(l.id)||l.followUp>=today);
+  }
+  for(const v of data.fieldVisits)if(v.disposition==='진행'&&!ordered.has(v.id)){
+    if(v.channel!=='웹 신청') touch(v.id,v.visitedOn);
+    inspect('pack-visit',v,customer(v.accountId),v.purpose,v.visitedOn,
+      scheduled.has(v.id)||scheduled.has(v.dealId)||v.due>=today);
+  }
+  for(const {quote,delivery,visit} of unansweredDeliveries()) {
+    if(owner&&quote.dealOwner!==owner)continue;
+    lists.waiting.push({kind:'quote',id:quote.id,company:quote.customerName,name:quote.title,owner:quote.dealOwner,
+      when:delivery.updatedAt,note:(delivery.status==='simulated'?'모의 발송':'발송 접수')+' '+shortDate(delivery.updatedAt),
+      action:action('quick-reply','회신 기록','',[(visit?'visit':'deal'),visit?.id||quote.dealId,delivery.id].join('|'))});
+  }
+  const delays=new Map((data.postponed||[]).map(row=>[row.followupId,row]));
+  const same=new Map();
+  for(const task of pending.filter(inScope)) {
+    const group=JSON.stringify([task.accountId||task.targetId,task.owner,task.due,normalizeSearch(task.title).replace(/\s+/g,'')]);
+    const row={kind:'followup',id:task.id,company:task.accountId?customer(task.accountId):followupTargetTitle(task),
+      owner:task.owner,name:task.title,note:'기한 '+shortDate(task.due)+' · '+followupTargetTitle(task),when:task.due};
+    if(!same.has(group))same.set(group,[]);
+    same.get(group).push(row);
+    const delay=delays.get(task.id);
+    const reason=delay ? ' · '+delay.times+'회 연기 · '+(delay.reason||'최근 사유 미입력') : '';
+    if(delay?.times>=2)lists.postponed.push({...row,note:row.note+reason});
+    if(task.due<today)lists.late.push({...row,note:row.note+reason});
+  }
+  for(const group of same.values())if(group.length>1)lists.duplicate.push({
+    ...group[0],note:shortDate(group[0].when)+' · 동일 고객·담당자·업무명·기한 '+group.length+'건',
+    action:group.slice(1).map((r,i)=>recordLink('followup',r.id,'비교 업무 '+(i+2))).join(' ')
+  });
+  for(const list of Object.values(lists))list.sort((a,b)=>a.when.localeCompare(b.when));
+  return lists;
+}
+
+function salesReview(owner) {
+  if(!hasTeamEdit())return '';
+  const lists=salesReviewRows(owner,day(),Number(reviewDays));
+  const entries=lists[reviewTopic]||[];
+  const labels={'unscheduled':'고객과 접촉했지만 대기 업무나 다음 연락일이 없는 진행 건',
+    inactive:'마지막 접촉일 또는 미접촉 건의 등록일 기준 · 메모 제외',
+    waiting:'최근 발송 이후 고객 회신이나 수락 기록이 없는 진행 견적 · 모의 발송 포함',
+    duplicate:'대기 업무 중 고객·담당자·업무명·기한이 같은 묶음 · 원본을 비교한 후 처리하세요.',
+    postponed:'기한을 두 번 이상 뒤로 옮긴 대기 업무 · 최근 변경 사유 표시',
+    late:'오늘 이전에 기한이 지난 대기 업무'};
+  return `<section class="panel review-panel" aria-label="영업 점검">
+    <div class="view-top"><h2>영업 점검</h2><label>미접촉 기준 ${select('reviewDays',['7','14','30','60'].map(value=>({value,label:value+'일'})),reviewDays,'data-review-days')}</label></div>
+    <div class="review-topics">${Object.entries(reviewTopics).map(([key,label])=>`<button type="button" class="button"
+      data-review-topic="${key}" aria-pressed="${key===reviewTopic}">${label}<strong>${lists[key].length}</strong></button>`).join('')}</div>
+    <div aria-live="polite">${reviewTopic?`<p class="panel-caption">${labels[reviewTopic]} · ${entries.length}건</p>
+      ${entries.slice(0,reviewLimit).map(r=>`<div class="review-row"><div>${recordLink(r.kind,r.id,r.name)}
+        <small>${escapeHtml([r.company,ownerName(r.owner),r.note].join(' · '))}</small></div>${r.action||''}</div>`).join('')}
+      ${entries.length>reviewLimit?action('review-more','더 보기','text'):''}`:''}</div></section>`;
+}
+
+function refreshReview(focus) {
+  const panel=main.querySelector('.review-panel');
+  if(!panel || !hasTeamEdit())return;
+  panel.outerHTML=salesReview(filters.overview);
+  main.querySelector(focus)?.focus({preventScroll:true});
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-review-topic]');
+  if(!button)return;
+  const topic=button.dataset.reviewTopic;
+  reviewTopic=reviewTopic===topic?'':topic;
+  reviewLimit=8;
+  refreshReview('[data-review-topic="'+topic+'"]');
+});
+document.addEventListener('change',event=>{
+  if(!event.target.hasAttribute('data-review-days'))return;
+  reviewDays=event.target.value;
+  reviewTopic='inactive';reviewLimit=8;
+  refreshReview('[data-review-days]');
+});
+
+function customerChronology(id) {
+  const entries=[];
+  const deals=new Map(data.deals.filter(d=>d.accountId===id).map(d=>[d.id,d]));
+  const visits=new Map(data.fieldVisits.filter(v=>v.accountId===id).map(v=>[v.id,v]));
+  const quotes=new Map(data.quotes.filter(q=>deals.has(q.dealId)).map(q=>[q.id,q]));
+  const activityVisits=new Map(data.quickEntries.filter(e=>e.targetKind==='visit').map(e=>[e.id,e.targetId]));
+  const push=(date,type,label,link)=>entries.push({date,type,label,link});
+  for(const a of data.activities)if(a.accountId===id&&(contactTypes.has(a.type)||a.type==='메모')){
+    const deal=deals.get(a.recordId),visit=visits.get(activityVisits.get(a.id));
+    push(activityWhen(a),a.type,a.text,deal?recordLink('deal',deal.id,deal.name):visit?recordLink('pack-visit',visit.id,visit.purpose):escapeHtml(ownerName(a.owner)));
+  }
+  for(const v of visits.values()) push(v.visitedOn,'용기 상담',v.needs,recordLink('pack-visit',v.id,v.purpose));
+  for(const e of data.quoteEvents)if(quotes.has(e.quoteId)) {
+    const q=quotes.get(e.quoteId);push(e.date,'견적',e.action,recordLink('quote',q.id,q.title));
+  }
+  for(const d of data.quoteDeliveries)if(quotes.has(d.quoteId))push(d.updatedAt,'견적 발송',quoteDeliveryLabels[d.status],recordLink('quote',d.quoteId,quotes.get(d.quoteId).title));
+  for(const order of packAllPurchases())if(visits.has(order.visitId))push(order.orderedOn,'발주',krw(order.total),recordLink('pack-purchase',order.id,order.reference));
+  if(!entries.length)return '';
+  return `<details class="record-fold customer-log" data-fold="account-history"><summary>고객사 통합 이력 · ${entries.length}건</summary>
+    ${entries.sort((a,b)=>b.date.localeCompare(a.date)).map(e=>`<div class="review-row"><div><small>${titleDate(e.date)} · ${escapeHtml(e.type)}</small>
+    <p>${escapeHtml(e.label)}</p>${e.link}</div></div>`).join('')}</details>`;
 }

@@ -164,7 +164,7 @@ function filterFollowupHistory(events, { changeType, actor, from, to }) {
         const suffix = field === 'owner' ? 'Name' : '';
         return { field, label, before: event[`${field}Before${suffix}`], after: event[`${field}After${suffix}`] };
       });
-    return changes.length ? [{ actorName: event.actorName, changedAt: event.changedAt, changes }] : [];
+    return changes.length ? [{ actorName: event.actorName, changedAt: event.changedAt, reason:event.reason||'', changes }] : [];
   });
 }
 
@@ -175,10 +175,10 @@ function downloadFollowupHistory(section, filters, entries) {
   const accountId = task?.targetKind === 'account' ? task.targetId : target?.accountId || task?.accountId;
   const customerName = account(accountId)?.name || target?.company || '고객사 미지정';
   const actorLabel = section.querySelector('[name="actor"]').selectedOptions[0]?.label || '전체 변경자';
-  const rows = entries.flatMap(({ actorName, changedAt, changes }) => changes.map(({ field, label, before, after }) => [
+  const rows = entries.flatMap(({ actorName, changedAt, changes, reason }) => changes.map(({ field, label, before, after }) => [
     actorName, xlsxDate(changedAt), label,
     field === 'due' ? xlsxDate(before) || '—' : before,
-    field === 'due' ? xlsxDate(after) || '—' : after,
+    field === 'due' ? xlsxDate(after) || '—' : after,field==='due'?reason:'',
   ]));
   const file = makeXlsx([
     {
@@ -193,8 +193,8 @@ function downloadFollowupHistory(section, filters, entries) {
       ],
     },
     {
-      name: '후속 업무 변경 이력', headers: ['변경자', '변경 시각 (한국 시간)', '변경 항목', '이전 값', '이후 값'],
-      widths: [28, 27, 15, 28, 28], rows,
+      name: '후속 업무 변경 이력', headers: ['변경자', '변경 시각 (한국 시간)', '변경 항목', '이전 값', '이후 값', '기한 변경 사유'],
+      widths: [28, 27, 15, 28, 28, 40], rows,
     },
   ]);
   downloadXlsx(file, `salesinfo-followup-history-${id}.xlsx`);
@@ -217,11 +217,12 @@ function renderFollowupHistory(section, events) {
     return;
   }
   const historyValue = (field, value) => field === 'status' ? badge(value) : escapeHtml(field === 'due' ? fullDate(value) : value);
-  const items = entries.map(({ actorName, changedAt, changes }) => {
+  const items = entries.map(({ actorName, changedAt, changes, reason }) => {
     const date = `${fullDate(changedAt.slice(0, 10))} ${changedAt.slice(11)}`;
     return `<li>
       <div class="followup-history-meta"><strong>${escapeHtml(actorName)}</strong>
         <time datetime="${escapeHtml(changedAt)}+09:00">${escapeHtml(date)}</time></div>
+      ${reason && changes.some(c=>c.field==='due')?`<p>사유 · ${escapeHtml(reason)}</p>`:''}
       <dl>${changes.map(({ field, label, before, after }) => `<div><dt>${label}</dt>
         <dd><span><small>이전</small> ${historyValue(field, before)}</span>
         <span aria-hidden="true">→</span><strong><small>이후</small> ${historyValue(field, after)}</strong></dd></div>`).join('')}</dl>
@@ -303,8 +304,20 @@ function followupsPage() {
 function recordFollowups(kind, item) {
   const list = data.followups.filter(task => task.targetKind === kind && task.targetId === item.id);
   if (!list.length && !canEdit(item)) return '';
-  const rows = list.map(task => [recordLink('followup', task.id, task.title), titleDate(task.due), badge(taskLabel(task))]);
-  return `<section class="section-stack"><h3 class="subhead">후속 업무 · ${list.length}건</h3>${rows.length ? table(['업무명', '기한', '상태'], rows) : ''}${canEdit(item) ? action('new-followup', '+ 후속 업무 추가', 'text', `${kind}|${item.id}`) : ''}</section>`;
+  const pending = list.filter(t=>t.status==='대기').sort((a,b)=>a.due.localeCompare(b.due));
+  const done = list.filter(t=>t.status!=='대기').sort((a,b)=>(b.completedAt||'').localeCompare(a.completedAt||''));
+  const rows = tasks => tasks.map(task=>`<div class="record-task">${badge(taskLabel(task))}
+    ${recordLink('followup',task.id,task.title)}<small>${escapeHtml(ownerName(task.owner))}</small><time>${titleDate(task.due)}</time></div>`).join('');
+  return `<section class="record-work"><div class="record-head"><h3 class="subhead">후속 업무 · 대기 ${pending.length}건</h3>
+    ${canEdit(item)?action('new-followup','＋ 후속 업무 추가','text',kind+'|'+item.id):''}</div>
+    ${rows(pending.slice(0,3))}
+    ${pending.length>3?`<details class="record-fold" data-fold="pending"><summary>다른 대기 업무 ${pending.length-3}건</summary>${rows(pending.slice(3))}</details>`:''}
+    ${done.length?`<details class="record-fold" data-fold="done"><summary>완료한 업무 ${done.length}건</summary>${rows(done)}</details>`:''}
+    </section>`;
+}
+
+function scheduleReasonField() {
+  return field('기한 변경 사유 (선택)',input('reason','','maxlength="200" placeholder="예시 · 고객 일정 변경"'),true);
 }
 
 function followupEditor(target = '', item = null, calendarDue = '') {
@@ -325,7 +338,7 @@ function followupEditor(target = '', item = null, calendarDue = '') {
     field('업무명', input('title', item?.title, 'required maxlength="80"'), true),
     field('업무 기한', input('due', item?.due || calendarDue || day(), `type="date" required${automatic ? ' readonly' : ''}`)),
     automatic ? field('담당자', `<span>${escapeHtml(ownerName(owner))}</span>`) : ownerField(owner),
-    memo('업무 메모', 'note', item?.note),
+    item&&!automatic?scheduleReasonField():'',memo('업무 메모', 'note', item?.note),
   ].join('')}</div>`;
   const caption = automatic ? '담당자와 기한은 리드의 담당자와 다음 연락일을 따릅니다.' : calendarDue ? shortDate(calendarDue) : '';
   openDialog(item ? '후속 업무 수정' : '후속 업무 추가', caption, workflowForm('followup', item ? 'update' : 'create', item, fields, '업무 저장'));
@@ -342,7 +355,7 @@ function showFollowup(id) {
   const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
   const label = item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
-  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section><div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
+  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section>${followupHistory(item)}<div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
 }
 
 function finishFollowupEditor(item) {

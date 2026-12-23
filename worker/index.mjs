@@ -1,5 +1,5 @@
 const maxBodyBytes = 24_000;
-const activityTypes = ['메모', '전화', '이메일', '미팅'];
+const activityTypes = ['메모', '전화', '이메일', '미팅', '전화 상담', '현장 방문'];
 const leadSources = ['웹 문의', '이메일', '전화', '소개', '현장 방문', '전시회', 'CSV 가져오기', '기타'];
 const ticketSources = ['웹 문의', '이메일', '전화', '채팅', '기타'];
 const leadStates = ['신규', '연락 중', '검토 완료'];
@@ -62,7 +62,7 @@ async function dataSnapshot(db, user, env) {
     db.prepare(`SELECT ${leadWorkspaceFields} FROM leads ORDER BY date DESC, id`),
     db.prepare('SELECT * FROM deals ORDER BY close, id'),
     db.prepare('SELECT * FROM tickets ORDER BY due, id'),
-    db.prepare('SELECT * FROM activities ORDER BY date DESC, id'),
+    db.prepare('SELECT * FROM activities ORDER BY date DESC, rowid DESC'),
     db.prepare('SELECT id, name, active, version FROM contact_duties ORDER BY name, id'),
     db.prepare('SELECT id, name, active, version FROM contact_positions ORDER BY name, id'),
     db.prepare('SELECT id, name, active, version FROM catalog_categories ORDER BY name, id'),
@@ -92,7 +92,7 @@ async function dataSnapshot(db, user, env) {
   return { ...await quickSnapshot(db,user), attachments: files.results, ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
     inactiveMembers: roster.filter(person => !person.active).map(({ id, name }) => ({ id, name })),
     accounts, leads, deals, tickets, activities, contactDuties, contactPositions, catalogCategories, catalogUnits, catalogItems,
-    date: time(), ...quoteData, ...await lifecycleSnapshot(db) };
+    date: time(), ...quoteData, ...await lifecycleSnapshot(db,user) };
 }
 
 function field(values, key, label, max, required = false) {
@@ -420,12 +420,21 @@ async function convertLead(db, user, id, version, values) {
   return deal.id;
 }
 
+function activityTime(values, stamp, earliest='') {
+  const at = calendarDate(values,'occurredAt','실제 활동 시각',false,true);
+  if (!at) return stamp;
+  if (at>stamp.slice(0,16) || (earliest && at.slice(0,10)<earliest)) fail(422,'실제 활동 시각과 상담 시작일을 확인해 주세요. 미래 시각은 입력할 수 없습니다.');
+  return at+':00';
+}
+
 async function activity(db, user, kind, id, values) {
   const row = await record(db, kind, id);
   checkEditor(user, row);
   const type = choice(values, 'type', '활동 유형', activityTypes);
-  const text = field(values, 'text', '활동 내용', 350, true);
-  await logEntry(db, user, row, kind, type, text, time()).run();
+  const text = field(values, 'text', '활동 내용', 1000, true);
+  const stamp = time();
+  await insert(db,'activities',{id:idFor('E'),accountId:kind==='account'?row.id:row.accountId||null,
+    recordId:id,type,text,owner:user.id,date:stamp,occurredAt:activityTime(values,stamp)}).run();
   return row.id;
 }
 
@@ -523,6 +532,7 @@ export default {
       }
       return new Response(request.method === 'HEAD' ? null : body, { headers: { ...baseHeaders, 'Content-Type': asset.type } });
     } catch (error) {
+      if (/duplicate_pending_schedule|NOT NULL constraint failed: followups\.id/i.test(error.message)) return json({error:'동일 고객에 업무명·기한·담당자가 같은 대기 업무가 있습니다. 기존 업무를 확인해 주세요.'},409);
       if (error instanceof ApiError) return json({ error: error.message }, error.status);
       if (/NOT NULL constraint failed: field_visits\.version/i.test(error.message)) return json({error:'상담이 먼저 변경되었습니다. 최신 기록을 다시 열어 주세요.'},409);
       console.error('salesINFO API failure', error.name);

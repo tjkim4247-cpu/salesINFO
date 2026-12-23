@@ -211,6 +211,7 @@ function packFlowHeader(visit) {
 function showPackVisit(id) {
   const visit = packVisitById(id);
   if (!visit) return;
+  rememberQuickTarget('visit',visit);
   const samples = packSamplesFor(id),
     quote = data.quotes.find(q => q.id === visit.quoteId),
     order = packOrderFor(id);

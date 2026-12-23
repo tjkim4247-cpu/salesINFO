@@ -3,7 +3,7 @@
 const quickDayLabel = days => days === '' ? '기존 일정 유지' : days === '0' ? '당일' : days + '일 후';
 const quickTemplateById = id => data.quickTemplates.find(item => item.id === id);
 const quickUsage = id => data.quickEntries.filter(entry => entry.templateId === id);
-const quickChannelsForEntry = ['전화 상담', '현장 방문', '메모'];
+
 
 function quickMasterPage() {
   if (!hasTeamEdit()) return heading('빠른 입력 마스터', '영업관리자 이상 조회할 수 있습니다.');
@@ -104,27 +104,30 @@ async function quickHistory(id, control) {
   finally { finish(); }
 }
 
-function quickLink(kind, row, showTasks = true) {
+function ordinaryDeal(row) {
+  return row && !data.fieldVisits.some(v=>v.dealId===row.id) && !data.packReorders.some(o=>o.dealId===row.id);
+}
+
+function quickLink(kind, row, showTasks = true, taskId = '') {
   if (!row || !canEdit(row) || kind === 'visit' && row.disposition !== '진행') return '';
   const links = showTasks && kind === 'visit' ? quickVisitTasks(row.id) : '';
-  return `<div class="quick-shortcut">${action('quick-open','＋ 빠른 입력','primary',kind+'|'+row.id)}${links}</div>`;
+  return `<div class="quick-shortcut">${action('quick-open',kind==='deal'?'＋ 이 거래에 기록':'＋ 빠른 입력','primary',kind+'|'+row.id+(taskId?'|'+taskId:''))}${links}</div>`;
 }
 
 function quickLinkForLead(lead, visit) {
   if (visit) return quickLink('visit',visit);
-  return lead.dealId ? quickLink('account',account(lead.accountId)) : quickLink('lead',lead);
+  return lead.dealId ? quickLink('deal',getRecord('deal',lead.dealId)) : quickLink('lead',lead);
 }
 
 function quickFollowupLink(task) {
   if (task.status !== '대기') return '';
-  const visit = quickVisitForTask(task.id);
-  if (visit) return quickLink('visit', visit, false);
-  if (task.targetKind === 'lead' && (task.originKey || data.quickEntries.some(e=>e.followupId===task.id))) {
-    const lead = getRecord('lead', task.targetId);
-    if (lead && !lead.dealId && !data.fieldVisits.some(v=>v.leadId===lead.id)) return quickLink('lead',lead);
-  }
-  if (task.targetKind === 'account' && data.quickEntries.some(e=>e.followupId===task.id)) {
-    return quickLink('account', account(task.targetId));
+  const visit = quickVisitForTask(task.id) || (task.targetKind==='deal' && data.fieldVisits.find(v=>v.dealId===task.targetId));
+  if (visit) return quickLink('visit',visit,false,task.id);
+  if(['deal','lead','account'].includes(task.targetKind)){
+    const row=getRecord(task.targetKind,task.targetId);
+    if(task.targetKind==='lead' && (row?.dealId||data.fieldVisits.some(v=>v.leadId===task.targetId)))return '';
+    if(task.targetKind==='deal'&&!ordinaryDeal(row))return '';
+    return quickLink(task.targetKind,row,false,task.id);
   }
   return '';
 }
@@ -135,7 +138,7 @@ function quickVisitForTask(id) {
 }
 
 function quickScheduledVisit(visit, pendingOnly = false) {
-  const link = data.quickEntries?.find(e=>e.targetId===visit.id && e.followupId);
+  const link = data.quickEntries?.find(e=>e.targetId===visit.id && !e.independent && e.followupId);
   const task = link && workById(link.followupId);
   return task && (!pendingOnly || task.status==='대기') && task.title===visit.nextAction && task.due===visit.due;
 }
@@ -148,9 +151,10 @@ function quickEntryTrail(activity) {
   const entry = data.quickEntries?.find(e=>e.id===activity.id);
   if (!entry) return '';
   const sample = entry.sampleId && data.fieldSamples.find(s=>s.id===entry.sampleId);
-  const label = [entry.templateName, sample && quickSampleName(sample), entry.nextAction, entry.due].filter(Boolean);
+  const label = [activity.replyDeliveryId&&'견적 회신',entry.templateName, sample && quickSampleName(sample),
+    entry.independent&&'별도 업무',entry.nextAction,entry.due].filter(Boolean);
   const visit = entry.targetKind==='visit' && packVisitById(entry.targetId);
-  return `<span class="row-sub">${escapeHtml(label.join(' · '))}</span>
+  return `${label.length?`<span class="row-sub">${escapeHtml(label.join(' · '))}</span>`:'' }
     ${visit ? recordLink('pack-visit',visit.id,visit.purpose) : ''}
     ${entry.followupId ? recordLink('followup',entry.followupId,'후속 업무 보기') : ''}`;
 }
@@ -160,68 +164,161 @@ function quickVisitTasks(id) {
   return tasks.map(task=>recordLink('followup',task.id,task.title+' · '+shortDate(task.due))).join('');
 }
 
-function quickContext(kind,row) {
+function pendingQuickTasks(kind,row) {
+  return data.followups.filter(t=>t.status==='대기' &&
+    matchesQuickTarget(kind,row,t,t.targetKind==='account'?quickVisitForTask(t.id)?.id:null))
+    .sort((a,b)=>a.due.localeCompare(b.due)||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+}
+
+function quickContext(kind,row,taskId) {
   const visit = kind==='visit';
   const lead = kind==='lead';
   const samples = visit ? packSamplesFor(row.id) : [];
   const order = visit && packOrderFor(row.id);
-  const entries = data.quickEntries.filter(e=>e.targetId===row.id && e.targetKind===kind && e.followupId);
-  const task = entries.map(e=>workById(e.followupId)).find(t=>t?.status==='대기') ||
-    (lead && data.followups.find(t=>t.status==='대기' && t.originKey==='intake:'+row.id));
+  const deal=kind==='deal';
+  const tasks=pendingQuickTasks(kind,row);
+  const task=tasks.find(t=>t.id===taskId)||tasks[0];
   return {
-    kind,row,samples,order,task,stage:quickStage(kind,row,order,samples),
-    company:lead ? row.company : visit ? customer(row.accountId) : row.name,
-    contact:lead ? row.name : row.contact, interest:row.modelInterest || '',
+    kind,row,samples,order,tasks,task,stage:quickStage(kind,row,order,samples),
+    company:lead ? row.company : visit || deal ? customer(row.accountId) : row.name,
+    contact:lead ? row.name : deal ? account(row.accountId)?.contact : row.contact, interest:row.modelInterest || '',
     oldDate:task?.due || (order ? row.reorderDue : row.followUp || row.due) || '',
     oldTitle:task?.title || row.nextAction || '',
   };
 }
 
-function quickChoose() {
-  const items = [];
-  const add = (kind,row,label,detail,phone) => {
-    if (canEdit(row)) items.push({key:kind+'|'+row.id,label,detail,terms:normalizeSearch([label,detail,phone,row.modelInterest].join(' '))});
-  };
-  const linked = new Set(data.fieldVisits.map(v=>v.leadId));
-  for (const v of data.fieldVisits) if (v.disposition==='진행') {
-    add('visit',v,customer(v.accountId)+' · '+v.purpose,[v.contact,packStage(v)].filter(Boolean).join(' · '),v.contactPhone);
+const quickKinds = {deal:'일반 거래',visit:'용기 상담',lead:'리드',account:'고객사'};
+let quickQuery = '', quickFilter = '';
+
+function recentQuickKeys() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('salesinfo:recent:'+data.user.id)||'[]');
+    return Array.isArray(saved) ? saved.slice(0,12) : [];
+  } catch { return []; }
+}
+
+function rememberQuickTarget(kind, row) {
+  if (!canEdit(row)) return;
+  const key = kind+'|'+row.id;
+  try {
+    sessionStorage.setItem('salesinfo:recent:'+data.user.id,JSON.stringify([key,...recentQuickKeys().filter(k=>k!==key)].slice(0,12)));
+  } catch { /* A storage-disabled session can still search. */ }
+}
+
+function quickDisplayStage(kind,row) {
+  if(kind==='visit') return packStage(row);
+  if(kind==='deal') return row.stage;
+  if(kind==='lead') return packLeadStatus(row);
+  return '공통 기록';
+}
+
+function quickChoose(restore=false) {
+  if(!restore) quickQuery=quickFilter='';
+  const recent = recentQuickKeys(), today=day(), items=[];
+  const linked=new Set(data.fieldVisits.map(v=>v.leadId));
+  const accounts=new Map(data.accounts.map(a=>[a.id,a]));
+  const pending=new Map();
+  const visitTasks=new Map(data.quickEntries.filter(e=>e.targetKind==='visit' && e.followupId).map(e=>[e.followupId,e.targetId]));
+  for(const t of data.followups) {
+    const id=visitTasks.get(t.id)||t.targetId;
+    if(t.status==='대기' && (!pending.has(id)||t.due<pending.get(id).due)) pending.set(id,t);
   }
-  for (const l of data.leads) if (!l.dealId && !linked.has(l.id)) add('lead',l,l.company,'리드 · '+l.name,l.phone);
-  for (const a of data.accounts) add('account',a,a.name,'고객사 · '+a.contact,a.contactPhone);
-  openDialog('빠른 입력', '상담할 고객 또는 진행 중인 상담을 선택하세요.',
-    `<div class="quick-search"><input type="search" aria-label="고객·상담 검색" placeholder="고객사·담당자·상담명·연락처">
-      <div data-quick-results></div></div>`);
-  const search = dialog.querySelector('.quick-search input');
-  const results = dialog.querySelector('[data-quick-results]');
+  function add(kind,row) {
+    if(!canEdit(row))return;
+    const lead=kind==='lead', common=kind==='account', visit=kind==='visit';
+    const a=common?row:accounts.get(row.accountId);
+    const company=lead?row.company:a?.name||'고객사 미지정';
+    const group=a?.id||'lead|'+salesCompanyKey(company);
+    const name=common?'고객사 공통 기록':visit?row.purpose:lead?row.application||row.topic||row.name:row.name;
+    const stage=quickDisplayStage(kind,row);
+    const contact=lead?row.name:visit?row.contact:a?.contact;
+    const phone=lead?row.phone:row.contactPhone||a?.contactPhone;
+    const owner=ownerName(row.owner);
+    const key=kind+'|'+row.id;
+    const task=pending.get(row.id)||(visit&&pending.get(row.dealId));
+    const due=task?.due || (lead?row.followUp:visit?row.reorderDue||row.due:'');
+    const title=task?.title || (visit?row.nextAction:lead&&due?'다음 연락':'');
+    const rank=recent.indexOf(key);
+    const detail=[contact,phone && '끝번호 '+phone.replace(/\D/g,'').slice(-4),'영업 '+owner].filter(Boolean).join(' · ');
+    const extra=(a?.extraContacts||[]).map(c=>({label:[c.name,c.responsibility,c.phone&&'끝번호 '+c.phone.replace(/\D/g,'').slice(-4)].filter(Boolean).join(' · '),
+      terms:normalizeSearch([c.name,c.phone,c.phone?.replace(/\D/g,''),c.email,c.responsibility,c.position].join(' '))}));
+    const terms=normalizeSearch([company,name,stage,quickKinds[kind],owner,contact,phone,phone?.replace(/\D/g,''),
+      row.email,a?.email,row.modelInterest,row.id,shortId(row.id),title,...extra.map(e=>e.terms)].join(' '));
+    items.push({key,kind,group,company,name,stage,terms,extra,detail,title,due,rank,
+      priority:due&&due<=today?0:rank>=0?1:common?3:2});
+  }
+  for(const d of data.deals.filter(ordinaryDeal))add('deal',d);
+  for(const v of data.fieldVisits)if(v.disposition==='진행')add('visit',v);
+  for(const l of data.leads)if(!l.dealId&&!linked.has(l.id))add('lead',l);
+  for(const a of data.accounts)add('account',a);
+  openDialog('빠른 입력','상담 내용을 남길 기록을 선택하세요.',`<div class="quick-search">
+    <div class="quick-search-bar"><input type="search" aria-label="고객·상담 검색" value="${escapeHtml(quickQuery)}" placeholder="고객사·거래명·담당자·전화번호">
+    ${select('targetFilter',Object.entries(quickKinds).map(([value,label])=>({value,label})),quickFilter,'aria-label="기록 유형 필터"','전체 유형')}
+    <small role="status"></small></div><div data-quick-results></div></div>`);
+  const search=dialog.querySelector('.quick-search input'), filter=dialog.querySelector('[name=targetFilter]');
+  const results=dialog.querySelector('[data-quick-results]');
+  let limit=10;
   function draw() {
-    const words = normalizeSearch(search.value).trim().split(/\s+/);
-    const matches = items.filter(item=>words.every(word=>item.terms.includes(word)));
-    results.innerHTML = matches.map(item=>`<button type="button" data-action="quick-open" data-id="${escapeHtml(item.key)}">
-      <strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.detail)}</small></button>`).join('') ||
-      `<p class="empty">선택할 수 있는 고객이나 상담이 없습니다.</p>${action('new-lead','+ 리드 등록')}`;
+    quickQuery=search.value;quickFilter=filter.value;
+    const query=normalizeSearch(quickQuery).trim().replace(/(\d)[- .](?=\d)/g,'$1');
+    const words=query.split(/\s+/);
+    const exact=item=>query&&[item.company,item.name].some(s=>normalizeSearch(s)===query)?0:1;
+    const matches=items.filter(item=>(!quickFilter||item.kind===quickFilter)&&words.every(w=>item.terms.includes(w)))
+      .sort((a,b)=>exact(a)-exact(b)||a.priority-b.priority||
+        (a.priority===1?a.rank-b.rank:0)||(a.due||'9999').localeCompare(b.due||'9999')||a.company.localeCompare(b.company,'ko'));
+    const groups=[...Map.groupBy(matches,item=>item.group).values()];
+    const rows=groups.slice(0,limit);
+    dialog.querySelector('.quick-search-bar small').textContent=matches.length+'건'+(query?'':' · 기한 경과·오늘 연락 및 최근 조회 우선');
+    results.innerHTML=rows.map(group=>`<section><h3>${escapeHtml(group[0].company)}</h3>${group.sort((a,b)=>Number(a.kind==='account')-Number(b.kind==='account')).map(item=>{
+      const common=item.kind==='account';
+      const extra=query&&item.extra.find(c=>words.some(w=>c.terms.includes(w)));
+      const hint=common?'개별 거래·상담 이력에는 표시되지 않습니다.':[item.due&&shortDate(item.due),item.title].filter(Boolean).join(' · ');
+      return `<button type="button" data-action="quick-open" data-id="${escapeHtml(item.key)}" aria-label="${escapeHtml([item.company,quickKinds[item.kind],item.name,item.stage,item.detail].join(' · '))}">
+        <span class="quick-result-title">${badgeForTarget(item.kind)}<strong>${escapeHtml(item.name)}</strong>${common?'':badge(item.stage)}</span>
+        <small>${escapeHtml(item.detail)}</small>
+        ${extra?`<small>추가 연락처 · ${escapeHtml(extra.label)}</small>`:''}
+        ${hint?`<small class="${item.due&&item.due<=today?'due-now':''}">${escapeHtml(hint)}</small>`:''}
+      </button>`;
+    }).join('')}</section>`).join('') || `<p class="empty">선택할 수 있는 기록이 없습니다.</p>${action('new-lead','＋ 리드 등록')}`;
+    if(groups.length>limit)results.insertAdjacentHTML('beforeend','<button class="button" type="button" data-more-targets>고객사 더 보기</button>');
   }
-  search.oninput = draw;
-  draw();
-  search.focus();
+  results.onclick=e=>{if(e.target.closest('[data-more-targets]')){limit+=10;draw()}};
+  search.oninput=filter.onchange=()=>{limit=10;dialog.scrollTop=0;draw()};
+  draw();search.focus();
+}
+
+function badgeForTarget(kind) {
+  const tone={deal:'blue',visit:'teal',lead:'violet',account:'amber'}[kind];
+  return `<span class="badge tone-${tone}">${quickKinds[kind]}</span>`;
 }
 
 function quickSampleName(sample) {
   return [sample.spec.code,sample.spec.name].filter(Boolean).join(' · ');
 }
 
-function quickEditor(key) {
-  if (!key) return quickChoose();
-  const [kind,id] = key.split('|');
+function quickEditor(key, restore=false) {
+  if (!key) return quickChoose(restore);
+  const [kind,id,taskId] = key.split('|');
   const row = kind==='visit' ? packVisitById(id) : getRecord(kind,id);
   if (!row || !canEdit(row)) return notify('담당 기록을 선택해 주세요.','error');
-  const context = quickContext(kind,row);
-  const {company,contact,stage,samples,task,oldDate,oldTitle} = context;
+  rememberQuickTarget(kind,row);
+  const context = quickContext(kind,row,taskId);
+  const {company,contact,stage,samples,tasks}=context;
+  let {task,oldDate,oldTitle}=context;
+  const sent=unansweredDeliveries().filter(({quote})=>kind==='deal'?quote.dealId===id:kind==='visit'&&quote.id===row.quoteId);
   const visits = kind==='account' ? data.fieldVisits.filter(v=>v.accountId===id && v.disposition==='진행' && canEdit(v)) : [];
   const sampleOptions = samples.map(s=>({value:s.id,label:[quickSampleName(s),s.bundle,s.status].filter(Boolean).join(' · ')}));
-  const locked = task && !canEdit(task);
-  const target = kind==='visit' ? row.purpose : kind==='lead' ? '리드' : '고객사';
+  const plans=()=>[
+    {value:'keep',label:task?'상담만 기록 · 기존 업무 유지':'상담만 기록'},
+    ...(task?(canEdit(task)?[{value:'change',label:'기존 업무명·기한 변경'},{value:'finish',label:'완료 후 다음 업무 등록'}]:[]):[{value:'create',label:'후속 업무 등록'}]),
+    ...(task||oldDate?[{value:'extra',label:'별도 업무 추가'}]:[])
+  ];
+  const target = kind==='visit' ? row.purpose : kind==='deal' ? row.name : kind==='lead' ? row.application||row.topic||row.name : '고객사 공통 기록';
+  const deals=kind==='account'?data.deals.filter(d=>d.accountId===id&&canEdit(d)&&ordinaryDeal(d)&&!['수주','실주'].includes(d.stage)):[];
   openDialog('빠른 입력', [company,contact].filter(Boolean).join(' · '), `<form data-quick-entry>
-    <div class="quick-line"><strong>${escapeHtml(target)}</strong>${badge(stage)}${action('quick-open','대상 변경','text')}</div>
+    <div class="quick-line">${badgeForTarget(kind)}<strong>${escapeHtml(target)}</strong>${kind!=='account'?badge(quickDisplayStage(kind,row)):''}${action('quick-open','대상 변경','text')}</div>
+    ${kind==='account'?'<p class="panel-caption">고객사 공통 이력에만 남습니다. 특정 거래나 상담에 기록하려면 해당 건을 선택하세요.</p>':''}
+    ${deals.length?`<div class="quick-related">${deals.map(d=>action('quick-open',escapeHtml('거래 · '+d.name),'','deal|'+d.id)).join('')}</div>`:''}
     ${visits.length ? `<div class="quick-related">${visits.map(v=>action('quick-open',escapeHtml(v.purpose),'','visit|'+v.id)).join('')}</div>` : ''}
     <div class="quick-modes" role="group" aria-label="기록 유형">${quickChannelsForEntry.map((name,i)=>
       `<button class="button" type="button" data-channel="${name}" aria-pressed="${i===0}">${name}</button>`).join('')}</div>
@@ -231,13 +328,16 @@ function quickEditor(key) {
     <div class="quick-options"></div>
     <div class="quick-custom" hidden>직접 수정한 내용이 있습니다. <button class="button text" type="button" data-reapply>선택 문구로 교체</button></div>
     <label>상담 내용<textarea name="note" required rows="3" maxlength="1000" placeholder="고객과 협의한 내용"></textarea></label>
+    ${activityClock()}
+    ${sent.length?`<label data-quote-reply>견적 회신 연결${select('replyDeliveryId',sent.map(({quote,delivery})=>({value:delivery.id,label:quote.title+' · '+shortDate(delivery.updatedAt)})),'','','회신 아님')}</label>`:''}
     <div class="quick-plan">
-      <label class="quick-check"><input type="checkbox" name="schedule" ${locked?'disabled':''}>
-        ${task ? '기존 후속 업무 변경' : '후속 업무 등록'}</label>
-      ${task || oldDate ? `<small>현재 · ${escapeHtml([oldTitle,oldDate,task && ownerName(task.owner)].filter(Boolean).join(' · '))}</small>` : ''}
+      ${tasks.length>1?field('연결할 대기 업무',select('selectedTask',tasks.map(t=>({value:t.id,label:t.title+' · '+shortDate(t.due)+' · '+ownerName(t.owner)})),task.id)):''}
+      <small data-current-task></small>
+      ${field('후속 업무 처리',select('plan',plans(),'keep'))}
       <fieldset class="quick-fields" disabled hidden>
         <label>다음 행동<input name="title" required maxlength="80"></label>
         <label>다음 연락일<input name="due" type="date" required min="${day()}"></label>
+        <label class="full" hidden data-delay>기한 변경 사유 (선택)<input name="reason" maxlength="200" placeholder="예시 · 고객 요청으로 일정 조정"></label>
         <div class="quick-days">${quickDays.slice(1).map(d=>`<button class="button" type="button" data-days="${d}">${quickDayLabel(d)}</button>`).join('')}
           ${oldDate ? '<button type="button" class="button" data-days="">기존 일정 유지</button>' : ''}</div>
       </fieldset>
@@ -261,6 +361,7 @@ function quickEditor(key) {
   let lastText = '';
   let suggestedTitle = '';
   let suggestedDate = '';
+  let manualPlan=false;
   const eligible = item => quickEligible(item,stage,controls.channel.value)
     && (!quickNeedsSample(item) || samples.some(s=>quickSampleMatches(item,s)));
   function drawButtons() {
@@ -273,15 +374,20 @@ function quickEditor(key) {
       (items.length>4 ? `<button type="button" class="button text" data-expand aria-expanded="${expanded}">${expanded?'접기':'더 보기 ('+(items.length-4)+')'}</button>` : '');
   }
   function refreshSchedule() {
-    const enabled = controls.schedule.checked && !locked && controls.channel.value!=='메모';
+    const plan=controls.plan.value;
+    const enabled=plan!=='keep' && controls.channel.value!=='메모';
+    const current=form.querySelector('[data-current-task]');
+    current.textContent=[oldTitle,oldDate,task&&ownerName(task.owner),task&&!canEdit(task)&&'변경 권한 없음'].filter(Boolean).join(' · ');
+    current.hidden=!current.textContent;
     fields.hidden = fields.disabled = !enabled;
     const due = controls.due.value;
-    const changed = (oldDate && due !== oldDate) || (task && controls.title.value.trim() !== task.title);
+    const changed=plan==='finish' || plan!=='extra' && ((oldDate && due!==oldDate) || (task && controls.title.value.trim()!==task.title));
+    controls.reason.disabled=form.querySelector('[data-delay]').hidden=!(enabled && plan==='change' && oldDate!==due);
     confirm.hidden = !enabled || !changed;
     controls.confirmChange.required = !confirm.hidden;
     controls.confirmChange.checked = false;
     const dateLabel = oldDate.slice(0,4) === due.slice(0,4) ? shortDate : fullDate;
-    confirm.querySelector('span').textContent = oldDate && due!==oldDate
+    confirm.querySelector('span').textContent = plan==='finish'? '완료 확인 · '+task.title : oldDate && due!==oldDate
       ? `연락일 변경 확인 · ${dateLabel(oldDate)} → ${dateLabel(due)}` : '기존 업무명 변경 확인';
     for (const button of form.querySelectorAll('[data-days]')) {
       const days = button.dataset.days;
@@ -313,7 +419,7 @@ function quickEditor(key) {
     if (!controls.due.value || controls.due.value===suggestedDate) controls.due.value = date;
     suggestedTitle = title.slice(0,80);
     suggestedDate = date;
-    controls.schedule.checked = !locked && Boolean(item && (item.nextAction || item.days!==''));
+    if(!manualPlan)controls.plan.value=item && (item.nextAction||item.days!=='') && (!task||canEdit(task)) ? (task?'change':'create') : 'keep';
     refreshSchedule();
     drawButtons();
   }
@@ -322,8 +428,10 @@ function quickEditor(key) {
     for (const option of channels) option.setAttribute('aria-pressed', String(option===button));
     const memoOnly = controls.channel.value==='메모';
     form.querySelector('.quick-plan').hidden = memoOnly;
+    if(controls.replyDeliveryId) form.querySelector('[data-quote-reply]').hidden=memoOnly;
+    if(memoOnly) {controls.plan.value='keep';manualPlan=false;}
     if (memoOnly || selected() && !eligible(selected())) applyPreset(null);
-    else drawButtons();
+    else {refreshSchedule();drawButtons();}
   };
   optionsBox.onclick = event => {
     const button = event.target.closest('button');
@@ -348,7 +456,31 @@ function quickEditor(key) {
     controls.due.value = button.dataset.days==='' ? oldDate : shiftCalendarDate(day(),Number(button.dataset.days));
     refreshSchedule();
   };
-  controls.schedule.onchange = refreshSchedule;
+  const taskDrafts=new Map();
+  if(controls.selectedTask) controls.selectedTask.onchange=()=>{
+    taskDrafts.set(task.id,{plan:controls.plan.value,title:controls.title.value,due:controls.due.value,
+      reason:controls.reason.value,manualPlan,suggestedTitle,suggestedDate});
+    task=tasks.find(t=>t.id===controls.selectedTask.value);
+    oldDate=task.due;oldTitle=task.title;
+    const saved=taskDrafts.get(task.id);
+    controls.plan.innerHTML=options(plans(),saved?.plan||'keep');
+    controls.reason.value=saved?.reason||'';
+    manualPlan=saved?.manualPlan||false;
+    controls.title.value=saved?.title??oldTitle;
+    controls.due.value=saved?.due??oldDate;
+    suggestedTitle=saved?.suggestedTitle??oldTitle;
+    suggestedDate=saved?.suggestedDate??oldDate;
+    refreshSchedule();
+  };
+  controls.plan.onchange=()=>{
+    manualPlan=true;
+    const plan=controls.plan.value;
+    if(plan==='extra'||plan==='finish'){
+      if(controls.title.value===oldTitle)controls.title.value='';
+      if(!controls.due.value||controls.due.value<day())controls.due.value=day();
+    }else if(plan==='change'&&!controls.title.value)controls.title.value=oldTitle;
+    refreshSchedule();
+  };
   controls.due.oninput = controls.title.oninput = refreshSchedule;
   applyPreset(null);
   rememberForm(form);
@@ -357,14 +489,16 @@ function quickEditor(key) {
     const schedule = !fields.disabled;
     const payload = {
       requestId,kind,targetId:id,version:row.version,channel:controls.channel.value,
-      note:controls.note.value.trim(),sampleId:sample()?.id || '',
+      replyDeliveryId:controls.channel.value==='메모'?'':controls.replyDeliveryId?.value||'',
+      occurredAt:controls.occurredAt.value,note:controls.note.value.trim(),sampleId:sample()?.id || '',
       templateId:selected()?.id || '',templateVersion:selected()?.version,schedule,
       ...(schedule ? {title:controls.title.value.trim(),due:controls.due.value,confirmChange:controls.confirmChange.checked,
-        taskId:task?.id || '',taskVersion:task?.version} : {}),
+        plan:controls.plan.value,reason:controls.reason.disabled?'':controls.reason.value.trim(),
+        taskId:controls.plan.value==='extra'?'':task?.id||'',taskVersion:task?.version} : {}),
     };
     saveQuickForm(form,'/api/quick-entries',payload,result=>{
       if (result.followupId) broadcastFollowupChange();
-      quickResult(result.id);
+      quickResult(result.id,payload.plan==='finish'?task.title:'');
     });
   };
 }
@@ -407,18 +541,19 @@ function quickGuideLink(entry,visit) {
   return '';
 }
 
-function quickResult(id) {
+function quickResult(id,completed='') {
   const entry = data.quickEntries.find(e=>e.id===id);
   const record = data.activities.find(e=>e.id===id);
   const visit = entry.targetKind==='visit' ? packVisitById(entry.targetId) : null;
   const sample = data.fieldSamples.find(s=>s.id===entry.sampleId);
   const label = visit ? customer(visit.accountId)+' · '+visit.purpose : entry.targetKind==='lead'
-    ? getRecord('lead',entry.targetId).company : customer(entry.targetId);
+    ? getRecord('lead',entry.targetId).company : entry.targetKind==='deal' ? customer(record.accountId)+' · '+getRecord('deal',entry.targetId).name : customer(entry.targetId)+' · 고객사 공통 기록';
   const task = entry.followupId && workById(entry.followupId);
   openDialog('상담을 저장했습니다', label, `<section class="section-stack">
     <h3>${escapeHtml([record.type,entry.templateName].filter(Boolean).join(' · '))}</h3>
     ${sample?`<small>${escapeHtml(quickSampleName(sample))}</small>`:''}
     <p class="note">${escapeHtml(record.text)}</p>
+    ${completed?`<p>완료 · ${escapeHtml(completed)}</p>`:''}
     ${task ? `<div class="quick-next">후속 업무 · ${recordLink('followup',task.id,task.title)} · ${fullDate(task.due)}</div>` : ''}
     <div class="form-end">${action('close','닫기')}${action(visit?'pack-visit':entry.targetKind,'기록 보기','',entry.targetId)}
     ${quickGuideLink(entry,visit)}</div></section>`);
@@ -426,8 +561,17 @@ function quickResult(id) {
 
 function quickClick(command,id,control) {
   switch (command) {
+    case 'quick-reply': {
+      const [kind,recordId,deliveryId]=id.split('|');
+      afterDraftCheck(dialog,()=>{
+        quickEditor(kind+'|'+recordId);
+        const reply=dialog.querySelector('[name=replyDeliveryId]');
+        if(reply){reply.value=deliveryId;dialog.querySelector('[name=note]').focus();}
+      });
+      break;
+    }
     case 'quick-open':
-      afterDraftCheck(dialog,()=>quickEditor(id));
+      afterDraftCheck(dialog,()=>quickEditor(id,Boolean(control.closest('[data-quick-entry]'))));
       break;
     case 'quick-edit': quickMasterEditor(quickTemplateById(id)); break;
     case 'quick-add': quickMasterEditor(); break;

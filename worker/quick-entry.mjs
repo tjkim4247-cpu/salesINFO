@@ -4,7 +4,7 @@ async function quickSnapshot(db, user) {
   const [templates, entries] = await db.batch([
     statement(db, `SELECT ${quickTemplateColumns} FROM quick_templates
       WHERE active=1 OR ?=1 ORDER BY sortOrder,nameKey`, [Number(teamEditor(user))]),
-    db.prepare(`SELECT id,targetKind,targetId,templateId,templateName,guide,sampleId,followupId,nextAction,due
+    db.prepare(`SELECT id,targetKind,targetId,templateId,templateName,guide,sampleId,followupId,nextAction,due,independent
       FROM quick_entries ORDER BY rowid DESC`),
   ]);
   return { quickTemplates: templates.results, quickEntries: entries.results };
@@ -57,6 +57,9 @@ async function quickTarget(db, user, kind, id) {
   if (kind !== 'visit') {
     const row = await record(db, kind, id);
     checkEditor(user, row);
+    if (kind === 'deal' && await statement(db,'SELECT id FROM field_visits WHERE dealId=? UNION ALL SELECT id FROM pack_reorders WHERE dealId=?',[id,id]).first()) {
+      fail(409, '연결된 용기 상담을 선택해 주세요.');
+    }
     if (kind === 'lead' && (row.dealId || await statement(db, 'SELECT id FROM field_visits WHERE leadId=?', [id]).first())) {
       fail(409, '연결된 상담 또는 고객사를 선택해 주세요.');
     }
@@ -76,40 +79,67 @@ async function quickTarget(db, user, kind, id) {
 async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp) {
   const { title, due } = followupFields(values);
   if (due < stamp.slice(0, 10)) fail(422, '다음 연락일은 오늘 이후로 지정해 주세요.');
-  const previous = await statement(db, `SELECT f.* FROM followups f WHERE f.status='대기' AND
-    (f.originKey=? OR EXISTS (SELECT 1 FROM quick_entries q WHERE q.targetKind=? AND q.targetId=? AND q.followupId=f.id))
-    ORDER BY f.rowid DESC LIMIT 1`, [kind==='lead' ? 'intake:'+row.id : null, kind, row.id]).first();
-  if ((previous?.id || '') !== values.taskId) fail(409, '연결된 업무가 변경되었습니다. 새로고침해 주세요.');
-  const existingDate = previous?.due || (ordered ? row.reorderDue : row.followUp || row.due);
-  const existingTitle = previous?.title || row.nextAction;
-  if ((existingDate && existingDate !== due || previous && existingTitle !== title) && values.confirmChange !== true) {
-    fail(422, '기존 연락 일정의 변경을 확인해 주세요.');
+  const tasks = (await statement(db,`SELECT f.*,
+    (SELECT q.targetId FROM quick_entries q WHERE q.targetKind='visit' AND q.followupId=f.id LIMIT 1) AS visitId,
+    (SELECT MAX(q.independent) FROM quick_entries q WHERE q.followupId=f.id) AS independent
+    FROM followups f WHERE f.status='대기' AND (targetId=? OR targetId=?)
+    ORDER BY due,createdAt,id`,[kind==='visit'?row.accountId:row.id,kind==='visit'?row.dealId||null:null]).run()).results
+    .filter(t=>matchesQuickTarget(kind,row,t,t.visitId));
+  const mode=values.plan===undefined ? (values.taskId?'change':'create') :
+    choice(values,'plan','후속 업무 처리',['create','change','finish','extra']);
+  const previous=tasks.find(t=>t.id===values.taskId);
+  const editing=mode==='change'||mode==='finish';
+  if ((editing&&!previous)||(!editing&&values.taskId)||(mode==='create'&&tasks.length)) {
+    fail(409,'연결된 업무가 변경되었습니다. 새로고침해 주세요.');
   }
-  const writes = [];
-  const id = previous?.id || idFor('W');
   if (previous) {
-    checkEditor(user, previous);
-    requireVersion(previous, values.taskVersion);
-    writes.push(followupHistoryEntry(db,user,stamp,'id=? AND version=?',[id,previous.version],{due}),
+    checkEditor(user,previous);
+    requireVersion(previous,values.taskVersion);
+  }
+  const existingDate=previous?.due || (ordered ? row.reorderDue : row.followUp || row.due);
+  if ((mode==='finish' || mode!=='extra' && (existingDate && existingDate!==due || previous && previous.title!==title))
+      && values.confirmChange!==true) fail(422,'기존 업무 또는 연락 일정의 변경을 확인해 주세요.');
+  const writes=[];
+  // Independent work never replaces the primary lead/visit appointment.
+  const independent=Number(mode==='extra'||Boolean(previous?.independent)||
+    (kind==='lead' && previous && !previous.originKey));
+  const id=mode==='change'?previous.id:idFor('W');
+  if (mode==='finish') {
+    writes.push(followupHistoryEntry(db,user,stamp,'id=? AND version=?',[previous.id,previous.version],{status:'완료'}),
+      statement(db,`UPDATE followups SET status='완료',completedAt=?,
+        version=CASE WHEN version=? AND status='대기' THEN version+1 END WHERE id=?`,[stamp,previous.version,previous.id]),
+      logEntry(db,user,{id:previous.targetId,accountId:previous.accountId},previous.targetKind,'후속 업무',previous.title+' · 완료',stamp));
+  }
+  if (mode==='change') {
+    const reason=field(values,'reason','기한 변경 사유',200);
+    writes.push(followupHistoryEntry(db,user,stamp,'id=? AND version=?',[id,previous.version],{due,reason}),
       statement(db, `UPDATE followups SET title=?,due=?,
         note=CASE WHEN note='' OR note=(SELECT a.text FROM activities a JOIN quick_entries q ON q.id=a.id
           WHERE q.followupId=followups.id ORDER BY q.rowid DESC LIMIT 1) THEN ? ELSE note END,
         version=CASE WHEN version=? AND status='대기' THEN version+1 END WHERE id=?`,
         [title,due,note,previous.version,id]));
+    if (previous.title!==title || previous.due!==due) {
+      writes.push(logEntry(db,user,{id:previous.targetId,accountId:previous.accountId},previous.targetKind,'업무 변경',
+        previous.title+' ('+previous.due+') → '+title+' ('+due+')'+(reason?' · '+reason:''),stamp));
+    }
   } else {
-    const targetKind = kind === 'lead' ? 'lead' : 'account';
-    const targetId = kind === 'visit' ? row.accountId : row.id;
-    const item = { id, targetKind, targetId, title, due, note, owner:row.owner, status:'대기', createdAt:stamp,
-      accountId:targetKind === 'account' ? targetId : row.accountId };
-    if (kind === 'lead') item.originKey = 'quick:'+id;
-    writes.push(insert(db,'followups',item));
+    const targetKind=kind==='visit'?'account':kind;
+    const targetId=kind==='visit'?row.accountId:row.id;
+    const item={id,targetKind,targetId,title,due,note,owner:row.owner,status:'대기',createdAt:stamp,
+      accountId:targetKind==='account'?targetId:row.accountId||null};
+    if(kind==='lead'&&!independent)item.originKey='quick:'+id;
+    writes.push(insertPendingTask(db,item));
   }
-  if (kind === 'lead') writes.push(statement(db, 'UPDATE leads SET followUp=? WHERE id=?', [due,row.id]));
-  if (kind === 'visit') {
-    writes.push(statement(db, 'UPDATE field_visits SET nextAction=?,due=? WHERE id=?', [title,due,row.id]));
-    if (ordered) writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[due,row.id]));
+  // Only replace a mirrored task title. A separate sales plan must survive task changes.
+  if (kind==='deal' && previous && row.next===previous.title && title!==previous.title) {
+    writes.push(statement(db,'UPDATE deals SET next=? WHERE id=? AND next=?',[title,row.id,previous.title]));
   }
-  return { id, title, due, writes };
+  if (!independent && kind==='lead') writes.push(statement(db,'UPDATE leads SET followUp=? WHERE id=?',[due,row.id]));
+  if (!independent && kind==='visit') {
+    writes.push(statement(db,'UPDATE field_visits SET nextAction=?,due=? WHERE id=?',[title,due,row.id]));
+    if(ordered) writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[due,row.id]));
+  }
+  return {id,title,due,writes,independent};
 }
 
 async function saveQuickEntry(db, user, values) {
@@ -124,12 +154,23 @@ async function saveQuickEntry(db, user, values) {
   };
   const saved = await retry();
   if (saved) return saved;
-  const kind = choice(values,'kind','상담 대상',['lead','account','visit']);
+  const kind = choice(values,'kind','상담 대상',['lead','account','visit','deal']);
   const targetId = field(values,'targetId','상담 대상',35,true);
   const {row,samples,ordered} = await quickTarget(db,user,kind,targetId);
   const stamp = time();
-  const channel = choice(values,'channel','기록 유형',['전화 상담','현장 방문','메모']);
+  const channel = choice(values,'channel','기록 유형',quickChannelsForEntry);
+  const occurredAt=activityTime(values,stamp,kind==='visit'?row.visitedOn:'');
   const note = field(values,'note','상담 내용',1000,true);
+  const replyDeliveryId=field(values,'replyDeliveryId','회신 대상 발송',48);
+  if(replyDeliveryId){
+    const delivery=await statement(db,`SELECT d.updatedAt,q.id AS quoteId,q.dealId FROM quote_deliveries d
+      JOIN quotes q ON d.quoteId=q.id WHERE d.id=? AND d.status IN ('accepted','simulated')`,[replyDeliveryId]).first();
+    if (!delivery || channel==='메모' || !['visit','deal'].includes(kind) ||
+        (kind==='visit'?row.quoteId!==delivery.quoteId:row.id!==delivery.dealId) ||
+        occurredAt.slice(0,16)<delivery.updatedAt.slice(0,16)) {
+      fail(422,'같은 거래의 발송 견적과 발송 이후 회신 시각을 확인해 주세요.');
+    }
+  }
   const templateId = field(values,'templateId','빠른 입력 항목',36);
   const sampleId = field(values,'sampleId','샘플',35);
   const sample = samples.find(s=>s.id===sampleId);
@@ -158,19 +199,19 @@ async function saveQuickEntry(db, user, values) {
     }
     if (task) writes.push(...task.writes);
     if (kind === 'visit') {
-      writes.push(insert(db, 'pack_contacts', {id:idFor('VC'),visitId:row.id,actor:user.id,occurredOn:stamp.slice(0,10),
+      writes.push(insert(db, 'pack_contacts', {id:idFor('VC'),visitId:row.id,actor:user.id,occurredOn:occurredAt.slice(0,10),
         channel,note,nextAction:task?.title || '',due:task?.due || '',createdAt:stamp}));
     }
-    writes.push(insert(db,'activities',{id,accountId,recordId:kind==='visit'?accountId:row.id,type:channel,text:note,owner:user.id,date:stamp}),
+    writes.push(insert(db,'activities',{id,accountId,recordId:kind==='visit'?accountId:row.id,type:channel,text:note,owner:user.id,date:stamp,occurredAt,replyDeliveryId}),
       insert(db,'quick_entries',{id,actor:user.id,requestHash,targetKind:kind,targetId,templateId:templateId||null,
         templateVersion:template?.version || null,templateName:template?.name || '',guide:template?.guide || '없음',
-        sampleId:sampleId||null,followupId:task?.id || null,nextAction:task?.title || '',due:task?.due || ''}));
+        sampleId:sampleId||null,followupId:task?.id || null,independent:task?.independent||0,nextAction:task?.title || '',due:task?.due || ''}));
     await db.batch(writes);
     return {id,followupId:task?.id || null};
   } catch (error) {
     const repeated = await retry();
     if (repeated) return repeated;
-    if (/NOT NULL constraint failed: (accounts|leads|field_visits|quick_templates|followups)\.version|UNIQUE constraint failed: followups.originKey/i.test(error.message)) {
+    if (/NOT NULL constraint failed: (accounts|leads|deals|field_visits|quick_templates|followups)\.version|UNIQUE constraint failed: followups.originKey/i.test(error.message)) {
       fail(409, '상담이나 일정이 먼저 변경됐습니다. 최신 내용을 확인해 주세요.');
     }
     throw error;
@@ -181,7 +222,7 @@ async function saveQuickEntry(db, user, values) {
 // Keep manual tasks and appointments that have since diverged independent.
 async function syncQuickVisit(db, user, visit, fields) {
   const task = await statement(db, `SELECT f.* FROM followups f JOIN quick_entries q ON f.id=q.followupId
-    WHERE q.targetKind='visit' AND q.targetId=? AND f.status='대기'
+    WHERE q.targetKind='visit' AND q.independent=0 AND q.targetId=? AND f.status='대기'
       AND f.title=? AND f.due=? ORDER BY q.rowid DESC LIMIT 1`,
     [visit.id,visit.nextAction,visit.due]).first();
   if (!task) return [];
@@ -210,12 +251,12 @@ async function syncQuickVisit(db, user, visit, fields) {
 // Keep the current appointment aligned with edits made from the calendar.
 // A later independent change on the visit takes precedence over the old task.
 function quickScheduleChanges(db, task, changes) {
-  if (task.targetKind !== 'account' || !changes.due && !changes.title) return [];
+  if (!['account','deal'].includes(task.targetKind) || !changes.due && !changes.title) return [];
   const due = changes.due || task.due;
   return [statement(db, `UPDATE field_visits SET nextAction=?, due=?,
     reorderDue=CASE WHEN reorderDue=? THEN ? ELSE reorderDue END, version=version+1
     WHERE changes()=1 AND nextAction=? AND due=? AND id IN
-      (SELECT targetId FROM quick_entries WHERE targetKind='visit' AND followupId=?)`,
+      (SELECT targetId FROM quick_entries WHERE targetKind='visit' AND independent=0 AND followupId=?)`,
     [changes.title || task.title, due, task.due, due, task.title, task.due, task.id])];
 }
 

@@ -74,7 +74,7 @@ function workdayItems(today) {
   const intakeByLead = new Map(data.followups.filter(item => item.originKey && item.targetKind === 'lead').map(item => [item.targetId, item]));
   const quickLeads = new Set();
   for (const link of data.quickEntries || []) {
-    if (link.targetKind !== 'lead' || !link.followupId || quickLeads.has(link.targetId)) continue;
+    if (link.targetKind !== 'lead' || link.independent || !link.followupId || quickLeads.has(link.targetId)) continue;
     const task = workById(link.followupId);
     if (task) intakeByLead.set(link.targetId,task);
     quickLeads.add(link.targetId);
@@ -347,7 +347,7 @@ function editWorkdayFollowupDue(id) {
   const item = workById(id);
   if (!canMoveCalendarFollowup(item)) return;
   const dateField = field('새 기한', input('due', item.due, 'type="date" required'));
-  openDialog('후속 업무 기한 변경', item.title, workflowForm('followup', 'reschedule', item, dateField, '기한 저장'));
+  openDialog('후속 업무 기한 변경', item.title, workflowForm('followup', 'reschedule', item, dateField+scheduleReasonField(), '기한 저장'));
   dialog.querySelector('form').setAttribute('data-calendar-followup', '');
 }
 
