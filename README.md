@@ -136,7 +136,7 @@ node scripts/check.mjs
 
 `npm ci` 후 `npm run build:screen-demo`를 실행하면 `.salesinfo-local/browser-demo/`에 Workers Static Assets용 파일이 생성됩니다. `npx wrangler dev --ip 127.0.0.1 --port 4198`로 로컬 시안을 엽니다. Cloudflare의 공개 Worker 이름은 `salesinfo-screen-preview`이며 배포 설정은 `wrangler.jsonc`입니다. 저장은 브라우저의 SQLite와 IndexedDB에서 처리합니다. 시안은 신규 샘플 저장 영역에서 시작하며 견적 이메일은 모의 발송으로 표시합니다.
 
-고객에게는 위 Workers 주소를 공유합니다.
+고객에게는 위 Workers 주소를 공유합니다. 기존 Pages 주소의 안내 화면은 Workers로 바로 이동하는 리디렉션으로 대체했습니다.
 
 ## 웹 문의 연동
 
