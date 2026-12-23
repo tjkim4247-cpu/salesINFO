@@ -1,0 +1,234 @@
+const quickTemplateColumns = 'id,name,stage,channel,part,sortOrder,body,nextAction,days,guide,active,version';
+
+async function quickSnapshot(db, user) {
+  const [templates, entries] = await db.batch([
+    statement(db, `SELECT ${quickTemplateColumns} FROM quick_templates
+      WHERE active=1 OR ?=1 ORDER BY sortOrder,nameKey`, [Number(teamEditor(user))]),
+    db.prepare(`SELECT id,targetKind,targetId,templateId,templateName,guide,sampleId,followupId,nextAction,due
+      FROM quick_entries ORDER BY rowid DESC`),
+  ]);
+  return { quickTemplates: templates.results, quickEntries: entries.results };
+}
+
+async function saveQuickTemplate(db, user, values) {
+  requireAdmin(user);
+  const name = field(values, 'name', '버튼 이름', 14, true);
+  const body = field(values, 'body', '기본 상담 문구', 250, true);
+  if (/[{}]/.test(body.replace(/\{(담당자|품목명|고객사)\}/g, ''))) fail(422, '자동 입력할 이름은 문구 위의 버튼으로 선택해 주세요.');
+  const fields = {
+    name, nameKey: keyFor(name), body,
+    stage: choice(values, 'stage', '노출 단계', quickStages),
+    part: choice(values, 'part', '관련 파트', ['', ...partKinds]),
+    channel: choice(values, 'channel', '접촉 경로', quickChannels),
+    sortOrder: integer(values, 'sortOrder', '표시 순서', 1, 999),
+    nextAction: field(values, 'nextAction', '다음 행동', 80),
+    days: choice(values, 'days', '추천 연락일', quickDays),
+    guide: choice(values, 'guide', '연결 업무', quickGuides),
+    active: integer(values, 'active', '사용 상태', 0, 1),
+  };
+  if (fields.stage === '신규 리드' && quickNeedsSample(fields)) fail(422, '신규 리드는 샘플을 지정할 수 없습니다.');
+  const id = field(values, 'id', '항목', 36) || idFor('QT');
+  const old = await statement(db, 'SELECT * FROM quick_templates WHERE id=?', [id]).first();
+  if (values.id && !old) fail(404, '빠른 입력 항목을 찾을 수 없습니다.');
+  if (old) requireVersion(old, values.version);
+  const history = old ? JSON.parse(old.historyJson) : [];
+  if (old && !history.length) {
+    const { historyJson, ...initial } = old;
+    history.push({ ...initial, actor:'기본 제공', date:'' });
+  }
+  history.push({ ...fields, actor:user.name, date:time(), version:(old?.version || 0) + 1 });
+  const row = { ...fields, historyJson:JSON.stringify(history) };
+  const write = old
+    ? statement(db, `UPDATE quick_templates SET ${Object.keys(row).map(k=>k+'=?').join(',')},version=version+1
+        WHERE id=? AND version=?`, [...Object.values(row), id, old.version])
+    : insert(db, 'quick_templates', { id, ...row });
+  try {
+    const [saved] = await db.batch([write, adminEvent(db, user, old ? '빠른 입력 변경' : '빠른 입력 등록',
+      name + (fields.active ? ' · 사용 중' : ' · 사용 중지'), 1)]);
+    if (saved.meta.changes !== 1) fail(409, '다른 사용자가 변경한 항목입니다. 새로고침해 주세요.');
+  } catch (error) {
+    if (/UNIQUE constraint failed: quick_templates.nameKey/i.test(error.message)) fail(409, '같은 버튼 이름이 이미 있습니다.');
+    throw error;
+  }
+  return { id };
+}
+
+async function quickTarget(db, user, kind, id) {
+  if (kind !== 'visit') {
+    const row = await record(db, kind, id);
+    checkEditor(user, row);
+    if (kind === 'lead' && (row.dealId || await statement(db, 'SELECT id FROM field_visits WHERE leadId=?', [id]).first())) {
+      fail(409, '연결된 상담 또는 고객사를 선택해 주세요.');
+    }
+    return { row, samples:[], ordered:false };
+  }
+  const row = await statement(db, 'SELECT * FROM field_visits WHERE id=?', [id]).first();
+  if (!row) fail(404, '방문 상담을 찾을 수 없습니다.');
+  checkEditor(user, row);
+  if (row.disposition !== '진행') fail(409, '진행 중인 상담을 선택해 주세요.');
+  const [parts, orders] = await db.batch([
+    statement(db, 'SELECT id,specJson,status,deliveredOn FROM field_samples WHERE visitId=?', [id]),
+    statement(db, 'SELECT id FROM field_orders WHERE visitId=?', [id]),
+  ]);
+  return { row, samples:parts.results.map(s=>({...s, spec:JSON.parse(s.specJson)})), ordered:orders.results.length > 0 };
+}
+
+async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp) {
+  const { title, due } = followupFields(values);
+  if (due < stamp.slice(0, 10)) fail(422, '다음 연락일은 오늘 이후로 지정해 주세요.');
+  const previous = await statement(db, `SELECT f.* FROM followups f WHERE f.status='대기' AND
+    (f.originKey=? OR EXISTS (SELECT 1 FROM quick_entries q WHERE q.targetKind=? AND q.targetId=? AND q.followupId=f.id))
+    ORDER BY f.rowid DESC LIMIT 1`, [kind==='lead' ? 'intake:'+row.id : null, kind, row.id]).first();
+  if ((previous?.id || '') !== values.taskId) fail(409, '연결된 업무가 변경되었습니다. 새로고침해 주세요.');
+  const existingDate = previous?.due || (ordered ? row.reorderDue : row.followUp || row.due);
+  const existingTitle = previous?.title || row.nextAction;
+  if ((existingDate && existingDate !== due || previous && existingTitle !== title) && values.confirmChange !== true) {
+    fail(422, '기존 연락 일정의 변경을 확인해 주세요.');
+  }
+  const writes = [];
+  const id = previous?.id || idFor('W');
+  if (previous) {
+    checkEditor(user, previous);
+    requireVersion(previous, values.taskVersion);
+    writes.push(followupHistoryEntry(db,user,stamp,'id=? AND version=?',[id,previous.version],{due}),
+      statement(db, `UPDATE followups SET title=?,due=?,
+        note=CASE WHEN note='' OR note=(SELECT a.text FROM activities a JOIN quick_entries q ON q.id=a.id
+          WHERE q.followupId=followups.id ORDER BY q.rowid DESC LIMIT 1) THEN ? ELSE note END,
+        version=CASE WHEN version=? AND status='대기' THEN version+1 END WHERE id=?`,
+        [title,due,note,previous.version,id]));
+  } else {
+    const targetKind = kind === 'lead' ? 'lead' : 'account';
+    const targetId = kind === 'visit' ? row.accountId : row.id;
+    const item = { id, targetKind, targetId, title, due, note, owner:row.owner, status:'대기', createdAt:stamp,
+      accountId:targetKind === 'account' ? targetId : row.accountId };
+    if (kind === 'lead') item.originKey = 'quick:'+id;
+    writes.push(insert(db,'followups',item));
+  }
+  if (kind === 'lead') writes.push(statement(db, 'UPDATE leads SET followUp=? WHERE id=?', [due,row.id]));
+  if (kind === 'visit') {
+    writes.push(statement(db, 'UPDATE field_visits SET nextAction=?,due=? WHERE id=?', [title,due,row.id]));
+    if (ordered) writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[due,row.id]));
+  }
+  return { id, title, due, writes };
+}
+
+async function saveQuickEntry(db, user, values) {
+  const id = field(values, 'requestId', '저장 번호', 34, true);
+  if (!/^E-[A-F0-9]{32}$/.test(id)) fail(422, '상담 저장 번호가 올바르지 않습니다.');
+  const requestHash = await digest(JSON.stringify(values));
+  const retry = async () => {
+    const existing = await statement(db,'SELECT actor,requestHash,followupId FROM quick_entries WHERE id=?',[id]).first();
+    if (!existing) return null;
+    if (existing.actor !== user.id || existing.requestHash !== requestHash) fail(409, '이미 사용된 저장 번호입니다. 상담 내역을 확인해 주세요.');
+    return {id, followupId:existing.followupId};
+  };
+  const saved = await retry();
+  if (saved) return saved;
+  const kind = choice(values,'kind','상담 대상',['lead','account','visit']);
+  const targetId = field(values,'targetId','상담 대상',35,true);
+  const {row,samples,ordered} = await quickTarget(db,user,kind,targetId);
+  const stamp = time();
+  const channel = choice(values,'channel','기록 유형',['전화 상담','현장 방문','메모']);
+  const note = field(values,'note','상담 내용',1000,true);
+  const templateId = field(values,'templateId','빠른 입력 항목',36);
+  const sampleId = field(values,'sampleId','샘플',35);
+  const sample = samples.find(s=>s.id===sampleId);
+  if (sampleId && !sample) fail(422,'같은 상담의 샘플을 선택해 주세요.');
+  let template;
+  if (templateId) {
+    template = await statement(db,`SELECT ${quickTemplateColumns} FROM quick_templates WHERE id=?`,[templateId]).first();
+    if (!template || channel === '메모' || !quickEligible(template,quickStage(kind,row,ordered,samples),channel)) {
+      fail(409, '현재 사용할 수 없는 항목입니다. 새로고침해 주세요.');
+    }
+    requireVersion(template, values.templateVersion);
+    if (quickNeedsSample(template) && !sample || sample && !quickSampleMatches(template,sample)) fail(422,'해당 항목에 맞는 샘플을 선택해 주세요.');
+  }
+  if (values.schedule != null && typeof values.schedule !== 'boolean') fail(422,'후속 업무 등록 여부를 확인해 주세요.');
+  if (channel === '메모' && values.schedule) fail(422,'메모는 연락 일정을 변경할 수 없습니다.');
+  try {
+    requireVersion(row,values.version);
+    const task = values.schedule ? await quickTaskWrites(db,user,kind,row,ordered,values,note,stamp) : null;
+    const accountId = kind === 'account' ? row.id : row.accountId;
+    const writes = [kind === 'visit' ? visitGuard(db,row) :
+      statement(db,`UPDATE ${entities[kind].table} SET version=CASE WHEN version=? THEN version+1 END WHERE id=?`,[row.version,row.id])];
+    if (template) {
+      // Abort the whole batch if the selected button changed after validation.
+      writes.push(statement(db, 'UPDATE quick_templates SET version=CASE WHEN version=? AND active=1 THEN version END WHERE id=?',
+        [template.version,template.id]));
+    }
+    if (task) writes.push(...task.writes);
+    if (kind === 'visit') {
+      writes.push(insert(db, 'pack_contacts', {id:idFor('VC'),visitId:row.id,actor:user.id,occurredOn:stamp.slice(0,10),
+        channel,note,nextAction:task?.title || '',due:task?.due || '',createdAt:stamp}));
+    }
+    writes.push(insert(db,'activities',{id,accountId,recordId:kind==='visit'?accountId:row.id,type:channel,text:note,owner:user.id,date:stamp}),
+      insert(db,'quick_entries',{id,actor:user.id,requestHash,targetKind:kind,targetId,templateId:templateId||null,
+        templateVersion:template?.version || null,templateName:template?.name || '',guide:template?.guide || '없음',
+        sampleId:sampleId||null,followupId:task?.id || null,nextAction:task?.title || '',due:task?.due || ''}));
+    await db.batch(writes);
+    return {id,followupId:task?.id || null};
+  } catch (error) {
+    const repeated = await retry();
+    if (repeated) return repeated;
+    if (/NOT NULL constraint failed: (accounts|leads|field_visits|quick_templates|followups)\.version|UNIQUE constraint failed: followups.originKey/i.test(error.message)) {
+      fail(409, '상담이나 일정이 먼저 변경됐습니다. 최신 내용을 확인해 주세요.');
+    }
+    throw error;
+  }
+}
+
+// The original visit forms edit the same appointment as quick entry.
+// Keep manual tasks and appointments that have since diverged independent.
+async function syncQuickVisit(db, user, visit, fields) {
+  const task = await statement(db, `SELECT f.* FROM followups f JOIN quick_entries q ON f.id=q.followupId
+    WHERE q.targetKind='visit' AND q.targetId=? AND f.status='대기'
+      AND f.title=? AND f.due=? ORDER BY q.rowid DESC LIMIT 1`,
+    [visit.id,visit.nextAction,visit.due]).first();
+  if (!task) return [];
+  if (fields.due==='') fail(422,'연결된 후속 업무의 다음 연락일을 입력해 주세요.');
+  const title = fields.nextAction ?? task.title;
+  const due = fields.due || task.due;
+  const owner = fields.owner && task.owner === visit.owner ? fields.owner : task.owner;
+  const status = fields.complete ? '완료' : task.status;
+  if (title===task.title && due===task.due && owner===task.owner && status===task.status) return [];
+  checkEditor(user,task);
+  if (title.length>80) fail(422,'연결된 후속 업무의 다음 행동은 80자 이내로 입력해 주세요.');
+  const stamp = time();
+  const writes = [
+    followupHistoryEntry(db,user,stamp,'id=? AND version=?',[task.id,task.version],{due,owner,status}),
+    statement(db, `UPDATE followups SET title=?,due=?,owner=?,status=?,completedAt=?,
+      version=CASE WHEN version=? AND status='대기' THEN version+1 END WHERE id=?`,
+      [title,due,owner,status,fields.complete ? stamp : null,task.version,task.id])
+  ];
+  if (fields.cadence) writes.push(statement(db,'UPDATE field_visits SET due=? WHERE id=?',[due,visit.id]));
+  else if (visit.reorderDue && visit.reorderDue===visit.due && fields.due) {
+    writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[due,visit.id]));
+  }
+  return writes;
+}
+
+// Keep the current appointment aligned with edits made from the calendar.
+// A later independent change on the visit takes precedence over the old task.
+function quickScheduleChanges(db, task, changes) {
+  if (task.targetKind !== 'account' || !changes.due && !changes.title) return [];
+  const due = changes.due || task.due;
+  return [statement(db, `UPDATE field_visits SET nextAction=?, due=?,
+    reorderDue=CASE WHEN reorderDue=? THEN ? ELSE reorderDue END, version=version+1
+    WHERE changes()=1 AND nextAction=? AND due=? AND id IN
+      (SELECT targetId FROM quick_entries WHERE targetKind='visit' AND followupId=?)`,
+    [changes.title || task.title, due, task.due, due, task.title, task.due, task.id])];
+}
+
+async function quickApi(request,url,db,user) {
+  if (request.method === 'GET' && url.pathname === '/api/quick-templates') {
+    requireAdmin(user);
+    const row = await statement(db,'SELECT historyJson FROM quick_templates WHERE id=?',[url.searchParams.get('id')]).first();
+    if (!row) fail(404,'항목을 찾을 수 없습니다.');
+    return json({history:JSON.parse(row.historyJson).reverse()});
+  }
+  if (request.method !== 'POST') fail(405,'요청 방식을 확인해 주세요.');
+  const values = await readRequest(request,url.origin);
+  return json(url.pathname === '/api/quick-templates'
+    ? await saveQuickTemplate(db,user,values)
+    : await saveQuickEntry(db,user,values));
+}

@@ -41,9 +41,9 @@ function followupHistoryEntry(db, user, stamp, where, params, updates, meeting =
 }
 
 function syncIntakeFollowup(db, user, lead, version, stamp) {
-  const where = `originKey = ? AND status = '대기' AND (owner <> ? OR (? <> '' AND due <> ?))
+  const where = `targetKind = 'lead' AND targetId = ? AND originKey IS NOT NULL AND status = '대기' AND (owner <> ? OR (? <> '' AND due <> ?))
     AND EXISTS (SELECT 1 FROM leads WHERE id = ? AND version = ? AND owner = ? AND followUp = ?)`;
-  const params = [`intake:${lead.id}`, lead.owner, lead.followUp, lead.followUp, lead.id, version, lead.owner, lead.followUp];
+  const params = [lead.id, lead.owner, lead.followUp, lead.followUp, lead.id, version, lead.owner, lead.followUp];
   return [
     followupHistoryEntry(db, user, stamp, where, params, { owner: lead.owner, due: lead.followUp || null }),
     statement(db, `UPDATE followups SET owner = ?, due = COALESCE(NULLIF(?, ''), due), version = version + 1
@@ -58,7 +58,9 @@ const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, titl
 // Record changes append to history. Meeting actions carry their own versions.
 const followupRevisionSql = `SELECT (SELECT COALESCE(MAX(rowid), 0) FROM followups) || ':' ||
   (SELECT COALESCE(MAX(rowid), 0) FROM followup_history) || ':' ||
-  (SELECT COALESCE(SUM(version), 0) FROM weekly_meeting_actions) AS revision`;
+  (SELECT COALESCE(SUM(version), 0) FROM weekly_meeting_actions) || ':' ||
+  ((SELECT COALESCE(MAX(rowid), 0) FROM quick_entries) +
+   (SELECT COALESCE(SUM(version), 0) FROM followups WHERE id IN (SELECT followupId FROM quick_entries))) AS revision`;
 const isMeetingAction = id => typeof id === 'string' && /^MW-[0-9A-F]{32}$/.test(id);
 
 async function workflowRecord(db, kind, id) {
@@ -89,6 +91,7 @@ async function updateWorkflow(db, user, table, kind, item, updates, label, activ
     ...history,
     statement(db, `UPDATE ${table} SET ${Object.keys(updates).map(key => `${key} = ?`).join(', ')}, version = version + 1 WHERE ${where}`, [...Object.values(updates), ...params]),
     logEntry(db, user, { ...auditTarget, ...updates }, kind === 'followup' ? item.targetKind : kind, activityType, label, stamp, true),
+    ...(kind === 'followup' ? quickScheduleChanges(db, item, updates) : []),
   ]);
   if (results[history.length].meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 기록을 다시 열어 주세요.');
   return item.id;
@@ -215,7 +218,7 @@ async function handleFollowup(db, user, payload) {
   }
   if (action === 'update' && item.status === '대기') {
     const fields = followupFields(values);
-    if (item.originKey && fields.due !== item.due) fail(422, '웹 문의 후속 기한은 연결된 리드의 다음 연락일에서 변경해 주세요.');
+    if (item.originKey && fields.due !== item.due) fail(422, '후속 업무 기한은 연결된 리드의 다음 연락일에서 변경해 주세요.');
     const owner = item.originKey ? item.owner : await ownerFor(db, user, values.owner || item.owner);
     return updateWorkflow(db, user, table, 'followup', item, { ...fields, owner }, '후속 업무 정보를 수정했습니다.');
   }
@@ -226,6 +229,13 @@ async function handleFollowup(db, user, payload) {
   const stamp = time();
   const status = complete ? '완료' : cancel ? '취소' : '대기';
   if (!meeting) await targetRecord(db, item.targetKind, item.targetId);
+  if (reopen && item.originKey && item.targetKind === 'lead' && await statement(db,
+    "SELECT 1 FROM followups WHERE targetKind='lead' AND targetId=? AND originKey IS NOT NULL AND status='대기'",
+    [item.targetId]).first()) fail(409, '이 리드에 이미 대기 중인 연락 업무가 있습니다.');
+  if (reopen && item.targetKind==='account' && await statement(db,`SELECT 1 FROM quick_entries old
+    JOIN quick_entries other ON other.targetKind=old.targetKind AND other.targetId=old.targetId
+    JOIN followups f ON f.id=other.followupId AND f.status='대기' WHERE old.followupId=? LIMIT 1`,
+    [item.id]).first()) fail(409, '이 상담에 이미 대기 중인 연락 업무가 있습니다.');
   return updateWorkflow(db, user, table, 'followup', item, { status, completedAt: complete ? stamp : null },
     `${item.title} · ${reopen ? '다시 열기' : status}`, '후속 업무', stamp);
 }

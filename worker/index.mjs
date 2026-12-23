@@ -89,7 +89,7 @@ async function dataSnapshot(db, user, env) {
   for (const deal of deals) if (reorderAmounts.has(deal.id)) deal.amount = reorderAmounts.get(deal.id)/10000;
   for (const deal of deals) if (fieldQuotesByDeal.has(deal.id)) deal.amount = exactAmounts.get(fieldQuotesByDeal.get(deal.id)) / 10000;
   const files = await db.prepare('SELECT * FROM record_attachments ORDER BY createdAt,id').run();
-  return { attachments: files.results, ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
+  return { ...await quickSnapshot(db,user), attachments: files.results, ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
     inactiveMembers: roster.filter(person => !person.active).map(({ id, name }) => ({ id, name })),
     accounts, leads, deals, tickets, activities, contactDuties, contactPositions, catalogCategories, catalogUnits, catalogItems,
     date: time(), ...quoteData, ...await lifecycleSnapshot(db) };
@@ -469,6 +469,7 @@ async function api(request, url, env, context) {
   const operation = await operationsApi(request, url, env);
   if (operation) return operation;
   const { user } = await authenticatedActor(request, env);
+  if (['/api/quick-templates', '/api/quick-entries'].includes(url.pathname)) return quickApi(request,url,db,user);
   if (url.pathname === '/api/attachments' || url.pathname.startsWith('/api/attachments/')) return attachmentApi(request,url,db,user);
   if (request.method === 'GET' && url.pathname === '/api/workspace') return json(await dataSnapshot(db, user, env));
   if (request.method === 'GET' && url.pathname === '/api/export') {

@@ -346,9 +346,10 @@ async function fieldChange(db, user, values) {
     if (values.action === 'samples') {
       writes.push(...await sampleLines(db, visit, values));
     } else if (values.action === 'next') {
-      writes.push(statement(db, 'UPDATE field_visits SET nextAction=?,due=? WHERE id=?', [
-        field(values, 'nextAction', '다음 행동', 140, true), calendarDate(values, 'due', '기한', true), visit.id
-      ]));
+      const nextAction = field(values, 'nextAction', '다음 행동', 140, true);
+      const due = calendarDate(values, 'due', '기한', true);
+      writes.push(...await syncQuickVisit(db,user,visit,{nextAction,due}),
+        statement(db, 'UPDATE field_visits SET nextAction=?,due=? WHERE id=?', [nextAction,due,visit.id]));
     } else {
       const sample = await statement(db, 'SELECT * FROM field_samples WHERE visitId=? AND id=?', [visit.id, field(values, 'sampleId', '샘플', 35, true)]).first();
       if (!sample) fail(404, '샘플을 찾을 수 없습니다.');

@@ -498,7 +498,7 @@ function showQuote(id) {
       ['failed', 'uncertain'].includes(item.status) ? item.detail : '',
       item.providerId ? `접수 번호 ${item.providerId}` : ''].filter(Boolean).join(' · '),
   }));
-  const links = `${recordLink('deal', quote.dealId, '연결 거래 보기')}${contracts.map(item => ` · ${recordLink('contract', item.id, item.title)}`).join('')}`;
+  const links = `${visit && visit.quoteId===quote.id ? quickLink('visit', visit) : ''}${recordLink('deal', quote.dealId, '연결 거래 보기')}${contracts.map(item => ` · ${recordLink('contract', item.id, item.title)}`).join('')}`;
   const details = facts([['연결 거래', quote.dealName], ['담당자', ownerName(quote.dealOwner)], ['유효일', fullDate(quote.validUntil)],
     ...(visit ? [['고객 수락일', quote.acceptedOn || '미기록']] : []), ['다음 업무', quoteNextStep(quote).title], ['공급가액', krw(quote.net)], ['부가세 및 총액', `${krw(quote.tax)} · ${krw(quote.total)}`]]);
   const history = timeline([...deliveries, ...review], entry => {

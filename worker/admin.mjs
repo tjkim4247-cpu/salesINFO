@@ -1,4 +1,4 @@
-export const backupFormat = 'salesinfo-portable-v29';
+export const backupFormat = 'salesinfo-portable-v30';
 export const legacyBackupTables = ['members', 'accounts', 'contacts', 'deals', 'quotes', 'quote_events', 'contracts', 'leads', 'tickets', 'activities', 'ticket_alerts', 'web_submissions', 'inquiry_routes', 'followups', 'admin_events'];
 export const meetingBackupTables = [...legacyBackupTables, 'weekly_meeting_minutes', 'weekly_meeting_actions'];
 export const archiveBackupTables = [...meetingBackupTables, 'weekly_meeting_archives'];
@@ -20,7 +20,8 @@ export const addressBackupTables = [...sharedQuoteTemplateBackupTables, 'shared_
 export const fieldBackupTables = [...addressBackupTables, 'pack_parts', 'field_visits', 'field_samples', 'field_orders'];
 export const packLifecycleBackupTables = [...fieldBackupTables,'pack_design_events','pack_reorders','pack_contacts'];
 export const ecoBackupTables = [...packLifecycleBackupTables,'eco_sample_requests'];
-export const backupTables = [...ecoBackupTables,'record_attachments','attachment_chunks'];
+export const deliveryBackupTables = [...ecoBackupTables,'record_attachments','attachment_chunks'];
+export const backupTables = [...deliveryBackupTables, 'quick_templates', 'quick_entries'];
 
 const csvLimit = 100;
 const csvRequestLimit = 384000;

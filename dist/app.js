@@ -18,6 +18,7 @@ const routes = {
   enrollment: '가입 관리', 'contact-duties': '담당 업무 마스터', 'contact-positions': '직책 마스터',
   'catalog-items': '품목 마스터', 'catalog-categories': '품목 분류 마스터', 'catalog-units': '판매 단위 마스터',
   'catalog-prices': '단가 관리', 'catalog-history': '전체 품목 변경 이력', 'inquiry-routing': '웹 문의 배정 규칙',
+  'quick-templates': '빠른 입력 마스터',
   'quote-email-templates': '견적 이메일 템플릿',
   signup: '가입 신청', 'signup-pending': '가입 신청 접수',
   ...Object.fromEntries(Object.entries(businessFlows).map(([route, flow]) => [route, flow.title])),
@@ -551,7 +552,7 @@ function activitiesPage() {
   const list = byOwner(data.activities, filters.activities).slice().sort((a, b) => b.date.localeCompare(a.date));
   return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? '<a class="button" href="/api/export" download>데이터 내보내기</a>' : '') +
     `<section class="panel"><div class="view-top"><span class="muted">활동 ${list.length}건</span>${select('activities', owners(), filters.activities, 'data-filter aria-label="활동 기록자"', '전체 기록자')}</div>${table(['유형', '내용', '고객사', '기록자', '기록 시각'], list.map(item => [
-      escapeHtml(item.type), escapeHtml(item.text), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(item.date),
+      escapeHtml(item.type), escapeHtml(item.text) + quickEntryTrail(item), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(item.date),
     ]))}</section>`;
 }
 
@@ -577,6 +578,7 @@ const views = { 'pack-orders': packOrdersPage, 'field-sales': packPage, overview
   'catalog-categories': () => referenceMasterPage('category'), 'catalog-units': () => referenceMasterPage('unit'),
   'catalog-items': catalogItemsPage, 'catalog-prices': () => catalogItemsPage(true), 'catalog-history': catalogHistoryPage,
   'inquiry-routing': inquiryRoutingPage,
+  'quick-templates': quickMasterPage,
   'quote-email-templates': sharedQuoteTemplatesPage,
   ...Object.fromEntries(Object.keys(businessFlows).map(route => [route, businessFlowPage])),
 };
@@ -588,6 +590,12 @@ function render() {
   document.body.classList.toggle('auth-surface', loginView);
   const showAdminNavigation = !loginView && workspaceState === 'ready' && data.user?.role === 'admin';
   for (const entry of sidebar.querySelectorAll('[data-admin-only]')) entry.hidden = !showAdminNavigation;
+  const ready = !loginView && workspaceState === 'ready';
+  document.querySelector('.quick-launch').hidden = !ready;
+  for (const group of sidebar.querySelectorAll('[data-team-reference]')) {
+    group.hidden = !ready || !hasTeamEdit();
+    for (const link of group.querySelectorAll('a')) link.hidden = !showAdminNavigation && link.hash !== '#quick-templates';
+  }
   if (isProposal) {
     for (const entry of sidebar.querySelectorAll('a[href="#staff"], a[href="#enrollment"]')) entry.hidden = true;
   }
@@ -788,7 +796,7 @@ function timeline(list, entryAction = () => '') {
 function recordHistory(kind, item) {
   const list = data.activities.filter(log => kind === 'account' ? log.accountId === item.id : log.recordId === item.id);
   const add = canEdit(item) ? `<form class="note-form" data-form="activity" data-kind="${kind}" data-id="${item.id}">${field('유형', select('type', ['메모', '전화', '이메일', '미팅'], '메모'))}${field('활동 내용', input('text', '', 'required maxlength="350"'))}<p class="form-error full" role="alert"></p><button class="button" type="submit">활동 추가</button></form>` : '';
-  return `${recordFollowups(kind, item)}<section class="section-stack"><h3 class="subhead">활동 이력</h3>${timeline(list)}${add}</section>`;
+  return `${recordFollowups(kind, item)}<section class="section-stack"><h3 class="subhead">활동 이력</h3>${timeline(list,quickEntryTrail)}${add}</section>`;
 }
 
 const statusFacts = new Set(['거래 단계', '처리 상태', '우선순위', '발송 상태', '당시 리드 상태', '당시 거래 단계']);
@@ -855,7 +863,7 @@ function showLead(item, review = false) {
   const visit = linkedVisit;
   const convert = visit ? recordLink('pack-visit',visit.id,'샘플 상담 열기') : item.dealId ? recordLink('deal', item.dealId, '전환된 거래 보기') : editable ? action('pack-lead-visit','용기 상담 시작','primary',item.id) + action('convert', '일반 거래로 전환', '', item.id) : '';
   openDialog(review ? '리드 검토 결과 등록' : item.name, `${item.company} · ${shortId(item.id)}${item.topic ? ` · ${item.topic}` : ''}`,
-    review ? detail : `${visit ? packFlowHeader(visit) : ''}${convert ? `<div class="pack-tools">${convert}</div>` : ''}${detail}${attachmentPanel('lead',item.id,'문의 첨부 자료',canEdit(item))}${recordHistory('lead', item)}`);
+    review ? detail : `${quickLinkForLead(item,visit)}${visit ? packFlowHeader(visit) : ''}${convert ? `<div class="pack-tools">${convert}</div>` : ''}${detail}${attachmentPanel('lead',item.id,'문의 첨부 자료',canEdit(item))}${recordHistory('lead', item)}`);
 }
 
 function showAccount(item) {
@@ -865,7 +873,7 @@ function showAccount(item) {
   const detail = editable ? form('update-account', item.id, accountFields(item)) : facts([['업종', item.industry], ['대표 연락처', item.contact], ['대표 이메일', item.email],
     ['대표 연락처 직책', item.contactPosition], ['대표 연락처 전화번호', item.contactPhone], ['담당자', ownerName(item.owner)]]);
   const extra = editable ? '' : accountAddressSection(item, false) + accountContactsReadOnly(item.extraContacts || []);
-  openDialog(item.name, `${item.industry || '업종 미지정'} · ${shortId(item.id)}`, `${packAccountActions(item)}${detail}${extra}${attachmentPanel('account',item.id,'고객사 공통 서류',editable)}${relatedContracts('account', item)}<section class="section-stack"><h3 class="subhead">영업 기회 · ${deals.length}건</h3>${table(['거래명', '단계', '금액'], deals.map(deal => [recordLink('deal', deal.id, deal.name), badge(deal.stage), money(deal.amount)]))}</section><section class="section-stack"><h3 class="subhead">지원 티켓 · ${tickets.length}건</h3>${table(['문의 제목', '상태'], tickets.map(ticket => [recordLink('ticket', ticket.id, ticket.title), badge(ticket.status)]))}</section>${recordHistory('account', item)}`);
+  openDialog(item.name, `${item.industry || '업종 미지정'} · ${shortId(item.id)}`, `${quickLink('account',item)}${packAccountActions(item)}${detail}${extra}${attachmentPanel('account',item.id,'고객사 공통 서류',editable)}${relatedContracts('account', item)}<section class="section-stack"><h3 class="subhead">영업 기회 · ${deals.length}건</h3>${table(['거래명', '단계', '금액'], deals.map(deal => [recordLink('deal', deal.id, deal.name), badge(deal.stage), money(deal.amount)]))}</section><section class="section-stack"><h3 class="subhead">지원 티켓 · ${tickets.length}건</h3>${table(['문의 제목', '상태'], tickets.map(ticket => [recordLink('ticket', ticket.id, ticket.title), badge(ticket.status)]))}</section>${recordHistory('account', item)}`);
 }
 
 function accountContactsReadOnly(contacts) {
@@ -1060,6 +1068,7 @@ function restoreDesktopSidebar() {
     const links = document.createElement('div');
     links.className = 'sidebar-rail-group';
     links.toggleAttribute('data-admin-only', group.hasAttribute('data-admin-only'));
+    links.toggleAttribute('data-team-reference', group.hasAttribute('data-team-reference'));
     links.hidden = group.hidden;
     for (const source of group.querySelectorAll('a')) {
       const link = source.cloneNode(true);
@@ -1099,6 +1108,7 @@ document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
   const { action: command, id } = control.dataset;
+  if (command.startsWith('quick-')) return quickClick(command,id,control);
   if (command === 'open-next-work') return openNextWork(id, control);
   if (command === 'refresh') return afterDraftCheck(document, async () => {
     control.disabled = true;

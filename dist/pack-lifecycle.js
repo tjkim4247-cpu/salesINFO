@@ -8,7 +8,10 @@ function packOrderNextStep(order) {
     command: canEdit(visit) ? 'pack-delivery-confirm' : '', id: order.id };
   if (visit.disposition !== '진행') return { ...context, title: visit.disposition === '종료' ? '상담 종료' : '재연락 보류' };
   if (packPurchases(visit).at(-1)?.id !== order.id) return { ...context, title: '후속 발주 등록 완료' };
-  const latestContact = data.packContacts.filter(contact => contact.visitId === visit.id).at(-1);
+  if (quickScheduledVisit(visit,true) && visit.reorderDue===visit.due) {
+    return { ...context, title:visit.nextAction, due:visit.due, command:canEdit(visit)?'pack-contact':'', id:visit.id };
+  }
+  const latestContact = data.packContacts.filter(contact => contact.visitId === visit.id && (contact.nextAction || contact.orderId)).at(-1);
   const title = latestContact?.id !== delivery.id && latestContact?.nextAction
     ? latestContact.nextAction : delivery.nextAction || '재주문 일정 확인';
   return { ...context, title, due: visit.reorderDue || delivery.due, command: canEdit(visit) ? 'pack-contact' : '', id: visit.id };
@@ -139,7 +142,7 @@ function packEditVisit(v) {
  const owner=ownerField(v.owner);
  const fields=owner+field('상담 용도',input('purpose',v.purpose,'maxlength="80" required'))+field('고객 담당자',input('contact',v.contact,'maxlength="65" required'))+
  field('연락처',input('contactPhone',v.contactPhone,'type="tel" maxlength="60"'))+packDemandFields(v)+memo('고객 요구', 'needs',v.needs)+
- field('다음 행동',input('nextAction',v.nextAction,'required maxlength="140"'))+field('다음 연락일',input('due',v.due,`type="date" ${v.disposition==='보류'?'required':''}`));
+ field('다음 행동',input('nextAction',v.nextAction,quickActionAttrs(v)))+field('다음 연락일',input('due',v.due,`type="date" ${v.disposition==='보류'?'required':''}`));
  openDialog('상담 정보 수정',customer(v.accountId),packForm('visit-edit',v,`<div class="form-grid">${fields}</div>`,'상담 저장'));
 }
 
@@ -165,7 +168,7 @@ function packContactEditor(visit, due = '') {
     ${field('접촉 경로', select('channel', ['현장 방문', '전화 상담', '이메일']))}
     ${field('접촉일', input('occurredOn', day(), 'type="date" required'))}
     ${field('상담 내용', '<textarea name="note" maxlength="1000" required></textarea>', true)}
-    ${field('다음 행동', input('nextAction', next, 'maxlength="140" required'))}
+    ${field('다음 행동', input('nextAction', next, quickActionAttrs(visit)))}
     ${field('다음 연락일', input('due', due ? (due >= day() ? due : day()) : visit.due, 'type="date" required'))}
     </div>`, '상담 이력 저장'));
 }
@@ -240,11 +243,11 @@ function packExtraWork() {
  const result=[];
  const task=(v,title,due,owner=v.owner)=>result.push({kind:'pack-visit',id:v.id,title,due,owner,context:customer(v.accountId)+' · '+v.purpose});
  for(const v of data.fieldVisits) {
-  if(v.disposition==='보류') {task(v,'보류 상담 재확인',v.due);continue;}
+  if(v.disposition==='보류') {if(!quickScheduledVisit(v,true)) task(v,'보류 상담 재확인',v.due);continue;}
   if(v.disposition==='종료') continue;
   const e=packDesignFor(v).at(-1);
   if(e && !['양산 준비','중단'].includes(e.stage)) task(v,'맞춤 개발 · '+e.title+' · '+e.stage,e.due,e.assignee);
-  if(v.reorderDue) task(v,'재주문 연락',v.reorderDue);
+  if(v.reorderDue && !(quickScheduledVisit(v) && v.reorderDue===v.due)) task(v,'재주문 연락',v.reorderDue);
  }
  for(const o of packAllPurchases()) if(!data.packContacts.some(c=>c.orderId===o.id)) task(packVisitById(o.visitId),'납품 확인 · '+o.reference,o.deliveryOn);
  for(const c of packCycles()) if(c.due && !c.visit.reorderDue) task(c.visit,'재주문 예상 · '+c.item.name,c.due);

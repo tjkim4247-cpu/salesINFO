@@ -978,7 +978,7 @@ try {
   assert.deepEqual(readAddress(recovered), sampleAddress);
   const readSites = db => JSON.parse(db.prepare('SELECT deliverySitesJson FROM accounts WHERE id=?').get(secondAccount.id).deliverySitesJson);
   assert.deepEqual(readSites(recovered), deliverySites);
-  const {pack_parts, field_visits, field_samples, field_orders, pack_design_events, pack_reorders, pack_contacts, eco_sample_requests, record_attachments, attachment_chunks, ...v24Tables} = backup.tables;
+  const {pack_parts, field_visits, field_samples, field_orders, pack_design_events, pack_reorders, pack_contacts, eco_sample_requests, record_attachments, attachment_chunks, quick_templates, quick_entries, ...v24Tables} = backup.tables;
   const preAddressTables = { ...v24Tables, accounts: backup.tables.accounts.map(({ postalCode, baseAddress, addressDetail, deliverySitesJson, ...row }) => row) };
   restoreIntoEmptyDatabase(preAddressBackup, { format: 'salesinfo-portable-v23', tables: preAddressTables,
     sha256: createHash('sha256').update(JSON.stringify(preAddressTables)).digest('hex') });

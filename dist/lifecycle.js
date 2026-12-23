@@ -270,11 +270,15 @@ document.addEventListener('change', event => {
 });
 
 function followupTargetTitle(item) {
+  const visit = quickVisitForTask(item.id);
+  if (visit) return customer(visit.accountId)+' · '+visit.purpose;
   return item.targetKind === 'meeting' ? `${shortDate(item.targetId)} 주간 영업회의`
     : workflowTitle(workflowTarget(item.targetKind, item.targetId));
 }
 
 function followupTargetLink(item) {
+  const visit = quickVisitForTask(item.id);
+  if (visit) return recordLink('pack-visit',visit.id,followupTargetTitle(item));
   return recordLink(item.targetKind === 'meeting' ? 'meeting-week' : item.targetKind, item.targetId, followupTargetTitle(item));
 }
 
@@ -338,7 +342,7 @@ function showFollowup(id) {
   const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
   const label = item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
-  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section><div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
+  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section><div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
 }
 
 function finishFollowupEditor(item) {

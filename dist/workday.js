@@ -72,6 +72,13 @@ function workdayFollowup(item) {
 function workdayItems(today) {
   const tasks = data.followups.filter(item => item.status === '대기');
   const intakeByLead = new Map(data.followups.filter(item => item.originKey && item.targetKind === 'lead').map(item => [item.targetId, item]));
+  const quickLeads = new Set();
+  for (const link of data.quickEntries || []) {
+    if (link.targetKind !== 'lead' || !link.followupId || quickLeads.has(link.targetId)) continue;
+    const task = workById(link.followupId);
+    if (task) intakeByLead.set(link.targetId,task);
+    quickLeads.add(link.targetId);
+  }
   const activeLeads = data.leads.filter(item => {
     if (data.fieldVisits.some(v => v.leadId === item.id) || item.dealId || item.status === '전환 완료') return false;
     const intake = intakeByLead.get(item.id);
@@ -282,7 +289,8 @@ async function syncFollowupViews(fromAnotherTab = false) {
   try {
     const result = await api(`/api/followups/sync?revision=${encodeURIComponent(snapshot.followupRevision || '')}`);
     if (snapshot !== data || workspaceLoads || currentRoute() !== route) return;
-    if (result.viewer.id !== snapshot.user.id || result.viewer.role !== snapshot.user.role) {
+    const quickChanged = result.revision.split(':')[3] !== snapshot.followupRevision?.split(':')[3];
+    if (quickChanged || result.viewer.id !== snapshot.user.id || result.viewer.role !== snapshot.user.role) {
       await refreshWorkspace();
       return;
     }

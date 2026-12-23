@@ -25,6 +25,8 @@
   <script src="eco-samples.js" defer></script>
   <script src="pack-lifecycle.js" defer></script>
   <script src="attachments.js" defer></script>
+  <script src="quick-rules.js" defer></script>
+  <script src="quick-entry.js" defer></script>
   <script src="field-sales.js" defer></script>
   <script src="form-guard.js" defer></script>
   <script src="app.js" defer></script>
@@ -139,7 +141,7 @@ SOFTWARE.
           <a href="#activities"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock3"></use></svg>활동</a>
           <a href="#reports"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chart-no-axes-combined"></use></svg>운영 리포트</a>
         </details>
-        <details class="nav-group" data-nav-group="reference" data-admin-only open hidden>
+        <details class="nav-group" data-nav-group="reference" data-team-reference open hidden>
           <summary class="nav-label"><h2>기준정보</h2></summary>
           <a href="#reference-flow" aria-label="기준정보 업무 흐름"><svg class="ui-icon" aria-hidden="true"><use href="#icon-workflow"></use></svg>업무 흐름</a>
           <a href="#catalog-categories"><svg class="ui-icon" aria-hidden="true"><use href="#icon-folder-tree"></use></svg>품목 분류 마스터</a>
@@ -149,6 +151,7 @@ SOFTWARE.
           <a href="#catalog-history"><svg class="ui-icon" aria-hidden="true"><use href="#icon-history"></use></svg>전체 품목 변경 이력</a>
           <a href="#contact-positions"><svg class="ui-icon" aria-hidden="true"><use href="#icon-contact"></use></svg>직책 마스터</a>
           <a href="#contact-duties"><svg class="ui-icon" aria-hidden="true"><use href="#icon-list-todo"></use></svg>담당 업무 마스터</a>
+          <a href="#quick-templates"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clipboard-check"></use></svg>빠른 입력 마스터</a>
           <a href="#quote-email-templates"><svg class="ui-icon" aria-hidden="true"><use href="#icon-mail"></use></svg>견적 이메일 템플릿</a>
           <a href="#inquiry-routing"><svg class="ui-icon" aria-hidden="true"><use href="#icon-shuffle"></use></svg>웹 문의 배정 규칙</a>
         </details>
@@ -175,6 +178,7 @@ SOFTWARE.
           <button type="button" class="icon-button desktop-sidebar-toggle" aria-label="왼쪽 메뉴 접기" title="왼쪽 메뉴 접기" aria-controls="sidebar" aria-expanded="true"><span class="sidebar-toggle-icon" aria-hidden="true"></span></button>
           <div class="breadcrumb"><span id="crumb-group">워크스페이스</span><span aria-hidden="true">/</span><strong id="crumb">영업 현황</strong></div>
           <button class="search-button" data-action="search" aria-label="통합 검색"><span class="magnifier" aria-hidden="true"></span><span>통합 검색</span><kbd>Ctrl K</kbd></button>
+          <button type="button" class="button primary quick-launch" data-action="quick-open" aria-label="빠른 입력" hidden><span aria-hidden="true">＋</span><span>빠른 입력</span></button>
           <a class="button alert-link" href="#alerts" aria-label="응답 기한 알림"><span class="alert-icon" aria-hidden="true"></span><span class="alert-link-label">알림</span><span class="alert-count" id="alert-count" hidden></span></a>
           <button class="icon-button refresh-button" data-action="refresh" title="서버에서 새로고침" aria-label="서버에서 새로고침"><svg class="ui-icon" aria-hidden="true"><use href="#icon-refresh-cw"></use></svg></button>
         </div>

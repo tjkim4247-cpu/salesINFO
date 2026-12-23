@@ -79,8 +79,12 @@ function packAccountActions(client) {
 function packForm(kind, visit, fields, button, extra = '') {
   const fileLabel = {order:'발주서',reorder:'발주서',accept:'수락 메일·확인서',design:'개발 시안·도면'}[kind];
   const upload = fileLabel ? field(fileLabel + ' 첨부 (선택)', '<input type="file" name="evidenceFile" data-form-file accept=".pdf,.png,.jpg,.jpeg,.txt,.xlsx,.docx,.eml"><small>파일 1개 · 최대 5 MB</small>') : '';
+  const synced = visit && ['contact','visit-edit','next','cadence','disposition'].includes(kind)
+    && quickScheduledVisit(visit,true) && (kind!=='cadence' || visit.reorderDue===visit.due);
+  const hint = synced ? `<p class="panel-caption">연결된 후속 업무에도 변경한 일정이 반영됩니다.</p>` +
+    (kind==='disposition' ? '<label class="check-field"><input type="checkbox" name="completeQuick" value="yes">상담 종료 시 연결된 후속 업무도 완료 처리</label>' : '') : '';
   return `<form data-pack-form="${kind}" data-id="${escapeHtml(visit?.id || '')}" data-version="${visit?.version || 0}" ${extra}>
-    ${fields}${upload}<p class="form-error" role="alert"></p><div class="form-end">${action('close', '닫기')}
+    ${fields}${hint}${upload}<p class="form-error" role="alert"></p><div class="form-end">${action('close', '닫기')}
     <button class="button primary" type="submit">${button}</button></div></form>`;
 }
 function packVisitEditor(accountId = '', startSamples = false) {
@@ -224,7 +228,7 @@ function showPackVisit(id) {
   const orderView = order ? `<section class="section-stack"><h3>초도 발주 · ${krw(order.total)}</h3>
     ${facts([['발주일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference]])}
     ${quoteItemsTable(order)}<p>공급가 ${krw(order.net)} · 세액 ${krw(order.tax)}</p></section>` : '';
-  openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${packFlowHeader(visit)}
+  openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${quickLink('visit',visit)}${packFlowHeader(visit)}
     <section class="pack-visit-facts" aria-label="상담 정보">
     ${facts([['상담 내용', visit.needs], ['상담 시 정한 행동', visit.nextAction], ['다음 연락일', visit.due || '미정'], ['영업 담당', ownerName(visit.owner)], ['상담 채널', visit.channel], ['고객 연락처', visit.contactPhone || '미등록']])}</section>
     ${ecoDetail(visit,eco)}<div class="pack-tools">${sampling && eco?.status!=='접수' ? action('pack-samples', '샘플 전달 기록', 'primary', id) + action('pack-next', '다음 행동 수정', '', id) : ''}
@@ -328,7 +332,8 @@ function packWorkItems() {
     const ordered=Boolean(packOrderFor(v.id));
     if (ordered && !eco) return [];
     const quote = data.quotes.find(q => q.id === v.quoteId);
-    if (!samples.length && !quote) return [task(v.nextAction, v.due)];
+    const scheduled = quickScheduledVisit(v);
+    if (!samples.length && !quote) return scheduled ? [] : [task(v.nextAction, v.due)];
     const tasks = [];
     for (const s of samples) {
       const label = s.spec.name;
@@ -342,7 +347,7 @@ function packWorkItems() {
     if (quote?.status==='승인' && !ordered) {
       const next=packNextStep(v);
       tasks.push({...task(next.title,next.due),stage:quote.acceptedOn ? packAcceptanceStage : ''});
-    } else if (!ordered && (!tasks.length || v.due && v.channel !== '웹 신청' && !eco)) {
+    } else if (!ordered && (!scheduled || quote) && (!tasks.length || v.due && v.channel !== '웹 신청' && !eco)) {
       const next=eco && samples.some(s=>s.status==='채택')?'채택 조합 견적 작성':v.nextAction;
       if (quote?.status !== '승인 대기') tasks.push(task(quote ? quoteNextStep(quote).title : next, v.due));
     }
@@ -425,7 +430,7 @@ function handlePackClick(cmd, id, control) {
         break;
       }
     case 'pack-next':
-      openDialog('다음 행동 수정', visit.purpose, packForm('next', visit, `<div class="form-grid">${field('다음 행동', input('nextAction', visit.nextAction, 'required maxlength="140"'))}${field('기한', input('due', visit.due, 'type="date" required'))}</div>`, '저장'));
+      openDialog('다음 행동 수정', visit.purpose, packForm('next', visit, `<div class="form-grid">${field('다음 행동', input('nextAction', visit.nextAction, quickActionAttrs(visit)))}${field('기한', input('due', visit.due, 'type="date" required'))}</div>`, '저장'));
       break;
   }
   return true;

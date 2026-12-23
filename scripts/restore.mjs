@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ecoBackupTables, packLifecycleBackupTables, fieldBackupTables, addressBackupTables, archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
+import { deliveryBackupTables, ecoBackupTables, packLifecycleBackupTables, fieldBackupTables, addressBackupTables, archiveBackupTables, backupFormat, backupTables, catalogBackupTables, catalogClassificationBackupTables, catalogHistoryBackupTables, contactTextBackupTables, followupHistoryBackupTables, legacyBackupTables, meetingArchiveActionsBackupTables, meetingBackupTables, meetingRecordsBackupTables, positionBackupTables, quoteDeliveryBackupTables, quoteRecipientBackupTables, quoteTemplateBackupTables, sharedQuoteTemplateBackupTables, signupBackupTables, staffBackupTables } from '../worker/admin.mjs';
 import { openLocalSqlite } from './local-db.mjs';
 
 function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
-    ['salesinfo-portable-v28', backupTables],
+    ['salesinfo-portable-v29', deliveryBackupTables],
+    ['salesinfo-portable-v28', deliveryBackupTables],
     ['salesinfo-portable-v27',ecoBackupTables],
     ['salesinfo-portable-v26',packLifecycleBackupTables],
     ['salesinfo-portable-v25', fieldBackupTables],
@@ -98,10 +99,17 @@ export function restoreIntoEmptyDatabase(database, backup) {
   const counts = {};
   database.exec('BEGIN IMMEDIATE');
   try {
+    // Only the unedited defaults from migration 0037 may be present before recovery.
     for (const table of backupTables) {
+      if (table === 'quick_templates' && !database.prepare("SELECT 1 FROM quick_templates WHERE historyJson<>'[]' OR version<>1").get()) continue;
       if (database.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) throw new Error('복구 대상은 비어 있어야 합니다.');
     }
+    if (version >= 30) database.exec('DELETE FROM quick_templates');
     for (const table of backupTables) {
+      if (version < 30 && table === 'quick_templates') {
+        counts[table] = database.prepare('SELECT COUNT(*) AS count FROM quick_templates').get().count;
+        continue;
+      }
       const columns = database.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
       const quoted = columns.map(name => `"${name}"`).join(', ');
       const insert = database.prepare(`INSERT INTO ${table} (${quoted}) VALUES (${columns.map(() => '?').join(', ')})`);

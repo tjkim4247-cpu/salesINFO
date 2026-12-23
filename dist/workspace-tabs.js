@@ -20,6 +20,7 @@ let suppressWorkspaceMenuClick = false;
 
 function canOpenWorkspaceMenu(route, user) {
   return typeof route === 'string' && Object.hasOwn(views, route)
+    && (route !== 'quick-templates' || ['admin','manager'].includes(user.role))
     && (!workspaceAdminMenus.has(route) || user.role === 'admin');
 }
 

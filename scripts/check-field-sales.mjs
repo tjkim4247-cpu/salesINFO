@@ -320,7 +320,7 @@ try {
 
 const v25=await request('/api/admin/backup',null,200,'owner');
 for(const row of v25.tables.quotes) delete row.acceptedOn;
-for(const key of ['attachment_chunks','record_attachments','eco_sample_requests','pack_contacts','pack_reorders','pack_design_events']) delete v25.tables[key];
+for(const key of ['quick_entries','quick_templates','attachment_chunks','record_attachments','eco_sample_requests','pack_contacts','pack_reorders','pack_design_events']) delete v25.tables[key];
 for(const row of v25.tables.leads) for(const k of ['phone','application','modelInterest','monthlyQty','launchOn']) delete row[k];
 for(const row of v25.tables.field_visits) for(const k of ['modelInterest','monthlyQty','launchOn','reorderDue','disposition','dispositionNote']) delete row[k];
 for(const row of v25.tables.tickets) for(const k of ['fieldOrderId','fieldItemCode','issueKind']) delete row[k];
@@ -406,7 +406,7 @@ assert.equal(cycles.find(c=>c.accountId==='a').interval,7);
 assert.equal(cycles.find(c=>c.accountId==='a').due,'2026-01-23');
 assert.equal(cycles.find(c=>c.accountId==='b').due,'');
 const backup26=await request('/api/admin/backup',null,200,'owner');
-for (const key of ['eco_sample_requests','record_attachments','attachment_chunks']) delete backup26.tables[key];
+for (const key of ['quick_entries','quick_templates','eco_sample_requests','record_attachments','attachment_chunks']) delete backup26.tables[key];
 for (const row of backup26.tables.quotes) delete row.acceptedOn;
 backup26.format='salesinfo-portable-v26';
 backup26.sha256=createHash('sha256').update(JSON.stringify(backup26.tables)).digest('hex');
@@ -462,9 +462,23 @@ await ecoAction(intakeVisit.id,'unavailable',{sampleId:reviewed.decisions[1].sam
 await ecoAction(intakeVisit.id,'eco-ship',{shippedOn:today,tracking:'TEST-01'});
 await ecoAction(intakeVisit.id,'eco-ship',{shippedOn:today,tracking:'TEST-01'},409);
 await ecoAction(intakeVisit.id,'deliver',deliverSample);
+const quickEco = async (seq,templateId,taskId='') => {
+  const state = await snapshot();
+  const template = state.quickTemplates.find(t=>t.id===templateId);
+  return request('/api/quick-entries',{kind:'visit',targetId:intakeVisit.id,requestId:'E-'+seq.repeat(32),
+    version:state.fieldVisits.find(v=>v.id===intakeVisit.id).version,channel:'전화 상담',
+    templateId,templateVersion:template.version,sampleId:deliveredId,note:template.name,
+    schedule:true,title:template.nextAction,due,confirmChange:true,taskId,
+    taskVersion:state.followups.find(t=>t.id===taskId)?.version},200,'owner');
+};
+const testCall = await quickEco('A','testing');
+assert.equal((await snapshot()).fieldSamples.find(s=>s.id===deliveredId).status,'평가 대기');
 await ecoAction(intakeVisit.id,'evaluate',{sampleId:deliveredId,status:'채택',feedback:'포장 테스트 완료',reviewOn:due});
 await ecoAction(intakeVisit.id,'quote',{...customQuote,lines:[{sampleId:deliveredId,boxes:1,unitPrice:151}]});
 const adoptedQuote=(await snapshot()).fieldVisits.find(v=>v.id===intakeVisit.id).quoteId;
+const quoteBeforeCall = (await snapshot()).quotes.find(q=>q.id===adoptedQuote);
+assert.equal((await quickEco('B','price',testCall.followupId)).followupId,testCall.followupId);
+assert.deepEqual((await snapshot()).quotes.find(q=>q.id===adoptedQuote),quoteBeforeCall);
 for (const action of ['submit','approve']) {
   const {version}=(await snapshot()).quotes.find(q=>q.id===adoptedQuote);
   await request('/api/quotes',{action,id:adoptedQuote,version,values:{}},200,'owner');
@@ -474,6 +488,13 @@ await ecoAction(intakeVisit.id,'order',{...orderForm,quoteId:adoptedQuote,refere
 const firstOrder=(await snapshot()).fieldOrders.find(o=>o.visitId===intakeVisit.id);
 assert.equal(firstOrder.quoteId,adoptedQuote);
 assert.equal(firstOrder.items[0].sampleId,deliveredId);
+assert.equal((await quickEco('C','repeat',testCall.followupId)).followupId,testCall.followupId);
+await ecoAction(intakeVisit.id,'cadence',{reorderDue:today});
+const afterCall=await snapshot();
+assert.deepEqual(afterCall.fieldOrders.find(o=>o.visitId===intakeVisit.id),firstOrder);
+assert.equal(afterCall.followups.find(f=>f.id===testCall.followupId).due,today);
+assert.equal(afterCall.fieldVisits.find(v=>v.id===intakeVisit.id).due,today);
+assert.equal(afterCall.quickEntries.filter(q=>q.followupId===testCall.followupId).length,3);
 await ecoAction(intakeVisit.id,'eco-notify',{});
 await ecoAction(intakeVisit.id,'eco-notify',{},409);
 const second=await fromBoard({...ecoPayload,ecoSample:{...ecoPayload.ecoSample,articleNo:'12346',requested:['제한 품목']}},201);
@@ -500,3 +521,100 @@ try {
 console.log('에코두레 게시글 중복·댓글 제외, 품목 검토·제외·5종, 출고→수령→채택 견적→승인→초도 발주, 전화 예약 및 복구 통과');
 }
 console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할별 승인, 초도 발주, 웹 신청 중복 방지, 백업 복구 통과');
+
+// A quick contact, the activity snapshot and its appointment are one transaction.
+{
+  const masterPath = '/api/quick-templates';
+  const quickPath = '/api/quick-entries';
+  const template = {name:'검증 뚜껑',stage:'샘플 평가 대기',channel:'현장 방문',part:'뚜껑',
+    sortOrder:1,body:'{담당자}에게서 {품목명} 변경 요청을 받음.',nextAction:'높은 뚜껑 확인',days:'3',guide:'샘플 평가',active:1};
+  await request(masterPath,template,403);
+  const created = await request(masterPath,template,200,'owner');
+  await request(masterPath,template,409,'owner');
+  const originVisit = await request(path,{...visit,requestId:'V-'+'B'.repeat(32),due});
+  const visitId = originVisit.id;
+  const current = async () => (await snapshot()).fieldVisits.find(v=>v.id===visitId);
+  await request(path,{action:'samples',id:visitId,version:(await current()).version,...delivery});
+  const parts = (await snapshot()).fieldSamples.filter(s=>s.visitId===visitId);
+  const selected = parts.find(s=>s.itemId===lid.itemId);
+  const log = {requestId:'E-'+'1'.repeat(32),kind:'visit',targetId:visitId,version:(await current()).version,
+    channel:'현장 방문',note:'평뚜껑 대신 높은 뚜껑을 요청함.',templateId:created.id,templateVersion:1,
+    sampleId:selected.id,schedule:true,title:template.nextAction,due:today,taskId:'',confirmChange:true};
+  await request(quickPath,{...log,confirmChange:false},422);
+  await request(quickPath,{...log,channel:'전화 상담'},409);
+  await request(quickPath,{...log,sampleId:parts.find(s=>s.itemId===body.itemId).id},422);
+  assert.ok(!(await snapshot()).quickEntries.some(e=>e.targetId===visitId));
+  const [first,repeated] = await Promise.all([request(quickPath,log),request(quickPath,log)]);
+  assert.equal(first.followupId,repeated.followupId);
+  await request(quickPath,{...log,note:'다른 기록'},409);
+  const after = await snapshot();
+  assert.equal(after.packContacts.filter(c=>c.visitId===visitId).length,1);
+  assert.equal(after.activities.find(a=>a.id===first.id).text,log.note);
+  assert.equal(after.quickEntries[0].sampleId,selected.id);
+  assert.equal(after.fieldSamples.find(s=>s.id===selected.id).status,'평가 대기');
+  const task = after.followups.find(f=>f.id===first.followupId);
+  assert.equal(task.title,log.title);
+  const next = {...log,requestId:'E-'+'2'.repeat(32),version:(await current()).version,taskId:task.id,taskVersion:task.version,due};
+  await request(quickPath,{...next,taskVersion:0},409);
+  const updated = await request(quickPath,next);
+  assert.equal(updated.followupId,task.id);
+  assert.equal((await current()).due,due);
+  await request('/api/followups',{id:task.id,version:task.version+1,action:'reschedule',values:{due:today}});
+  assert.equal((await current()).due,today);
+  await request(masterPath,{...template,id:created.id,version:1,name:'비활성 항목',active:0},200,'owner');
+  assert.ok(!(await snapshot()).quickTemplates.some(t=>t.id===created.id));
+  const history = await request(masterPath+'?id='+created.id,null,200,'owner');
+  assert.deepEqual(history.history.map(item=>item.name),['비활성 항목',template.name]);
+  await request(quickPath,{...next,requestId:'E-'+'3'.repeat(32),version:(await current()).version},409);
+  await request(quickPath,{kind:'visit',targetId:visitId,requestId:'E-'+'4'.repeat(32),version:(await current()).version,
+    note:'고객 참고 사항',channel:'메모',schedule:false});
+  assert.equal((await current()).due,today);
+  const linkedTask = async () => (await snapshot()).followups.find(f=>f.id===task.id);
+  const editVisit = async (action,fields) => request(path,{id:visitId,version:(await current()).version,action,...fields});
+  await editVisit('contact',{channel:'전화 상담',occurredOn:today,note:'추가 통화',nextAction:'고객 회신 확인',due});
+  assert.equal((await linkedTask()).title,'고객 회신 확인');
+  assert.equal((await linkedTask()).due,due);
+  const beforeRename = (await snapshot()).followupRevision;
+  await editVisit('next',{nextAction:'추가 회신 확인',due});
+  assert.equal((await linkedTask()).title,'추가 회신 확인');
+  assert.notEqual((await snapshot()).followupRevision,beforeRename);
+  await editVisit('disposition',{disposition:'보류',dispositionNote:'확인 대기',due:today});
+  assert.equal((await linkedTask()).due,today);
+  await editVisit('disposition',{disposition:'진행',dispositionNote:'상담 재개',due});
+  assert.equal((await linkedTask()).due,due);
+  await editVisit('disposition',{disposition:'종료',dispositionNote:'고객 확인',completeQuick:'yes'});
+  assert.equal((await linkedTask()).status,'완료');
+  await editVisit('disposition',{disposition:'진행',dispositionNote:'고객 재문의',due});
+  const reopened = await request(quickPath,{kind:'visit',targetId:visitId,requestId:'E-'+'7'.repeat(32),
+    version:(await current()).version,channel:'전화 상담',note:'재문의',schedule:true,title:'새 연락',due,taskId:''});
+  assert.notEqual(reopened.followupId,task.id);
+  await request('/api/followups',{id:task.id,version:(await linkedTask()).version,action:'reopen',values:{}},409);
+  const leadReceipt = await request('/api/web-inquiries',{...inquiry,submissionId:'quick-web-inquiry-001'},201);
+  const workspace = await snapshot();
+  const firstCall = workspace.followups.find(f=>f.targetId===leadReceipt.id);
+  const attempt = {kind:'lead',targetId:leadReceipt.id,requestId:'E-'+'5'.repeat(32),
+    version:workspace.leads.find(l=>l.id===leadReceipt.id).version,channel:'전화 상담',note:'통화 중',
+    schedule:true,taskId:firstCall.id,taskVersion:firstCall.version,title:'다시 전화',due,confirmChange:true};
+  await request(quickPath,attempt,403);
+  assert.equal((await request(quickPath,attempt,200,'owner')).followupId,firstCall.id);
+  const final = await snapshot();
+  assert.equal(final.followups.filter(f=>f.targetId===leadReceipt.id).length,1);
+  const quickLead = final.leads.find(l=>l.id===leadReceipt.id);
+  assert.equal(quickLead.followUp,due);
+  await request('/api/followups',{id:firstCall.id,version:firstCall.version+1,action:'complete',values:{}},200,'owner');
+  const laterCall = await request(quickPath,{...attempt,requestId:'E-'+'6'.repeat(32),taskId:'',
+    version:quickLead.version,title:'추가 확인'},200,'owner');
+  assert.notEqual(laterCall.followupId,firstCall.id);
+  await request('/api/followups',{id:firstCall.id,version:firstCall.version+2,action:'reopen',values:{}},409,'owner');
+  await request('/api/followups',{id:laterCall.followupId,version:1,action:'reschedule',values:{due:today}},200,'owner');
+  assert.equal((await snapshot()).leads.find(l=>l.id===quickLead.id).followUp,today);
+  const recovered = openLocalSqlite();
+  try {
+    restoreIntoEmptyDatabase(recovered,await request('/api/admin/backup',null,200,'owner'));
+    const entry = recovered.prepare('SELECT * FROM quick_entries WHERE id=?').get(first.id);
+    assert.equal(entry.templateName,template.name);
+    assert.equal(entry.followupId,task.id);
+    assert.equal(entry.sampleId,selected.id);
+  } finally { recovered.close(); }
+  console.log('빠른 입력 마스터 권한·변경 이력, 상담·샘플 연결, 재전송, 기한 동기화, 웹 첫 연락 재사용 및 복구 통과');
+}

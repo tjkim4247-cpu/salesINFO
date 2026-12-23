@@ -29,8 +29,8 @@ async function startPackLeadVisit(db,user,values,retry = true) {
   const writes = [];
   if (!client) writes.push(insert(db,'accounts',{id:accountId,name:lead.company,nameKey,industry:'',contact:lead.name,email:lead.email,contactPhone:visit.contactPhone,owner:lead.owner,createdAt:stamp}));
   else if (keyFor(client.email || client.contact) !== keyFor(lead.email || lead.name)) writes.push(statement(db,'INSERT OR IGNORE INTO contacts(accountId,contactKey,name,email,phone) VALUES (?,?,?,?,?)',[accountId,keyFor(lead.email || lead.name),lead.name,lead.email,visit.contactPhone]));
-  const contactWhere = "targetId=? AND originKey=? AND status='대기'";
-  const contactArgs = [lead.id,'intake:'+lead.id];
+  const contactWhere = "targetKind='lead' AND targetId=? AND originKey IS NOT NULL AND status='대기'";
+  const contactArgs = [lead.id];
   writes.push(statement(db,"UPDATE leads SET accountId=?,status='검토 완료',version=CASE WHEN version=? AND dealId IS NULL THEN version+1 END WHERE id=?",[accountId,lead.version,lead.id]),
     insert(db,'field_visits',visit),statement(db,'UPDATE activities SET accountId=? WHERE recordId=?',[accountId,lead.id]),
     statement(db,"UPDATE followups SET accountId=? WHERE targetKind='lead' AND targetId=?",[accountId,lead.id]),
@@ -135,6 +135,7 @@ async function packLifecycleChange(db,user,visit,values) {
     writes.push(insert(db,'pack_contacts',{id:idFor('VC'),visitId:visit.id,actor:user.id,occurredOn,note,orderId,nextAction,due,
       channel:delivered?'납품 확인':choice(values,'channel','접촉 경로',['현장 방문','전화 상담','이메일']),createdAt:time()}));
     if (!delivered) {
+      writes.push(...await syncQuickVisit(db,user,visit,{nextAction,due}));
       writes.push(statement(db,'UPDATE field_visits SET nextAction=?,due=? WHERE id=?',[nextAction,due,visit.id]));
       if (await statement(db,'SELECT id FROM field_orders WHERE visitId=?',[visit.id]).first()) writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[due,visit.id]));
     }
@@ -144,6 +145,7 @@ async function packLifecycleChange(db,user,visit,values) {
     const fields={owner,...packDemand(values),purpose:field(values,'purpose','상담 용도',80,true),contact:field(values,'contact','고객 담당자',65,true),
       contactPhone:field(values,'contactPhone','연락처',60),needs:field(values,'needs','고객 요구',1000),
       nextAction:field(values,'nextAction','다음 행동',140,true),due:calendarDate(values,'due','다음 연락일',visit.disposition==='보류')};
+    writes.push(...await syncQuickVisit(db,user,visit,fields));
     writes.push(statement(db,'UPDATE field_visits SET '+Object.keys(fields).map(k=>k+'=?').join(',')+' WHERE id=?',[...Object.values(fields),visit.id]));
     if (owner!==visit.owner) {
       if (visit.leadId && !visit.dealId) writes.push(statement(db,'UPDATE leads SET owner=?,version=version+1 WHERE id=?',[owner,visit.leadId]));
@@ -157,6 +159,8 @@ async function packLifecycleChange(db,user,visit,values) {
     const status=choice(values,'disposition','상담 상태',['진행','보류','종료']);
     const note=field(values,'dispositionNote','변경 사유',500,true);
     const due=calendarDate(values,'due','재연락일',status==='보류');
+    if (status!=='종료') writes.push(...await syncQuickVisit(db,user,visit,{due}));
+    else if (values.completeQuick==='yes') writes.push(...await syncQuickVisit(db,user,visit,{complete:true}));
     writes.push(statement(db,'UPDATE field_visits SET disposition=?,dispositionNote=?,due=? WHERE id=?',[status,note,due,visit.id]));
     if (visit.dealId) writes.push(statement(db,"UPDATE deals SET stage=?,closedAt=?,outcome=?,version=version+1 WHERE id=?",[status==='종료'?'실주':'제안',status==='종료'?time():null,note,visit.dealId]));
     writes.push(logEntry(db,user,{id:visit.accountId,accountId:visit.accountId},'account','상담 '+status,note,time()));
@@ -166,7 +170,9 @@ async function packLifecycleChange(db,user,visit,values) {
     if (values.action==='reorder') writes.push(...await reorderWrites(db,user,visit,values));
     if (values.action==='cadence') {
       if (!await statement(db,'SELECT id FROM field_orders WHERE visitId=?',[visit.id]).first()) fail(409,'초도 발주가 필요합니다.');
-      writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[calendarDate(values,'reorderDue','다음 연락일'),visit.id]));
+      const due=calendarDate(values,'reorderDue','다음 연락일');
+      if (due && visit.reorderDue===visit.due) writes.push(...await syncQuickVisit(db,user,visit,{due,cadence:true}));
+      writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[due,visit.id]));
     }
   }
   await db.batch(writes);
