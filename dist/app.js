@@ -255,12 +255,19 @@ function uiIcon(name) {
   return `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
 }
 
-function metric(label, value, note, icon, hero = false, attention = false) {
-  const parts = value.split(' ').map(part => {
+function metricValue(value) {
+  return value.split(' ').map(part => {
     const match = part.match(/^([\d,.]+)(억원|만원|억|원|건|%)$/);
     return match ? `<span class="overview-amount-part">${match[1]}<span class="value-unit">${match[2]}</span></span>` : escapeHtml(part);
-  });
-  return `<article class="metric${hero ? ' hero-metric' : ''}"><span class="metric-label"><span class="metric-icon">${uiIcon(icon)}</span>${label}</span><strong class="metric-value">${parts.join(' ')}</strong><span class="metric-note${attention ? ' attention-note' : ''}">${note}</span></article>`;
+  }).join(' ');
+}
+
+function metric(label, value, note, icon, hero = false) {
+  return `<article class="metric${hero ? ' hero-metric' : ''}"><span class="metric-label"><span class="metric-icon">${uiIcon(icon)}</span>${label}</span><strong class="metric-value">${metricValue(value)}</strong><span class="metric-note">${note}</span></article>`;
+}
+
+function overviewMetric(label, value, note, attention = false) {
+  return `<div><dt>${label}</dt><dd class="overview-metric-value">${metricValue(value)}</dd><dd class="overview-metric-note${attention ? ' attention-note' : ''}">${escapeHtml(note)}</dd></div>`;
 }
 
 function table(columns, rows, empty = '표시할 기록이 없습니다.', numericColumns = []) {
@@ -441,8 +448,6 @@ function overview() {
   const month = reportingMonth || day().slice(0, 7);
   const monthLabel = `${month.slice(0, 4)}년 ${Number(month.slice(5))}월`;
   const won = all.filter(deal => deal.stage === '수주' && deal.closedAt?.startsWith(month));
-  const top = heading('영업 현황', '진행 중인 거래와 응대가 필요한 고객을 확인하세요.',
-    `${select('overview', owners(), owner, 'data-filter aria-label="담당자 범위"', '전체 담당자')}<input class="select month-input" type="month" name="reportingMonth" value="${month}" data-month aria-label="수주액 집계 월"><a class="button" href="#workday">오늘 할 일</a>${action('new-lead', '+ 리드 등록', 'primary')}`, `${shortDate(day())} · 한국 시간`);
   const chart = totals.map(stage => `<li class="chart-row ${toneByStatus.get(stage.name)}">
     <span class="chart-stage">${stage.name} <small class="chart-count">${number.format(stage.count)}건</small></span>
     <strong class="chart-amount">${overviewAmount(stage.amount)}</strong>
@@ -451,14 +456,25 @@ function overview() {
   const dueDeals = deals.toSorted((a, b) => a.close.localeCompare(b.close)).slice(0, 5);
   const gettingStarted = !data.leads.length && !data.accounts.length && !data.deals.length && !data.tickets.length
     ? `<section class="panel empty-start"><h2>첫 고객 기록을 시작하세요</h2><p>신규 문의는 리드로 등록하고, 기존 거래처는 고객사에서 추가할 수 있습니다.</p>${action('new-lead', '리드 등록', 'primary')} ${action('new-account', '고객사 등록')}</section>` : '';
-  return `<section class="overview-hero" aria-label="영업 현황 및 필터">${top}<span class="hero-brand-detail" aria-hidden="true"></span></section>
-    ${gettingStarted}
-    <section class="metrics overview-metrics" aria-label="영업 및 지원 요약">
-      ${metric('진행 중 파이프라인', money(total(deals)), `열린 거래 ${number.format(deals.length)}건 합계`, 'chart-no-axes-combined', true)}
-      ${metric('월간 수주액', money(total(won)), `${monthLabel} 수주 ${number.format(won.length)}건`, 'wallet')}
-      ${metric('신규 리드', `${number.format(leads.length)}건`, '첫 연락을 기다리는 고객', 'user-round-plus')}
-      ${metric('미해결 티켓', `${number.format(tickets.length)}건`, `긴급 ${number.format(urgentCount)}건`, 'ticket', false, urgentCount > 0)}
+  return `<section class="overview-summary" aria-labelledby="overview-title">
+      <header class="overview-summary-header">
+        <div class="overview-title"><h1 id="overview-title">영업 현황</h1><span>${shortDate(day())} · 한국 시간</span></div>
+        <div class="overview-controls">
+          <div class="overview-filters">
+            ${select('overview', owners(), owner, 'data-filter aria-label="담당자 범위"', '전체 담당자')}
+            <input class="select month-input" type="month" name="reportingMonth" value="${escapeHtml(month)}" data-month aria-label="수주액 집계 월">
+          </div>
+          <div class="overview-actions"><a class="button" href="#workday">오늘 할 일</a>${action('new-lead', '+ 리드 등록', 'primary')}</div>
+        </div>
+      </header>
+      <dl class="overview-metrics" aria-label="영업 및 지원 요약">
+        ${overviewMetric('진행 중 파이프라인', money(total(deals)), `열린 거래 ${number.format(deals.length)}건 합계`)}
+        ${overviewMetric('월간 수주액', money(total(won)), `${monthLabel} 수주 ${number.format(won.length)}건`)}
+        ${overviewMetric('신규 리드', `${number.format(leads.length)}건`, '첫 연락 대기 고객')}
+        ${overviewMetric('미해결 티켓', `${number.format(tickets.length)}건`, `긴급 ${number.format(urgentCount)}건`, urgentCount > 0)}
+      </dl>
     </section>
+    ${gettingStarted}
     <div class="dashboard-grid">
       <section class="panel">
         ${panelHead('단계별 파이프라인', '진행 중 거래 · 예상 계약 금액', '<a class="button text" href="#pipeline">보드 보기</a>')}
@@ -611,7 +627,7 @@ function render() {
   rememberForms(main);
   restoreFollowupHistories(main, histories);
   if (renderedRoute !== route) {
-    main.querySelector('.overview-hero, .page-heading')?.classList.add('view-enter');
+    main.querySelector('.overview-summary, .page-heading')?.classList.add('view-enter');
     if (route === 'overview') main.querySelector('.chart')?.classList.add('chart-enter');
     renderedRoute = route;
   }
