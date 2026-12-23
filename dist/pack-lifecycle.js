@@ -21,7 +21,7 @@ function packOrdersPage() {
     const next = packOrderNextStep(order);
     const delivered = data.packContacts.some(item => item.orderId === order.id);
     return [badge(delivered ? '납품 완료' : '납품 대기'), order.orderedOn, recordLink('pack-visit', visit.id, `${customer(visit.accountId)} · ${visit.purpose}`),
-      order.quoteId ? '초도 발주' : '재주문', order.items.map(item => `${escapeHtml(item.name)} ${number.format(item.quantity)}개`).join('<br>'),
+      badge(order.quoteId ? '초도 발주' : '재주문'), order.items.map(item => `${escapeHtml(item.name)} ${number.format(item.quantity)}개`).join('<br>'),
       krw(order.total), order.deliveryOn, nextStepCell(next, 'order', order.id, next.due !== order.deliveryOn), recordLink('pack-purchase', order.id, order.reference)];
   });
   return heading(routes['pack-orders'], '고객이 확정한 주문 수량과 납품 일정을 확인하고, 직전 발주 조건으로 재주문을 기록하세요.',
@@ -108,7 +108,7 @@ function showPackPurchase(id) {
     ['실제 납품일', delivery?.occurredOn || '납품 미확인'], ['다음 업무', packOrderNextStep(order).title]];
   if (delivery) details.push(['수령 확인 근거', delivery.note]);
   openDialog(order.quoteId ? '초도 발주 상세' : '재주문 상세', `${customer(visit.accountId)} · ${visit.purpose}`,
-    `<div class="pack-tools">${source}${recordLink('pack-visit', visit.id, '상담·샘플 이력')}${dealId ? recordLink('deal', dealId, '수주 거래 보기') : ''}</div>
+    `<div class="pack-tools">${badge(delivery ? '납품 완료' : '납품 대기')}${source}${recordLink('pack-visit', visit.id, '상담·샘플 이력')}${dealId ? recordLink('deal', dealId, '수주 거래 보기') : ''}</div>
     ${facts(details)}<section class="section-stack"><h3 class="subhead">실제 발주 품목</h3>${quoteItemsTable(order)}
     ${facts([['공급가액', krw(order.net)], ['부가세', krw(order.tax)], ['발주 총액', krw(order.total)]])}</section>
     ${packPurchaseTools(visit, order, delivery)}${reorder}`);
@@ -195,7 +195,7 @@ function packVisitExtras(v) {
  ${contacts.length?`<section class="section-stack"><h3>후속 상담·납품 이력</h3>${contacts.map(c=>`<article class="pack-sample"><strong>${c.occurredOn} · ${escapeHtml(c.channel)}</strong><p>${escapeHtml(c.note)}</p><small>${escapeHtml([ownerName(c.actor),c.nextAction,c.due].filter(Boolean).join(' · '))}</small></article>`).join('')}</section>`:''}
  ${(events.length||designAllowed)?`<section class="section-stack"><h3>맞춤 용기 개발</h3>${designs}${designAllowed?action('pack-design',events.length?'개발 단계 기록':'맞춤 개발 요청','',v.id):''}</section>`:''}
  ${orders.length?`<section class="section-stack"><h3>재주문 · ${orders.length-1}건</h3>
- ${orders.map((o,i)=>`<article class="pack-sample"><header><strong>${i?'재주문 '+i+'차':'초도 발주'} · ${o.orderedOn}</strong>${krw(o.total)}</header>
+ ${orders.map((o,i)=>`<article class="pack-sample"><header><strong>${badge(i ? '재주문' : '초도 발주')}${i ? ' '+i+'차' : ''} · ${o.orderedOn}</strong>${krw(o.total)}</header>
  <p>${recordLink('pack-purchase',o.id,o.reference)} · 납품 요청 ${o.deliveryOn}</p>${i?quoteItemsTable(o):''}
  ${packPurchaseTools(v,o,contacts.find(c=>c.orderId===o.id))}</article>`).join('')}
  <p>다음 재주문 연락일 · ${v.reorderDue||'품목별 구매 주기 기준'}</p>${editable?action('pack-reorder','직전 발주로 재주문','primary',v.id)+action('pack-cadence','재연락일 설정','',v.id):''}</section>`:''}`;

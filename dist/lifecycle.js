@@ -90,12 +90,6 @@ function contractLabel(item, today = day()) {
   return item.renewalOn && item.renewalOn <= today ? renewalReview : '유효';
 }
 
-function workflowBadge(label) {
-  const tone = ['오늘', '갱신 검토'].includes(label) ? 'amber' : ['만료', '기한 경과'].includes(label) ? 'red'
-    : ['완료', '유효'].includes(label) ? 'success' : ['작성 중', '시작 예정'].includes(label) ? 'blue' : '';
-  return `<span class="badge ${tone}">${escapeHtml(label)}</span>`;
-}
-
 function followupHistory(task) {
   const id = escapeHtml(task.id);
   const filterControl = `data-followup-history-filter="${id}"`;
@@ -222,14 +216,15 @@ function renderFollowupHistory(section, events) {
     output.textContent = '선택한 조건에 해당하는 변경 이력이 없습니다.';
     return;
   }
+  const historyValue = (field, value) => field === 'status' ? badge(value) : escapeHtml(field === 'due' ? fullDate(value) : value);
   const items = entries.map(({ actorName, changedAt, changes }) => {
     const date = `${fullDate(changedAt.slice(0, 10))} ${changedAt.slice(11)}`;
     return `<li>
       <div class="followup-history-meta"><strong>${escapeHtml(actorName)}</strong>
         <time datetime="${escapeHtml(changedAt)}+09:00">${escapeHtml(date)}</time></div>
       <dl>${changes.map(({ field, label, before, after }) => `<div><dt>${label}</dt>
-        <dd><span><small>이전</small> ${escapeHtml(field === 'due' ? fullDate(before) : before)}</span>
-        <span aria-hidden="true">→</span><strong><small>이후</small> ${escapeHtml(field === 'due' ? fullDate(after) : after)}</strong></dd></div>`).join('')}</dl>
+        <dd><span><small>이전</small> ${historyValue(field, before)}</span>
+        <span aria-hidden="true">→</span><strong><small>이후</small> ${historyValue(field, after)}</strong></dd></div>`).join('')}</dl>
     </li>`;
   });
   output.innerHTML = `<div class="followup-history-toolbar">
@@ -289,7 +284,7 @@ function followupsContent() {
   const tasks = matchingFollowups(owner, status, today);
   const columns = ['업무명', '연결 기록', '담당자', '기한', '상태'];
   const rows = tasks.map(item => [recordLink('followup', item.id, item.title),
-    followupTargetLink(item), escapeHtml(ownerName(item.owner)), titleDate(item.due), workflowBadge(taskLabel(item, today))]);
+    followupTargetLink(item), escapeHtml(ownerName(item.owner)), titleDate(item.due), badge(taskLabel(item, today))]);
   return `<div class="view-top"><span class="muted">후속 업무 ${number.format(tasks.length)}건</span><div class="filters">
     ${lifecycleListOwner('workOwner', owner, '업무 담당자')}
     ${select('workFilter', lifecycleListSettings.followups.statuses, status, 'data-lifecycle-list-filter="status" aria-label="업무 상태"', '취소 제외 전체')}
@@ -304,7 +299,7 @@ function followupsPage() {
 function recordFollowups(kind, item) {
   const list = data.followups.filter(task => task.targetKind === kind && task.targetId === item.id);
   if (!list.length && !canEdit(item)) return '';
-  const rows = list.map(task => [recordLink('followup', task.id, task.title), titleDate(task.due), workflowBadge(taskLabel(task))]);
+  const rows = list.map(task => [recordLink('followup', task.id, task.title), titleDate(task.due), badge(taskLabel(task))]);
   return `<section class="section-stack"><h3 class="subhead">후속 업무 · ${list.length}건</h3>${rows.length ? table(['업무명', '기한', '상태'], rows) : ''}${canEdit(item) ? action('new-followup', '+ 후속 업무 추가', 'text', `${kind}|${item.id}`) : ''}</section>`;
 }
 
@@ -343,7 +338,7 @@ function showFollowup(id) {
   const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
   const label = item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
-  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${workflowBadge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section><div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
+  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section><div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
 }
 
 function finishFollowupEditor(item) {
@@ -375,7 +370,7 @@ function contractsPage() {
   const matches = matchingContracts(owner, status, today);
   if (status === renewalReview) matches.sort((a, b) => a.renewalOn.localeCompare(b.renewalOn));
   const rows = matches.map(item => {
-    return [recordLink('contract', item.id, item.title), escapeHtml(customer(item.accountId)), workflowBadge(contractLabel(item, today)), krw(item.amount),
+    return [recordLink('contract', item.id, item.title), escapeHtml(customer(item.accountId)), badge(contractLabel(item, today)), krw(item.amount),
       escapeHtml(fullDate(item.endsOn)), escapeHtml(fullDate(item.renewalOn)), nextStepCell(contractNextStep(item), 'contract', item.id, false)];
   });
   return heading('계약·갱신', '수주한 거래를 계약으로 등록하고 종료일과 갱신 검토일을 관리하세요.', action('new-contract', '+ 계약 등록', 'primary')) +
@@ -389,7 +384,7 @@ function relatedContracts(kind, item) {
   const records = data.contracts.filter(contract => (kind === 'deal' ? contract.dealId : contract.accountId) === item.id);
   const canCreate = kind === 'deal' && item.stage === '수주' && canEdit(item);
   if (!records.length && !canCreate) return '';
-  const rows = records.map(contract => [recordLink('contract', contract.id, contract.title), workflowBadge(contractLabel(contract)), escapeHtml(fullDate(contract.endsOn))]);
+  const rows = records.map(contract => [recordLink('contract', contract.id, contract.title), badge(contractLabel(contract)), escapeHtml(fullDate(contract.endsOn))]);
   return `<section class="section-stack"><h3 class="subhead">계약 · ${records.length}건</h3>${rows.length ? table(['계약명', '상태', '종료일'], rows) : ''}${canCreate ? action('new-contract', '+ 계약 등록', 'text', item.id) : ''}</section>`;
 }
 
@@ -437,7 +432,7 @@ function showContract(id) {
   const closedAt = getRecord('deal', item.dealId)?.closedAt;
   const details = facts([['시작일', fullDate(item.startsOn)], ['종료일', fullDate(item.endsOn)], ['갱신 검토일', fullDate(item.renewalOn)],
     ['계약 금액', krw(item.amount)], ['담당자', ownerName(item.owner)], ['계약 메모', item.note]]);
-  openDialog(item.title, `${customer(item.accountId)} · ${item.reference || shortId(id)}`, `${workflowBadge(contractLabel(item))}<section class="section-stack">${details}</section><div class="form-end">${recordLink('deal', item.dealId, '수주 거래 보기')} ${item.quoteId ? recordLink('quote', item.quoteId, '승인 견적 보기') : ''} ${closedAt ? meetingWeekAction(closedAt) : ''} ${canEdit(item) ? action('edit-contract', '계약 수정', '', id) : ''}</div><section class="section-stack"><h3 class="subhead">지원 티켓 · ${rows.length}건</h3>${table(['문의 제목', '상태', '응대 기한'], rows)}</section>${recordFollowups('contract', item)}<section class="section-stack"><h3 class="subhead">계약 변경 이력</h3>${timeline(log)}</section>`);
+  openDialog(item.title, `${customer(item.accountId)} · ${item.reference || shortId(id)}`, `${badge(contractLabel(item))}<section class="section-stack">${details}</section><div class="form-end">${recordLink('deal', item.dealId, '수주 거래 보기')} ${item.quoteId ? recordLink('quote', item.quoteId, '승인 견적 보기') : ''} ${closedAt ? meetingWeekAction(closedAt) : ''} ${canEdit(item) ? action('edit-contract', '계약 수정', '', id) : ''}</div><section class="section-stack"><h3 class="subhead">지원 티켓 · ${rows.length}건</h3>${table(['문의 제목', '상태', '응대 기한'], rows)}</section>${recordFollowups('contract', item)}<section class="section-stack"><h3 class="subhead">계약 변경 이력</h3>${timeline(log)}</section>`);
 }
 
 function workflowForm(kind, action, item, content, label, buttonClass = 'button primary') {

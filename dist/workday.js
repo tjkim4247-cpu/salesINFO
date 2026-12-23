@@ -5,11 +5,11 @@ const workdayTypes = {
   followup: '후속 업무', lead: '리드 연락', deal: '거래 마감', quote: '견적 승인', contract: '계약 갱신', ticket: '첫 응대',
 };
 const workdayPeriods = {
-  overdue: { label: '기한 경과', tone: 'red' },
-  today: { label: '오늘 마감', tone: 'amber' },
-  review: { label: '일정·승인 확인', tone: 'blue' },
-  upcoming: { label: '향후 7일', tone: 'green' },
-  later: { label: '이후 일정', tone: 'gray' },
+  overdue: '기한 경과',
+  today: '오늘 마감',
+  review: '일정·승인 확인',
+  upcoming: '향후 7일',
+  later: '이후 일정',
 };
 const workdayDayMs = 86_400_000;
 const workdayViewKey = 'salesinfo.workdayView';
@@ -99,9 +99,14 @@ function calendarRecordLink(item, className) {
   return `<button type="button" class="${className}" data-action="${item.kind}" data-id="${id}" title="${title}" ${drag}>${title}</button>`;
 }
 
+function workdayStatus(item) {
+  if (workdayCompleted) return '완료';
+  if (item.kind === 'quote') return '승인 대기';
+  return item.period === 'review' ? '일정 미정' : workdayPeriods[item.period];
+}
+
 function workdayRow(item, calendarActions) {
-  const period = workdayPeriods[item.period];
-  const status = workdayCompleted ? '완료' : item.kind === 'quote' ? '승인 대기' : item.period === 'review' ? '일정 미정' : period.label;
+  const status = badge(workdayStatus(item));
   const ownerLabel = item.kind === 'quote' ? '거래 담당' : '담당';
   const movable = calendarActions && item.canMove;
   const record = movable ? calendarRecordLink(item, 'row-link') : recordLink(item.kind, item.id, item.title);
@@ -109,9 +114,9 @@ function workdayRow(item, calendarActions) {
   const reassign = item.canMove && hasTeamEdit() ? `<button type="button" class="workday-row-action" data-workday-edit-owner="${escapeHtml(item.id)}">담당자 변경</button>` : '';
   const timing = workdayCompleted ? `<span>${item.completedAt ? `완료 ${escapeHtml(fullDate(item.completedAt))}` : '완료일 미기록'}</span>
     <span class="row-sub">기한 ${escapeHtml(fullDate(item.due))}</span>` : `${titleDate(item.due)}${changeDue}`;
-  const state = workdayCompleted ? `<div class="workday-completed-actions">${workflowBadge(status)}
+  const state = workdayCompleted ? `<div class="workday-completed-actions">${status}
     ${canEdit(item) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
-    : `<span class="badge ${period.tone}">${status}</span>`;
+    : status;
   return `<li class="workday-row">
     <div class="workday-record">${record}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
       ${item.kind === 'followup' ? followupHistory(item) : ''}</div>
@@ -147,12 +152,12 @@ function workdayList(items) {
   const matches = items.filter(item => workdayPeriod === 'all' || (workdayPeriod ? item.period === workdayPeriod : item.period !== 'later'))
     .sort((a, b) => periods.indexOf(a.period) - periods.indexOf(b.period) || compareWorkdayDates(a, b));
   const cards = periods.filter(key => key !== 'later').map(key => {
-    const { label, tone } = workdayPeriods[key];
-    return `<button type="button" class="workday-card ${tone}" data-workday-period="${key}"${activeClass(workdayPeriod === key)}>
+    const label = workdayPeriods[key];
+    return `<button type="button" class="workday-card ${toneByStatus.get(label)}" data-workday-period="${key}"${activeClass(workdayPeriod === key)}>
       <span>${label}</span><strong>${grouped.get(key)?.length || 0}<small>건</small></strong>
     </button>`;
   }).join('');
-  const listTitle = workdayPeriods[workdayPeriod]?.label || (workdayPeriod === 'all' ? '전체 일정' : '우선 처리 목록');
+  const listTitle = workdayPeriods[workdayPeriod] || (workdayPeriod === 'all' ? '전체 일정' : '우선 처리 목록');
   return `<div class="workday-cards" role="group" aria-label="업무 기한별 필터">${cards}</div>
     <section class="panel workday-panel" aria-labelledby="workday-list-title">
       <div class="view-top workday-list-top"><div><h2 id="workday-list-title">${listTitle} <span class="muted">${matches.length}건</span></h2>
@@ -171,7 +176,7 @@ function workdayMonthStart(date, offset = 0) {
 function workdayCalendarDay(date, entries, today, selected, weekday = '') {
   const dateNumber = Number(date.slice(-2));
   const limit = weekday ? 5 : 2;
-  const previews = entries.slice(0, limit).map(item => calendarRecordLink(item, `workday-preview ${workdayCompleted ? 'success' : workdayPeriods[item.period].tone}`)).join('');
+  const previews = entries.slice(0, limit).map(item => calendarRecordLink(item, `workday-preview ${toneByStatus.get(workdayStatus(item))}`)).join('');
   const summary = `${shortDate(date)} ${workdayCompleted ? '완료 업무' : '업무'} ${entries.length}건`;
   return `<div class="workday-day${date === selected ? ' workday-day-selected' : ''}"${workdayCompleted ? '' : ` data-workday-drop="${date}"`}>
     <div class="workday-day-top"><button type="button" class="workday-day-select" data-workday-day="${date}" aria-label="${summary}"${activeClass(date === selected)}${date === today ? ' aria-current="date"' : ''}>

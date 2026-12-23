@@ -171,7 +171,7 @@ function salesFollowupEditor(progress) {
 
 function salesFollowupRows(tasks, finished = false) {
   return tasks.map(item => `<li>
-    <div>${workflowBadge(taskLabel(item))} ${recordLink('followup', item.id, item.title)}
+    <div>${badge(taskLabel(item))} ${recordLink('followup', item.id, item.title)}
       <p>${escapeHtml(ownerName(item.owner))} · ${escapeHtml(fullDate(item.due))} 기한
         ${finished && item.completedAt ? ` · ${escapeHtml(shortDate(item.completedAt))} 완료` : ''}</p>
     </div>${salesFollowupActions(item)}${followupHistory(item)}</li>`).join('');
@@ -180,7 +180,7 @@ function salesFollowupRows(tasks, finished = false) {
 function salesNextWork(progress, recordId) {
   const { next, task, otherPending, completed } = progress;
   return `<div class="sales-next-work" data-sales-followup-panel="${escapeHtml(recordId)}">
-    <h3>다음에 할 일</h3>${task ? `${workflowBadge(taskLabel(task))} ` : ''}<strong>${escapeHtml(next.title)}</strong>
+    <h3>다음에 할 일</h3>${task ? `${badge(taskLabel(task))} ` : ''}<strong>${escapeHtml(next.title)}</strong>
     <p>${escapeHtml(next.basis)}${next.due ? ` · ${escapeHtml(fullDate(next.due))}` : ''}</p>
     ${next.assignee ? `<p>담당자 ${escapeHtml(next.assignee)}</p>` : ''}
     <div class="sales-next-actions">${salesProgressLink(next.record)}${task ? salesFollowupActions(task) + followupHistory(task) : ''}</div>
@@ -193,7 +193,7 @@ function salesNextWork(progress, recordId) {
 }
 
 function salesProgressSummary(progress, recordId) {
-  return `<div><h3>현재 단계</h3><strong>${escapeHtml(progress.activeTitle)}</strong><p>담당자 ${escapeHtml(progress.currentOwner)}</p></div>
+  return `<div><h3>현재 단계</h3><strong>${toneByStatus.has(progress.activeTitle) ? badge(progress.activeTitle) : escapeHtml(progress.activeTitle)}</strong><p>담당자 ${escapeHtml(progress.currentOwner)}</p></div>
     ${salesNextWork(progress, recordId)}`;
 }
 
@@ -272,7 +272,6 @@ function salesProgress() {
 
 function salesStepProgress(item) {
   if (!item) return '';
-  const tone = { 완료: 'success', 현재: 'blue', 재검토: 'amber', 미완료: 'amber', 실주: 'red' }[item.status] || '';
-  return `<div class="sales-step-progress"><span class="badge ${tone}">${item.status}</span>
-    ${item.detail ? `<span>${escapeHtml(item.detail)}</span>` : ''}${salesProgressLink(item.record)}</div>`;
+  return `<div class="sales-step-progress">${badge(item.status)}
+    ${item.detail ? `<span>${toneByStatus.has(item.detail) ? badge(item.detail) : escapeHtml(item.detail)}</span>` : ''}${salesProgressLink(item.record)}</div>`;
 }

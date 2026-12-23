@@ -39,7 +39,7 @@ function referenceMasterPage(kind) {
   const title = `${label} 마스터`;
   if (data.user.role !== 'admin') return heading(title, '관리자 권한이 필요합니다.');
   const rows = data[records].map(item => [
-    recordLink(`edit-reference-${kind}`, item.id, item.name), workflowBadge(item.active ? '사용 중' : '사용 중지'),
+    recordLink(`edit-reference-${kind}`, item.id, item.name), badge(item.active ? '사용 중' : '사용 중지'),
   ]);
   return heading(title, caption, action('add-reference-master', `+ ${label} 등록`, 'primary', kind)) +
     `<section class="panel">${table([nameLabel, '사용 상태'], rows, '등록된 항목이 없습니다.')}</section>`;
@@ -71,9 +71,9 @@ async function refreshSharedQuoteTemplates(view = main.querySelector('[data-shar
     if (!view.isConnected) return true;
     sharedQuoteTemplates = templates;
     const rows = templates.map(item => {
-      const defaultControl = item.isDefault ? `<span class="badge blue">기본</span> ${action('clear-default-quote-template', '해제', 'text', item.id)}`
+      const defaultControl = item.isDefault ? `${badge('기본')} ${action('clear-default-quote-template', '해제', 'text', item.id)}`
         : item.active ? action('set-default-quote-template', '기본으로 지정', 'text', item.id) : '—';
-      return [recordLink('edit-shared-quote-template', item.id, item.name), defaultControl, workflowBadge(item.active ? '사용 중' : '사용 중지'),
+      return [recordLink('edit-shared-quote-template', item.id, item.name), defaultControl, badge(item.active ? '사용 중' : '사용 중지'),
         escapeHtml(item.subject), titleDate(item.updatedAt)];
     });
     view.innerHTML = table(['템플릿 이름', '기본 템플릿', '사용 상태', '이메일 제목', '변경 시각'], rows, '등록된 공용 이메일 템플릿이 없습니다.');
@@ -134,7 +134,7 @@ function catalogItemsTable(priceOnly = currentRoute() === 'catalog-prices') {
   return table(['품목 코드', '품목명', '분류', '판매 단위', '기본 판매 단가', '상태', '이력'], items.map(item => [
     escapeHtml(item.code), priceOnly ? escapeHtml(item.name) : recordLink('edit-catalog-item', item.id, item.name), escapeHtml(item.category || '—'), escapeHtml(item.unit),
     priceOnly ? `${krw(item.unitPrice)} ${action('edit-catalog-price', '단가 수정', 'text', item.id)}` : krw(item.unitPrice),
-    workflowBadge(item.active ? '사용 중' : '사용 중지'), recordLink('show-catalog-history', item.id, '변경 이력'),
+    badge(item.active ? '사용 중' : '사용 중지'), recordLink('show-catalog-history', item.id, '변경 이력'),
   ]), '조건에 맞는 품목이 없습니다.');
 }
 
@@ -192,10 +192,11 @@ function renderCatalogHistory(view, id, item, history) {
     output.innerHTML = `<p class="empty">${history.length ? '선택한 조건에 해당하는 변경 이력이 없습니다.' : '기록된 단가 또는 사용 상태 변경이 없습니다.'}</p>`;
     return;
   }
+  const cell = (key, value) => key === 'active' ? badge(catalogHistoryValue(key, value)) : catalogHistoryValue(key, value);
   const cells = rows.map(row => [
     ...(item ? [] : [escapeHtml(row.code), escapeHtml(row.name)]),
     `<time datetime="${escapeHtml(row.changedAt)}+09:00">${escapeHtml(fullDate(row.changedAt.slice(0, 10)))} ${escapeHtml(row.changedAt.slice(11))}</time>`,
-    escapeHtml(row.actor), row.source, row.label, catalogHistoryValue(row.key, row.before), catalogHistoryValue(row.key, row.after),
+    escapeHtml(row.actor), row.source, row.label, cell(row.key, row.before), cell(row.key, row.after),
   ]);
   output.innerHTML = `<div class="followup-history-toolbar"><p class="followup-history-count">조회 결과 ${number.format(rows.length)}건</p>
     <button type="button" class="button" data-catalog-history-export>엑셀 내려받기</button></div>${table(catalogHistoryColumns(item), cells)}`;
@@ -290,7 +291,7 @@ function renderCatalogImport(form, result) {
   const rows = result.rows.map(item => [
     `${item.line}행`, escapeHtml(item.code || '—'), escapeHtml(item.name || '—'), escapeHtml(item.unit || '—'),
     item.unitPrice === null ? '—' : krw(item.unitPrice),
-    `${workflowBadge(item.status)}${item.notes.map(note => `<span class="row-sub">${escapeHtml(note)}</span>`).join('')}`,
+    `${badge(item.status)}${item.notes.map(note => `<span class="row-sub">${escapeHtml(note)}</span>`).join('')}`,
   ]);
   const complete = result.eligible === result.rows.length;
   form.querySelector('[data-catalog-import-results]').innerHTML = `<section class="section-stack"><h3 class="subhead">등록 미리보기</h3>
@@ -301,11 +302,11 @@ function renderCatalogImport(form, result) {
 
 function renderCatalogChanges(form, result) {
   const price = value => Number.isInteger(value) ? krw(value) : '—';
-  const status = value => value === null ? '—' : value ? '사용 중' : '사용 중지';
+  const status = value => value === null ? '—' : badge(value ? '사용 중' : '사용 중지');
   const rows = result.rows.map(item => [
     `${item.line}행`, escapeHtml(item.code || '—'), escapeHtml(item.name || '—'),
     price(item.beforePrice), price(item.afterPrice), status(item.beforeActive), status(item.afterActive),
-    item.errors.length ? `${workflowBadge('오류')}${item.errors.map(error => `<span class="row-sub">${escapeHtml(error)}</span>`).join('')}` : '변경 가능',
+    item.errors.length ? `${badge('오류')}${item.errors.map(error => `<span class="row-sub">${escapeHtml(error)}</span>`).join('')}` : badge('변경 가능'),
   ]);
   form.querySelector('[data-catalog-import-results]').innerHTML = `<section class="section-stack"><h3 class="subhead">변경 미리보기</h3>
     <p class="panel-caption">변경 예정 ${result.changed}건 · 변경 없음 ${result.unchanged}건 · 오류 ${result.errors}행</p>
@@ -393,7 +394,7 @@ async function refreshAdminStatus() {
 }
 
 function renderImportPreview(view, result) {
-  const rows = result.rows.map(item => [`${item.line}행`, escapeHtml(item.label || '—'), workflowBadge(item.status), escapeHtml(item.message || '—')]);
+  const rows = result.rows.map(item => [`${item.line}행`, escapeHtml(item.label || '—'), badge(item.status), escapeHtml(item.message || '—')]);
   view.innerHTML = `<section class="section-stack"><h3 class="subhead">가져오기 결과 미리보기</h3><p class="panel-caption">추가 ${result.eligible}건 · 중복 ${result.duplicates}건 · 오류 ${result.errors}건</p>${table(['행', '기록', '상태', '설명'], rows)}${result.eligible && !result.errors ? `<div class="form-end">${action('csv-apply', `${result.eligible}건 가져오기`, 'primary')}</div>` : ''}</section>`;
 }
 

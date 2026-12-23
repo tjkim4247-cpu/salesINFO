@@ -14,18 +14,18 @@ function drawEnrollment(view, state) {
   enrollmentRecords = state;
   const domains = state.domains.map(item => [
     recordLink('enrollment-edit-domain', item.domain, item.domain),
-    workflowBadge(item.enabled ? '신청 허용' : '신청 중지'), titleDate(item.updatedAt),
+    badge(item.enabled ? '신청 허용' : '신청 중지'), titleDate(item.updatedAt),
   ]);
   const applications = state.applications.map(item => [
     `<strong>${escapeHtml(item.displayName)}</strong><span class="row-sub">${escapeHtml(item.email)}</span>`,
-    titleDate(item.submittedAt), workflowBadge(signupStatusLabels[item.status]),
+    titleDate(item.submittedAt), badge(signupStatusLabels[item.status]),
     item.status === 'pending'
       ? action('enrollment-review', '검토', '', item.email)
       : `${titleDate(item.reviewedAt)}<span class="row-sub">${escapeHtml(item.reviewer || '')}</span>`,
   ]);
   view.innerHTML = `<section class="panel enrollment-panel">
     ${panelHead('회사 이메일 도메인', '이메일의 @ 뒤가 등록한 도메인과 일치할 때 가입을 신청할 수 있습니다.')}
-    <p class="enrollment-delivery">${workflowBadge(state.emailReady ? '메일 발송 설정 확인' : '메일 발송 설정 대기')}
+    <p class="enrollment-delivery">${badge(state.emailReady ? '메일 발송 설정 확인' : '메일 발송 설정 대기')}
       ${state.emailReady ? '' : '<a class="button text" href="https://chatgpt.com/sites" target="_blank" rel="noopener">Sites 발송 설정 열기</a>'}</p>
     ${table(['도메인', '상태', '변경 시각'], domains, '등록한 회사 이메일 도메인이 없습니다.')}</section>
     <section class="panel">${panelHead('가입 신청', '신청자가 업무 이메일을 확인한 뒤 목록에 표시됩니다. 승인한 계정은 사용자 관리에서 확인할 수 있습니다.',

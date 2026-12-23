@@ -533,7 +533,7 @@ function alertsPage() {
   const alerts = data.alerts;
   return heading('응답 기한 알림', '첫 응대까지 60분 이내인 티켓과 기한이 지난 티켓을 확인하세요.') + `<section class="panel"><div class="view-top"><span class="muted">미확인 · 응대 필요 ${alerts.filter(activeAlert).length}건</span>${data.alertsLastJob ? `<span class="muted">마지막 서버 점검 ${titleDate(data.alertsLastJob)}</span>` : ''}</div>${table(['지원 티켓', '유형', '기한', '확인'], alerts.map(alert => [
     recordLink('ticket', alert.ticketId, alert.title), badge(alert.severity === 'overdue' ? '응답 지연' : '기한 임박'), titleDate(alert.due),
-    activeAlert(alert) ? action('read-alert', '읽음 처리', 'text', alert.id) : escapeHtml(alert.firstResponseAt ? '응대 완료' : '확인함'),
+    activeAlert(alert) ? action('read-alert', '읽음 처리', 'text', alert.id) : badge(alert.firstResponseAt ? '응대 완료' : '확인함'),
   ]), '받은 응답 기한 알림이 없습니다.')}</section>`;
 }
 

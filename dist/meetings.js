@@ -38,7 +38,7 @@ function meetingStatus(report) {
   }
   const controls = data.user.role === 'admin' ? action('meeting-finalize', '실적·회의록 확정', 'primary', report.week) : '';
   return `<section class="meeting-state" aria-label="회의 확정 상태">
-    <div>${workflowBadge('작성 중')}<p>회의가 끝나면 실적과 저장된 회의록을 확정해 보관할 수 있습니다.</p></div>${controls}
+    <div>${badge('작성 중')}<p>회의가 끝나면 실적과 저장된 회의록을 확정해 보관할 수 있습니다.</p></div>${controls}
   </section>`;
 }
 
@@ -118,7 +118,7 @@ function meetingFollowups(week) {
   const columns = ['업무명', '담당자', '기한', '상태'];
   const rows = items => items.map(item => [
     recordLink('followup', item.id, item.title) + (item.targetId === week ? '' : `<span class="row-sub">${titleDate(item.targetId)} 주에서 이월</span>`),
-    escapeHtml(ownerName(item.owner)), titleDate(item.due), workflowBadge(taskLabel(item)),
+    escapeHtml(ownerName(item.owner)), titleDate(item.due), badge(taskLabel(item)),
   ]);
   return `<section class="panel meeting-followups">
     ${panelHead('회의 후속 업무', '선택 주 업무와 이전 회의의 미완료 업무', action('new-followup', '업무 추가', 'primary', `meeting|${week}`))}

@@ -25,7 +25,7 @@ function drawStaffDirectory(view, directory) {
   staffDirectoryRows = directory.people;
   const rows = directory.people.map(person => [
     `${recordLink('staff-edit', person.email, person.email)}${person.name ? `<span class="row-sub">${escapeHtml(person.name)}</span>` : ''}`,
-    escapeHtml(staffRoleLabels[person.role]), workflowBadge(person.enabled ? (person.linked ? '사용 중' : '첫 로그인 대기') : '사용 중지'),
+    escapeHtml(staffRoleLabels[person.role]), badge(person.enabled ? (person.linked ? '사용 중' : '첫 로그인 대기') : '사용 중지'),
     titleDate(person.lastSeenAt),
   ]);
   const legacy = directory.legacyCount
@@ -34,7 +34,7 @@ function drawStaffDirectory(view, directory) {
   const setup = main.querySelector('#staff-login-setup');
   if (!setup) return;
   const { ready, only } = directory.emailLogin;
-  setup.innerHTML = `<p>${workflowBadge(ready ? '메일 발송 설정 완료' : '메일 발송 설정 대기')}</p><ol class="staff-steps">
+  setup.innerHTML = `<p>${badge(ready ? '메일 발송 설정 완료' : '메일 발송 설정 대기')}</p><ol class="staff-steps">
     <li>사용자를 바로 등록하거나 가입 관리에서 직원의 신청을 승인합니다.</li>
     <li>직원이 회사 메일로 받은 일회용 로그인 링크를 엽니다.</li>
     <li>첫 로그인 이후 직원에게 리드와 거래를 배정할 수 있습니다.</li>

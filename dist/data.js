@@ -1,10 +1,10 @@
 const stages = [
-  { name: '발굴', color: '#769bdd', probability: 15 },
-  { name: '상담', color: '#4776cf', probability: 30 },
-  { name: '제안', color: '#6859c3', probability: 50 },
-  { name: '협상', color: '#284ca9', probability: 75 },
-  { name: '수주', color: '#16805f', probability: 100 },
-  { name: '실주', color: '#b65364', probability: 0 },
+  { name: '발굴', probability: 15 },
+  { name: '상담', probability: 30 },
+  { name: '제안', probability: 50 },
+  { name: '협상', probability: 75 },
+  { name: '수주', probability: 100 },
+  { name: '실주', probability: 0 },
 ];
 const leadStates = ['신규', '연락 중', '검토 완료'];
 const ticketStates = ['접수', '처리 중', '고객 답변 대기', '해결'];

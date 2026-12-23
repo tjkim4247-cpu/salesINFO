@@ -116,7 +116,7 @@ function sampleInfo(sample) {
     ${sample.reviewOn ? ' · 확인 ' + sample.reviewOn : ''}</small>
     ${sample.address ? `<p>수령처 ${escapeHtml(sample.address)}</p>` : ''}
     ${prior ? `<p>교체 전 샘플 · ${escapeHtml(prior.spec.code)}</p>` : ''}
-    ${sample.history.length ? `<details><summary>고객 평가 이력 (${sample.history.length})</summary>${sample.history.map(h => `<p>${escapeHtml(h.date)} · ${escapeHtml(h.actor)} · ${escapeHtml(h.status)} · ${escapeHtml(h.feedback)}</p>`).join('')}</details>` : ''}
+    ${sample.history.length ? `<details><summary>고객 평가 이력 (${sample.history.length})</summary>${sample.history.map(h => `<p>${escapeHtml(h.date)} · ${escapeHtml(h.actor)} · ${badge(h.status)} · ${escapeHtml(h.feedback)}</p>`).join('')}</details>` : ''}
     ${sample.feedback ? `<p>고객 의견 · ${escapeHtml(sample.feedback)}</p>` : ''}`;
 }
 function showPackVisit(id) {
