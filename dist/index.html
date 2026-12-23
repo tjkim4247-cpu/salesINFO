@@ -109,10 +109,30 @@ SOFTWARE.
       <symbol id="icon-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol>
       <symbol id="icon-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
       <symbol id="icon-workflow" viewBox="0 0 24 24"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></symbol>
+      <!-- salesINFO menu logo: folded S and two-tone O -->
+      <symbol id="salesinfo-monogram" viewBox="0 0 36 33.3">
+        <path fill="#091f49" d="M35 0H12C5.6 0 1.1 5.3 1.1 12.3c0 3.9 1.5 6.6 4.8 8.1l5.3 2.4 9.9-3.2-11.5-5.7 21.7-7.6Z"/>
+        <path fill="#1855ff" d="m21.1 11.7 2.6-.9 7.7 2.9c3.2 1.2 4.5 3.9 4.5 7.5 0 6.7-4.2 12-12 12H0l3.6-6.4 23.5-7.1-6-2.3Z"/>
+      </symbol>
+      <symbol id="salesinfo-wordmark" viewBox="0 0 133 22.6" fill="#091f49">
+        <path id="salesinfo-letter-s" d="m12.3 8.1-2 2.7c-1.2-.9-2.5-1.4-4-1.4-1.1 0-1.8.4-1.8 1.1 0 .8 1.1 1.1 3.1 1.7 3.3.9 5.1 2.2 5.1 5 0 3.1-2.5 5-6.3 5A11 11 0 0 1 0 20.1l1.8-2.9c1.5 1.1 3.1 1.7 4.8 1.7 1.3 0 2-.5 2-1.3 0-.9-1.2-1.2-3.2-1.8C2.4 14.9.6 13.8.6 11c0-3 2.5-5 6-5 2.2 0 4.2.7 5.7 2.1Z"/>
+        <path fill-rule="evenodd" d="M14.9 8.1c1.6-1.4 3.7-2.1 6.3-2.1 4.7 0 7.3 2.3 7.3 6.7v9.2h-4.2v-1.6c-1.2 1.3-2.8 2-4.8 2-3.1 0-5.3-1.7-5.3-4.6 0-3.3 2.6-5.1 6.8-5.1 1.2 0 2.3.2 3.2.5v-.6c0-1.9-1.2-3-3.4-3-1.7 0-3 .5-4.3 1.4Zm9.4 7.4c-.8-.3-1.7-.5-2.7-.5-2 0-3 .8-3 2.1 0 1.1.9 1.8 2.3 1.8 2 0 3.4-1.3 3.4-2.9Z"/>
+        <path d="M31 0h4.4v22H31Z"/>
+        <path fill-rule="evenodd" d="M52.6 14.4v1.3H41.7c.4 2 1.8 3.1 3.8 3.1 1.6 0 2.9-.6 4-1.6l2.3 2.5a8.8 8.8 0 0 1-6.5 2.6c-4.6 0-8-3.2-8-8.1 0-4.6 3.2-8.2 7.8-8.2 5 0 7.5 3.8 7.5 8.4Zm-10.9-1.8h6.8c-.2-2-1.4-3.3-3.4-3.3s-3.1 1.3-3.4 3.3Z"/>
+        <use href="#salesinfo-letter-s" x="53.5"/>
+        <path d="M68.3 1.1h4.8V22h-4.8Zm7.8 0h4.5l8.4 12v-12h4.8V22h-4.3L80.8 9.8V22h-4.7Zm20.5 0h12.8v4.2h-8v4.4h7.3v4.2h-7.3V22h-4.8Z"/>
+        <g fill="none" stroke-width="4.2">
+          <circle cx="121.8" cy="11.6" r="8.8" stroke="#091f49"/>
+          <path d="M121.8 2.8a8.8 8.8 0 0 1 8.8 8.8" stroke="#133cff"/>
+        </g>
+      </symbol>
   </defs></svg>
   <div class="shell">
     <aside class="sidebar" id="sidebar">
-      <a class="brand" data-workspace-home href="#overview" aria-label="영업 현황으로 이동" title="영업 현황으로 이동"><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark">sales<span class="brand-accent">INFO</span></span></a>
+      <a class="brand" data-workspace-home href="#overview" aria-label="salesINFO 영업 현황으로 이동" title="영업 현황으로 이동">
+        <svg class="brand-monogram" aria-hidden="true"><use href="#salesinfo-monogram"></use></svg>
+        <svg class="brand-wordmark" aria-hidden="true"><use href="#salesinfo-wordmark"></use></svg>
+      </a>
       <nav class="sidebar-groups" aria-label="업무 메뉴">
         <details class="nav-group" data-nav-group="workspace" open>
           <summary class="nav-label"><h2>워크스페이스</h2></summary>
@@ -174,7 +194,7 @@ SOFTWARE.
       <header class="workspace-header">
         <div class="topbar">
           <button class="icon-button menu-toggle" data-action="menu" aria-label="메뉴 열기" aria-controls="sidebar" aria-expanded="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-menu"></use></svg></button>
-          <a class="mobile-home-link" data-workspace-home href="#overview" aria-label="영업 현황으로 이동" title="영업 현황으로 이동"><span class="brand-mark" aria-hidden="true"></span></a>
+          <a class="mobile-home-link" data-workspace-home href="#overview" aria-label="salesINFO 영업 현황으로 이동" title="영업 현황으로 이동"><svg class="brand-monogram" aria-hidden="true"><use href="#salesinfo-monogram"></use></svg></a>
           <button type="button" class="icon-button desktop-sidebar-toggle" aria-label="왼쪽 메뉴 접기" title="왼쪽 메뉴 접기" aria-controls="sidebar" aria-expanded="true"><span class="sidebar-toggle-icon" aria-hidden="true"></span></button>
           <div class="breadcrumb"><span id="crumb-group">워크스페이스</span><span aria-hidden="true">/</span><strong id="crumb">영업 현황</strong></div>
           <button class="search-button" data-action="search" aria-label="통합 검색"><span class="magnifier" aria-hidden="true"></span><span>통합 검색</span><kbd>Ctrl K</kbd></button>

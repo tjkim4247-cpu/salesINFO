@@ -52,23 +52,19 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 7px;
   min-height: 64px;
   flex: 0 0 auto;
   padding: 0 9px;
   border-bottom: 1px solid var(--line-light);
-  font-size: 1.38rem;
-  font-weight: 800;
-  letter-spacing: -.045em;
   text-decoration: none;
-  font-family: 'Segoe UI',sans-serif;
 }
-.brand-accent { color: #2452ae; letter-spacing: -.035em; }
+.brand-monogram { display: block; flex: none; width: 32px; height: 30px; }
+.brand-wordmark { display: block; width: 118px; min-width: 0; height: 21px; }
 .brand-mark { flex: 0 0 33px; height: 33px; display: inline-block; position: relative; border-radius: 9px; background: linear-gradient(150deg, #4885f2, #2452c1 60%, #193984); box-shadow: inset 0 1px 1px #ffffff65, 0 5px 10px -5px #234ca8af; }
 .brand-mark::before { content: ''; position: absolute; top: 17px; left: 8px; width: 4px; height: 8px; border-radius: 2px; background: white; box-shadow: 6.5px -4px 0 white, 13px -8px 0 white; }
 .brand:focus-visible { outline-offset: -3px; }
-[data-workspace-home]:hover .brand-mark { filter: brightness(1.12); }
-[data-workspace-home][aria-current='page'] .brand-mark { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-workspace-home]:hover .brand-monogram { filter: brightness(1.12); }
 .mobile-home-link { display: none; }
 .sidebar nav { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; scrollbar-color: #b3c2db transparent; padding: 7px 2px 10px; }
 .sidebar .sidebar-rail { display: none; }
