@@ -18,6 +18,8 @@ function currentMeetingWeek() {
 function weeklyMeetingPage() {
   const current = currentMeetingWeek();
   const week = selectedMeetingWeek || current;
+  const previous = main.querySelector('#weekly-meeting-content');
+  const loadingHeight = previous?.dataset.week === week ? previous.offsetHeight : 0;
   const controls = [
     `<label class="meeting-date-picker">조회할 주의 날짜 <input type="date" value="${week}" min="1000-01-06"
       max="${data.date?.slice(0, 10) || day()}" data-meeting-date></label>`,
@@ -26,7 +28,7 @@ function weeklyMeetingPage() {
     week < current ? action('meeting-week', '이번 주로', 'primary', current) : '',
   ].join('');
   return heading('주간 영업회의', '담당자별 실적을 비교하고 회의 결정 사항과 후속 업무를 정리하세요.', controls) +
-    (week === current ? packMeetingSummary(week) : '') + '<div id="weekly-meeting-content"><p class="page-status" role="status">주간 실적과 회의록을 불러오는 중입니다.</p></div>';
+    (week === current ? packMeetingSummary(week) : '') + `<div id="weekly-meeting-content" data-week="${escapeHtml(week)}"${loadingHeight ? ` style="min-height:${loadingHeight}px"` : ''}><p class="page-status" role="status">주간 실적과 회의록을 불러오는 중입니다.</p></div>`;
 }
 
 function meetingStatus(report) {
@@ -185,6 +187,7 @@ async function loadWeeklyMeeting() {
   } catch (error) {
     if (host.isConnected) host.innerHTML = `<section class="panel meeting-load-error" role="alert"><p>${escapeHtml(error.message)}</p>${action('meeting-retry', '다시 불러오기')}</section>`;
   } finally {
+    host.style.removeProperty('min-height');
     delete host.dataset.loading;
   }
 }

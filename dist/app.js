@@ -630,7 +630,7 @@ function openDialog(title, subtitle, body) {
   rememberForms(dialog);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
-  dialog.querySelector('#dialog-title').focus();
+  dialog.querySelector('#dialog-title').focus({ preventScroll: true });
 }
 
 function form(kind, id, content, submit = '저장') {
@@ -1211,8 +1211,8 @@ document.addEventListener('keydown', event => {
 });
 
 dialog.addEventListener('close', () => {
-  if (dialogTrigger?.isConnected) dialogTrigger.focus();
-  else main.focus();
+  const target = dialogTrigger?.isConnected ? dialogTrigger : main;
+  target.focus({ preventScroll: true });
 });
 
 dialog.addEventListener('cancel', event => {

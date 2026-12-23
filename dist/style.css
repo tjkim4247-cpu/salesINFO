@@ -1,5 +1,6 @@
 :root {
   color-scheme: light;
+  scrollbar-gutter: stable;
   --ink: #1d2c41;
   --muted: #58697c;
   --line: #dbe2e9;
@@ -744,7 +745,9 @@ textarea { resize: vertical; min-height: 70px; }
   .flow-link { min-height: 39px; }
 }
 dialog { max-height: calc(100dvh - 28px); width: min(680px, calc(100% - 26px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); box-shadow: 0 24px 72px #11264b42; }
-dialog::backdrop { background: #1224417a; }
+:root:has(dialog:modal) { overflow: hidden; overscroll-behavior: none; }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: #1224417a; touch-action: none; }
 #discard-dialog { width: min(440px, calc(100% - 26px)); }
 #discard-dialog::backdrop { background: #12244150; }
 .dialog-header { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; background: linear-gradient(110deg, #fcfdff, #edf4ff); padding: 18px 21px; border-bottom: 1px solid var(--line); }
