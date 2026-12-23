@@ -1,16 +1,25 @@
 'use strict';
 
+function packOrderNextStep(order) {
+  const delivery = data.packContacts.find(contact => contact.orderId === order.id);
+  if (!delivery) return { title: '납품 완료 확인 및 기록', due: order.deliveryOn };
+  const visit = packVisitById(order.visitId);
+  return { title: delivery.nextAction || '재주문 일정 확인', due: visit?.reorderDue || delivery.due };
+}
+
 function packOrdersPage() {
   const orders = packAllPurchases().reverse().sort((a, b) => b.orderedOn.localeCompare(a.orderedOn));
   const rows = orders.map(order => {
     const visit = packVisitById(order.visitId);
-    return [order.orderedOn, recordLink('pack-visit', visit.id, `${customer(visit.accountId)} · ${visit.purpose}`),
+    const next = packOrderNextStep(order);
+    const delivered = data.packContacts.some(item => item.orderId === order.id);
+    return [badge(delivered ? '납품 완료' : '납품 대기'), order.orderedOn, recordLink('pack-visit', visit.id, `${customer(visit.accountId)} · ${visit.purpose}`),
       order.quoteId ? '초도 발주' : '재주문', order.items.map(item => `${escapeHtml(item.name)} ${number.format(item.quantity)}개`).join('<br>'),
-      krw(order.total), order.deliveryOn, recordLink('pack-purchase', order.id, order.reference)];
+      krw(order.total), order.deliveryOn, nextStepCell(next.title, next.due === order.deliveryOn ? '' : next.due), recordLink('pack-purchase', order.id, order.reference)];
   });
   return heading(routes['pack-orders'], '고객이 확정한 주문 수량과 납품 일정을 확인하고, 직전 발주 조건으로 재주문을 기록하세요.',
     '<a class="button" href="#quotes">견적·승인 열기</a>') +
-    `<section class="panel operation-body"><h3>확정 발주 ${rows.length}건</h3>${table(['발주일', '고객사·상담', '구분', '품목·수량', '발주액', '납품 요청일', '발주 근거·상세'], rows,
+    `<section class="panel operation-body"><h3>확정 발주 ${rows.length}건</h3>${table(['상태', '발주일', '고객사·상담', '구분', '품목·수량', '발주액', '납품 요청일', '다음 업무', '발주 근거·상세'], rows,
       '승인된 용기 견적에서 초도 발주를 등록하면 이 목록에 표시됩니다.', ['발주액'])}</section>${packCycleTable()}`;
 }
 
@@ -89,7 +98,7 @@ function showPackPurchase(id) {
   if (latest.id !== id) reorder = recordLink('pack-purchase', latest.id, '최근 발주 보기');
   else if (canEdit(visit) && visit.disposition === '진행') reorder = action('pack-reorder', '직전 발주로 재주문', 'primary', visit.id);
   const details = [['발주일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference],
-    ['실제 납품일', delivery?.occurredOn || '납품 미확인']];
+    ['실제 납품일', delivery?.occurredOn || '납품 미확인'], ['다음 업무', packOrderNextStep(order).title]];
   if (delivery) details.push(['수령 확인 근거', delivery.note]);
   openDialog(order.quoteId ? '초도 발주 상세' : '재주문 상세', `${customer(visit.accountId)} · ${visit.purpose}`,
     `<div class="pack-tools">${source}${recordLink('pack-visit', visit.id, '상담·샘플 이력')}${dealId ? recordLink('deal', dealId, '수주 거래 보기') : ''}</div>

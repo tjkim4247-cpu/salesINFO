@@ -4,10 +4,10 @@ const main = document.querySelector('main');
 const dialog = document.querySelector('dialog');
 const feedback = document.querySelector('#feedback');
 const profile = document.querySelector('#profile');
+const isProposal = document.querySelector('meta[name="salesinfo-mode"]')?.content === 'proposal';
+const proposalHiddenRoutes = new Set(['login', 'signup', 'signup-pending', 'staff', 'enrollment']);
 const sidebar = document.querySelector('#sidebar');
 const sidebarGroups = sidebar.querySelector('.sidebar-groups');
-const crmBase = document.querySelector('meta[name="salesinfo-base"]')?.content === '/crm' ? '/crm' : '';
-const crmPath = path => `${crmBase}${path}`;
 const routes = {
   'pack-orders': '고객 발주·재주문',
   'field-sales': '방문·샘플 영업',
@@ -33,11 +33,12 @@ let workspaceLoads = 0;
 let renderedRoute = '';
 let accountQuery = '';
 let reportingMonth = '';
-let boardView = 'field-board';
+let boardView = 'list';
 let analysisGroup = '';
 let analysisQuery = '';
 let toastTimer;
 let dialogTrigger;
+let renderedHash = location.hash;
 
 function notify(message, tone = 'info', output = dialog.open ? dialog.querySelector('[data-dialog-feedback]') : feedback) {
   output.dataset.tone = tone;
@@ -85,7 +86,7 @@ function showDialogSave(form, refreshed, showResult, message) {
 }
 
 async function api(path, payload) {
-  const response = await fetch(crmPath(path), payload ? {
+  const response = await fetch(path, payload ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   } : { cache: 'no-store' });
   const body = await response.json().catch(() => null);
@@ -108,7 +109,7 @@ async function refreshWorkspace() {
   } catch (error) {
     if (error.status === 401 || error.status === 403 || !data.user) {
       workspaceState = error.status === 401 ? 'signed-out' : error.status === 403 ? 'forbidden' : 'error';
-      if (dialog.open) dialog.close();
+      if (dialog.open && !changedForms(dialog).length) dialog.close();
       render();
     }
     notify(error.message, 'error');
@@ -125,6 +126,7 @@ function escapeHtml(value = '') {
 
 function currentRoute() {
   const [route] = location.hash.slice(1).split('?', 1);
+  if (isProposal && proposalHiddenRoutes.has(route)) return 'overview';
   return Object.hasOwn(routes, route) ? route : 'overview';
 }
 
@@ -202,12 +204,20 @@ function recordLink(kind, id, label) {
   return `<button type="button" class="row-link" data-action="${kind}" data-id="${escapeHtml(id)}">${escapeHtml(label)}</button>`;
 }
 
+const statusTones = {
+  red: ['긴급', '실주', '응답 지연', '기한 경과', '반려', '변경 요청'],
+  amber: ['높음', '업무 확장', '승인 대기', '기한 임박', '납품 대기', '상담 보류', '보류', '고객 답변 대기', '갱신 검토', '평가 대기', '회신 대기'],
+  blue: ['신규', '접수', '상담', '연락 중', '운영 필수', '진행', '방문 상담', '출고 완료', '예약 확정', '유효'],
+  success: ['수주', '해결', '승인', '전환 완료', '확정본', '채택', '완료', '납품 완료', '납품 확인', '수령 확인'],
+  violet: ['제안', '검토 완료', '견적 협의', '맞춤 개발', '초도 발주', '시안 등록'],
+  teal: ['협상', '상담 진행', '샘플 협의', '채택 후 미발주', '처리 중', '재주문', '발주 확인'],
+  slate: ['발굴', '초안', '대기', '상담 종료', '종료', '취소', '준비', '만료', '사용 중지', '탈락'],
+};
+const toneByStatus = new Map(Object.entries(statusTones).flatMap(([tone, labels]) => labels.map(label => [label, tone])));
+const statusHeaders = new Set(['단계', '상태', '진행 상태', '접수 처리', '사용 상태']);
+
 function badge(label) {
-  const tone = ['긴급', '실주', '응답 지연', '기한 경과', '반려'].includes(label) ? 'red'
-    : ['높음', '업무 확장', '승인 대기', '기한 임박'].includes(label) ? 'amber'
-      : ['신규', '접수', '상담', '협상', '처리 중', '연락 중', '운영 필수'].includes(label) ? 'blue'
-        : ['수주', '해결', '승인', '전환 완료', '확정본'].includes(label) ? 'success'
-          : ['제안', '검토 완료'].includes(label) ? 'violet' : '';
+  const tone = toneByStatus.get(label) || '';
   return `<span class="badge ${tone}">${escapeHtml(label)}</span>`;
 }
 
@@ -233,17 +243,33 @@ function metric(label, value, note, icon, hero = false, attention = false) {
 
 function table(columns, rows, empty = '표시할 기록이 없습니다.', numericColumns = []) {
   if (!rows.length) return `<p class="empty">${empty}</p>`;
-  const alignment = columns.map(column => numericColumns.includes(column) ? ' class="number"' : '');
-  const head = columns.map((column, index) => `<th scope="col"${alignment[index]}>${column}</th>`).join('');
-  const body = rows.map(row => `<tr>${row.map((cell, index) => `<td${alignment[index] || ''}>${cell}</td>`).join('')}</tr>`).join('');
+  const status = columns.findIndex(column => statusHeaders.has(column));
+  const ordered = columns.map((_, index) => index);
+  if (status >= 0) ordered.unshift(ordered.splice(status, 1)[0]);
+  const attributes = columns.map((column, index) => index === status ? ' class="status-column"'
+    : numericColumns.includes(column) ? ' class="number"' : '');
+  const head = ordered.map(index => `<th scope="col"${attributes[index]}>${columns[index]}</th>`).join('');
+  const body = rows.map(row => `<tr>${ordered.map(index => `<td${attributes[index]}>${row[index] ?? ''}</td>`).join('')}</tr>`).join('');
   return `<div class="table-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
+function nextStepCell(title, due = '') {
+  return `<span class="next-step">${escapeHtml(title || '—')}</span>${due ? `<span class="row-sub">${titleDate(due)}</span>` : ''}`;
+}
+
+function dealNextStep(deal) {
+  const reorder = data.packReorders?.find(order => order.dealId === deal.id);
+  const visit = data.fieldVisits?.find(item => item.dealId === deal.id || item.id === reorder?.visitId);
+  if (visit) return packNextStep(visit);
+  return salesProgressFor(data, { deal, lead: data.leads.find(item => item.dealId === deal.id) }, day()).next;
+}
+
 function dealTable(deals) {
-  return table(['영업 기회', '단계', '거래 금액', '마감 예정', '담당자'], deals.map(deal => [
-    `${recordLink('deal', deal.id, deal.name)}<span class="row-sub">${escapeHtml(customer(deal.accountId))}</span>`,
-    badge(deal.stage), money(deal.amount), titleDate(deal.close), escapeHtml(ownerName(deal.owner)),
-  ]), undefined, ['거래 금액']);
+  return table(['단계', '영업 기회', '다음 업무', '거래 금액', '마감 예정', '담당자'], deals.map(deal => {
+    const next = dealNextStep(deal);
+    return [badge(deal.stage), `${recordLink('deal', deal.id, deal.name)}<span class="row-sub">${escapeHtml(customer(deal.accountId))}</span>`,
+      nextStepCell(next.title, next.due), money(deal.amount), titleDate(deal.close), escapeHtml(ownerName(deal.owner))];
+  }), undefined, ['거래 금액']);
 }
 
 function overviewDate(value, format = shortDate) {
@@ -339,9 +365,15 @@ function leadPage() {
   const matches = byOwner(data.leads, filters.leadOwner).filter(item => !filters.leads || packLeadStatus(item) === filters.leads);
   const controls = `${select('leadOwner', owners(), filters.leadOwner, 'data-filter aria-label="리드 담당자"', '전체 담당자')}${select('leads', [...leadStates, '상담 진행', '상담 보류', '상담 종료', '전환 완료'], filters.leads, 'data-filter aria-label="리드 상태"', '모든 상태')}`;
   return heading('리드', '포장할 음식과 관심 용기를 확인한 뒤 고객사 방문·샘플 상담을 시작하세요.', action('new-lead', '+ 리드 등록', 'primary')) +
-    `<section class="panel"><div class="view-top"><span class="muted">리드 ${matches.length}건</span><div class="filters">${controls}</div></div>${table(['고객 / 회사', '포장 용도·관심 모델', '유입 경로', '상태', '담당자', '접수일', '다음 연락일'], matches.map(item => [
-      `${recordLink('lead', item.id, item.name)}<span class="row-sub">${escapeHtml(item.company)}</span>`, escapeHtml([item.application,item.modelInterest].filter(Boolean).join(' · ')||'미정'), escapeHtml(ecoLeadSource(item)), badge(packLeadStatus(item)), escapeHtml(ownerName(item.owner)), titleDate(item.date.slice(0, 10)), `${titleDate(packLeadDue(item))}${packLeadDue(item) && packLeadDue(item) < day() ? ` ${badge('기한 경과')}` : ''}`,
-    ]))}</section>`;
+    `<section class="panel"><div class="view-top"><span class="muted">리드 ${matches.length}건</span><div class="filters">${controls}</div></div>${table(['고객 / 회사', '포장 용도·관심 모델', '유입 경로', '상태', '담당자', '접수일', '다음 업무'], matches.map(item => {
+      const visit = data.fieldVisits.find(record => record.leadId === item.id);
+      const deal = getRecord('deal', item.dealId);
+      const next = visit ? packNextStep(visit) : deal ? dealNextStep(deal) : salesProgressFor(data, { lead: item }, day()).next;
+      return [
+        `${recordLink('lead', item.id, item.name)}<span class="row-sub">${escapeHtml(item.company)}</span>`, escapeHtml([item.application, item.modelInterest].filter(Boolean).join(' · ') || '미정'),
+        escapeHtml(ecoLeadSource(item)), badge(packLeadStatus(item)), escapeHtml(ownerName(item.owner)), titleDate(item.date.slice(0, 10)), nextStepCell(next.title, next.due),
+      ];
+    }))}</section>`;
 }
 
 function accountPage() {
@@ -362,7 +394,10 @@ function pipelinePage() {
   const list = byOwner(data.deals, filters.pipeline);
   const lanes = stages.map(stage => {
     const matches = list.filter(deal => deal.stage === stage.name);
-    const cards = matches.map(deal => `<button class="deal-card" data-action="deal" data-id="${deal.id}"><strong>${escapeHtml(deal.name)}</strong><small>${escapeHtml(customer(deal.accountId))}</small><strong class="deal-amount">${money(deal.amount)}</strong><small>${titleDate(deal.close)} · ${escapeHtml(ownerName(deal.owner))}</small></button>`).join('');
+    const cards = matches.map(deal => {
+      const next = dealNextStep(deal);
+      return `<button class="deal-card" data-action="deal" data-id="${escapeHtml(deal.id)}"><strong>${escapeHtml(deal.name)}</strong><small>${escapeHtml(customer(deal.accountId))}</small><strong class="deal-amount">${money(deal.amount)}</strong><small>${titleDate(deal.close)} · ${escapeHtml(ownerName(deal.owner))}</small><small class="deal-next">다음 · ${escapeHtml(next.title)}</small></button>`;
+    }).join('');
     return `<section class="lane" style="--stage-color:${stage.color}"><div class="lane-head"><strong>${stage.name}</strong><span>${matches.length}건</span></div>${cards || '<p class="empty">거래 없음</p>'}</section>`;
   }).join('');
   return heading('파이프라인', '샘플 채택 후 작성한 견적과 확정 발주를 거래별로 확인하세요.', action('new-deal', '일반 거래 등록') + action('pack-new', '+ 방문 상담', 'primary')) +
@@ -376,14 +411,16 @@ function ticketsPage() {
   const list = matches.sort((a, b) => a.due.localeCompare(b.due));
   const controls = `${select('ticketOwner', owners(), filters.ticketOwner, 'data-filter aria-label="티켓 담당자"', '전체 담당자')}${select('tickets', ['미해결', '응답 지연', ...ticketStates], filter, 'data-filter aria-label="티켓 상태"', '모든 상태')}`;
   return heading('지원 티켓', '발주 품목의 납기·수량·품질 문의와 첫 응대 기한을 확인하세요.', action('new-ticket', '+ 티켓 접수') + action('pack-ticket-start', '발주에서 문의 접수', 'primary')) +
-    `<section class="panel"><div class="view-top"><span class="muted">티켓 ${list.length}건</span><div class="filters">${controls}</div></div>${table(['문의 제목', '우선순위', '상태', '응답 기한', '첫 응대', '담당자'], list.map(item => [
-      `${recordLink('ticket', item.id, item.title)}<span class="row-sub">${escapeHtml(customer(item.accountId))} · ${shortId(item.id)}</span>`, badge(item.priority), badge(item.status), titleDate(item.due), item.firstResponseAt ? `${titleDate(item.firstResponseAt)}${item.firstResponseAt.slice(0, 16) > (item.firstResponseDue || item.due) ? ` ${badge('기한 경과')}` : ''}` : badge(item.due <= now() ? '응답 지연' : '대기'), escapeHtml(ownerName(item.owner)),
+    `<section class="panel"><div class="view-top"><span class="muted">티켓 ${list.length}건</span><div class="filters">${controls}</div></div>${table(['문의 제목', '우선순위', '상태', '다음 업무', '응답 기한', '첫 응대', '담당자'], list.map(item => [
+      `${recordLink('ticket', item.id, item.title)}<span class="row-sub">${escapeHtml(customer(item.accountId))} · ${shortId(item.id)}</span>`, badge(item.priority), badge(item.status),
+      nextStepCell(({ 접수: '고객에게 첫 응대', '처리 중': '조치 결과 기록', '고객 답변 대기': '고객 회신 확인', 해결: '처리 완료' })[item.status]),
+      titleDate(item.due), item.firstResponseAt ? `${titleDate(item.firstResponseAt)}${item.firstResponseAt.slice(0, 16) > (item.firstResponseDue || item.due) ? ` ${badge('기한 경과')}` : ''}` : badge(item.due <= now() ? '응답 지연' : '대기'), escapeHtml(ownerName(item.owner)),
     ]))}</section>`;
 }
 
 function activitiesPage() {
   const list = byOwner(data.activities, filters.activities).slice().sort((a, b) => b.date.localeCompare(a.date));
-  return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? `<a class="button" href="${crmPath('/api/export')}" download>데이터 내보내기</a>` : '') +
+  return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? '<a class="button" href="/api/export" download>데이터 내보내기</a>' : '') +
     `<section class="panel"><div class="view-top"><span class="muted">활동 ${list.length}건</span>${select('activities', owners(), filters.activities, 'data-filter aria-label="활동 기록자"', '전체 기록자')}</div>${table(['유형', '내용', '고객사', '기록자', '기록 시각'], list.map(item => [
       escapeHtml(item.type), escapeHtml(item.text), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(item.date),
     ]))}</section>`;
@@ -417,10 +454,14 @@ const views = { 'pack-orders': packOrdersPage, 'field-sales': packPage, overview
 
 function render() {
   const route = currentRoute();
-  const loginView = ['login', 'signup', 'signup-pending'].includes(route) || Boolean(emailAccessLink()) || workspaceState === 'signed-out' || workspaceState === 'forbidden';
+  if (route === renderedRoute && changedForms(main).length) return;
+  const loginView = !isProposal && (['login', 'signup', 'signup-pending'].includes(route) || Boolean(emailAccessLink()) || workspaceState === 'signed-out' || workspaceState === 'forbidden');
   document.body.classList.toggle('auth-surface', loginView);
   const showAdminNavigation = !loginView && workspaceState === 'ready' && data.user?.role === 'admin';
   for (const entry of sidebar.querySelectorAll('[data-admin-only]')) entry.hidden = !showAdminNavigation;
+  if (isProposal) {
+    for (const entry of sidebar.querySelectorAll('a[href="#staff"], a[href="#enrollment"]')) entry.hidden = true;
+  }
   renderWorkspaceMenuTabs(route, !loginView && workspaceState === 'ready' ? data.user : null);
   if (loginView) {
     renderedRoute = '';
@@ -450,10 +491,11 @@ function render() {
   }
   const { user } = data;
   const signOut = user.auth === 'email' ? '<button class="profile-signout" type="button" data-action="email-signout" aria-label="로그아웃" title="로그아웃">로그아웃</button>'
-    : `<a class="profile-signout" target="_top" href="${crmBase ? crmPath('/logout') : '/signout-with-chatgpt?return_to=/'}" aria-label="로그아웃" title="로그아웃">로그아웃</a>`;
-  profile.innerHTML = `<span class="initial" aria-hidden="true" title="${escapeHtml(user.name)}">${escapeHtml([...user.name][0])}</span><div><strong>${escapeHtml(user.name)}</strong><small>${staffRoleLabels[user.role]}</small>${signOut}</div>`;
+    : '<a class="profile-signout" target="_top" href="/signout-with-chatgpt?return_to=/" aria-label="로그아웃" title="로그아웃">로그아웃</a>';
+  profile.innerHTML = `<span class="initial" aria-hidden="true" title="${escapeHtml(user.name)}">${escapeHtml([...user.name][0])}</span><div><strong>${escapeHtml(user.name)}</strong><small>${isProposal ? '고객 제안용 시안' : staffRoleLabels[user.role]}</small>${isProposal ? '' : signOut}</div>`;
   const histories = route === renderedRoute ? openedFollowupHistories(main) : new Map();
   main.innerHTML = views[route]();
+  rememberForms(main);
   restoreFollowupHistories(main, histories);
   if (renderedRoute !== route) {
     main.querySelector('.overview-hero, .page-heading')?.classList.add('view-enter');
@@ -472,6 +514,7 @@ function render() {
 function openDialog(title, subtitle, body) {
   if (!dialog.open) dialogTrigger = document.activeElement;
   dialog.innerHTML = `<header class="dialog-header"><div><h2 id="dialog-title" tabindex="-1">${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="icon-button" type="button" data-action="close" aria-label="닫기">×</button><div class="action-feedback dialog-feedback" data-dialog-feedback role="status"></div></header><div class="dialog-body">${body}</div>`;
+  rememberForms(dialog);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
   dialog.querySelector('#dialog-title').focus();
@@ -784,9 +827,9 @@ async function submitRecord(element, values) {
       retry.type = 'button';
       retry.className = 'button text';
       retry.textContent = '서버 기록 다시 열기';
-      retry.addEventListener('click', async () => {
+      retry.addEventListener('click', () => afterDraftCheck(dialog, async () => {
         if (await refreshWorkspace()) showRecord(kind, id);
-      });
+      }));
       errorSlot.append(' ', retry);
     }
   } finally { finish(); }
@@ -861,12 +904,11 @@ document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
   const { action: command, id } = control.dataset;
-  if (command === 'refresh') {
+  if (command === 'refresh') return afterDraftCheck(document, async () => {
     control.disabled = true;
-    if (await refreshWorkspace()) notify('서버에서 최신 데이터를 불러왔습니다.');
+    if (await refreshWorkspace()) notify(isProposal ? '이 브라우저에 저장된 데이터를 다시 불러왔습니다.' : '서버에서 최신 데이터를 불러왔습니다.');
     control.disabled = false;
-    return;
-  }
+  });
   if (Object.hasOwn(recordTypes, command)) { showRecord(command, id); return; }
   if (handlePackClick(command,id,control)) return;
   if (handleAdministrationClick(command, id, control)) return;
@@ -880,7 +922,7 @@ document.addEventListener('click', async event => {
     case 'menu': toggleMenu(control.getAttribute('aria-expanded') !== 'true'); break;
     case 'close-menu': toggleMenu(false); break;
     case 'search': openSearch(); break;
-    case 'close': dialog.close(); break;
+    case 'close': afterDraftCheck(dialog, () => dialog.close()); break;
     case 'new-lead': newLead(); break;
     case 'new-account': newAccount(); break;
     case 'address-search': await toggleAddressSearch(control); break;
@@ -981,12 +1023,28 @@ dialog.addEventListener('close', () => {
   else main.focus();
 });
 
+dialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  afterDraftCheck(dialog, () => dialog.close());
+});
+
 window.addEventListener('hashchange', () => {
-  if (dialog.open) dialog.close();
-  render();
-  window.scrollTo(0, 0);
-  if (!restoreWorkspaceMenuFocus(currentRoute())) main.focus({ preventScroll: true });
-  void syncFollowupViews();
+  const requestedHash = location.hash;
+  const navigate = () => {
+    if (location.hash !== requestedHash) history.replaceState(history.state, '', location.pathname + location.search + requestedHash);
+    renderedHash = requestedHash;
+    if (dialog.open) dialog.close();
+    render();
+    window.scrollTo(0, 0);
+    if (!restoreWorkspaceMenuFocus(currentRoute())) main.focus({ preventScroll: true });
+    void syncFollowupViews();
+  };
+  if (document.querySelector('form [data-pending]') || changedForms(document).length) {
+    history.replaceState(history.state, '', location.pathname + location.search + renderedHash);
+    afterDraftCheck(document, navigate);
+    return;
+  }
+  navigate();
 });
 
 restoreSidebarGroups();

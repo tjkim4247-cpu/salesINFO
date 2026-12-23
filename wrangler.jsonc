@@ -1,30 +1,10 @@
 {
   "name": "salesinfo-screen-preview",
-  "main": "cloudflare/worker.mjs",
   "compatibility_date": "2026-12-22",
   "workers_dev": true,
   "preview_urls": false,
-  "keep_vars": true,
-  "build": {
-    "command": "npm run build:worker"
-  },
   "assets": {
-    "directory": "./dist/server/pdf-assets",
-    "binding": "PDF_ASSETS",
-    "run_worker_first": true
-  },
-  "d1_databases": [
-    {
-      "binding": "WORK_DB",
-      "database_name": "salesinfo-work",
-      "database_id": "694a307b-d528-4309-9545-72d06f7ca1b4",
-      "migrations_dir": "drizzle"
-    },
-    {
-      "binding": "DEMO_DB",
-      "database_name": "salesinfo-demo",
-      "database_id": "9d866061-960a-4bb0-828e-e7c6ec56a6b8",
-      "migrations_dir": "drizzle"
-    }
-  ]
+    "directory": "./.salesinfo-local/browser-demo",
+    "not_found_handling": "404-page"
+  }
 }

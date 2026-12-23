@@ -324,6 +324,8 @@ main { max-width: 1600px; margin: 0 auto; padding: 30px var(--page-gutter) 48px;
 .badge.blue { background: var(--accent-soft); color: var(--accent); }
 .badge.violet { background: #f0ebff; color: #6242a3; }
 .badge.success { background: var(--success-soft); color: var(--success); }
+.badge.teal { background: #e0f4f3; color: #116765; }
+.badge.slate { background: #ecf1f6; color: #485970; }
 .view-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 17px; border-bottom: 1px solid var(--line); }
 .view-top .muted { font-size: .84rem; }
 .table-scroll { overflow: auto; }
@@ -334,6 +336,10 @@ th, td { padding: 11px 14px; border-bottom: 1px solid var(--line-light); white-s
 th:first-child, td:first-child { padding-left: 17px; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover, tbody tr:focus-within { background: var(--surface); }
+.status-column { width: 1%; }
+.status-column .badge { font-weight: 700; }
+.next-step { display: inline-block; min-width: 11ch; max-width: 28ch; white-space: normal; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.deal-card .deal-next { margin-top: 6px; color: #324f77; }
 .row-link, .source-link { border: 0; background: transparent; color: var(--accent); padding: 2px 0; text-align: left; font-weight: 700; font-size: inherit; text-decoration: none; }
 .row-link:hover, .source-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .row-sub { display: block; margin-top: 3px; font-size: .75rem; color: var(--muted); }
@@ -673,6 +679,8 @@ textarea { resize: vertical; min-height: 70px; }
 }
 dialog { max-height: calc(100dvh - 28px); width: min(680px, calc(100% - 26px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); box-shadow: 0 24px 72px #11264b42; }
 dialog::backdrop { background: #1224417a; }
+#discard-dialog { width: min(440px, calc(100% - 26px)); }
+#discard-dialog::backdrop { background: #12244150; }
 .dialog-header { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; background: linear-gradient(110deg, #fcfdff, #edf4ff); padding: 18px 21px; border-bottom: 1px solid var(--line); }
 .dialog-header > div { min-width: 0; }
 .dialog-header .icon-button { flex-shrink: 0; }

@@ -12,15 +12,11 @@ function pdfToBase64(bytes) {
   return btoa(binary);
 }
 
-async function loadQuotePdfFont(env) {
+async function loadQuotePdfFont() {
   if (!quotePdfFont) {
-    let source = quotePdfFontSource ? new Blob([bytesFromBase64(quotePdfFontSource)]).stream() : null;
-    if (!source && env.PDF_ASSETS) {
-      const asset = await env.PDF_ASSETS.fetch('https://salesinfo-assets.local/quote-font.gz');
-      if (asset.ok) source = asset.body;
-    }
-    if (!source) fail(503, '견적 PDF 글꼴을 불러오지 못했습니다.');
-    quotePdfFont = await new Response(source.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const compressed = bytesFromBase64(quotePdfFontSource);
+    const font = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+    quotePdfFont = await new Response(font).arrayBuffer();
   }
   return quotePdfFont;
 }
@@ -106,8 +102,8 @@ function drawQuotePdf(doc, quote) {
   }
 }
 
-async function renderQuotePdf(quote, env) {
-  const font = await loadQuotePdfFont(env);
+async function renderQuotePdf(quote) {
+  const font = await loadQuotePdfFont();
   const PDFDocument = loadQuotePdfKit();
   const doc = new PDFDocument({ size: 'A4', margin: 44, font, lang: 'ko-KR',
     info: { Title: quote.title, Author: 'salesINFO', CreationDate: new Date(`${quote.createdAt}+09:00`) } });
@@ -146,7 +142,7 @@ async function quotePdfResponse(db, env, id, deliveryId) {
     bytes = bytesFromBase64(delivery.attachmentPdf);
   } else {
     const current = await statement(db, `SELECT attachmentPdf FROM quote_deliveries WHERE quoteId = ? AND mode = ? AND status <> 'failed'`, [id, quoteMailMode(env)]).first();
-    bytes = current?.attachmentPdf ? bytesFromBase64(current.attachmentPdf) : await renderQuotePdf(quote, env);
+    bytes = current?.attachmentPdf ? bytesFromBase64(current.attachmentPdf) : await renderQuotePdf(quote);
   }
   return new Response(bytes, { headers: { ...baseHeaders, 'Content-Type': 'application/pdf',
     'Content-Disposition': `inline; filename="${quotePdfFilename(id)}"` } });

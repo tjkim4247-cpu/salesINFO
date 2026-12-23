@@ -19,9 +19,31 @@ function packStage(visit) {
   return samples.length ? '샘플 협의' : '방문 상담';
 }
 function packVisitList(rows) {
-  return rows.length ? rows.map(v => `<article class="pack-list-row"><div>${recordLink('pack-visit', v.id, v.purpose)}
-    <span class="row-sub">${escapeHtml(customer(v.accountId))} · ${escapeHtml(v.contact)} · ${v.visitedOn} · ${escapeHtml(ownerName(v.owner))}</span>
-    </div>${badge(packStage(v))}</article>`).join('') : '<p class="panel-caption">표시할 상담이 없습니다.</p>';
+  return table(['진행 상태', '상담', '다음 업무', '담당자'], rows.map(visit => {
+    const next = packNextStep(visit);
+    return [badge(packStage(visit)), `${recordLink('pack-visit', visit.id, visit.purpose)}
+      <span class="row-sub">${escapeHtml(customer(visit.accountId))} · ${titleDate(visit.visitedOn)}</span>`,
+      nextStepCell(next.title, next.due), escapeHtml(ownerName(visit.owner))];
+  }), '표시할 상담이 없습니다.');
+}
+
+function packNextStep(visit) {
+  if (visit.disposition === '종료') return { title: '상담 종료' };
+  if (visit.disposition === '보류') return { title: '보류 사유 확인 후 상담 재개 검토' };
+  const order = packPurchases(visit).at(-1);
+  if (order) return packOrderNextStep(order);
+  const quote = data.quotes.find(item => item.id === visit.quoteId);
+  if (quote) return quoteNextStep(quote);
+  const stage = packStage(visit);
+  const fallback = {
+    '방문 상담': '샘플 전달 계획 등록',
+    '샘플 협의': '전달 품목과 샘플 일정 확인',
+    '회신 대기': '샘플 평가와 채택 여부 기록',
+    '맞춤 개발': '개발 시안 검토 결과 기록',
+    '채택 후 미발주': '채택 조합으로 견적 작성',
+  };
+  const specific = ['방문 상담', '샘플 협의'].includes(stage) && visit.nextAction;
+  return { title: specific || fallback[stage] || visit.nextAction || '상담 후속 조치 확인', due: visit.due };
 }
 function packResults() {
   const search = packSearch.trim().toLocaleLowerCase();

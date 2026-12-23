@@ -359,12 +359,18 @@ function contractsPage() {
   const today = day();
   const matches = matchingContracts(owner, status, today);
   if (status === renewalReview) matches.sort((a, b) => a.renewalOn.localeCompare(b.renewalOn));
-  const rows = matches.map(item => [recordLink('contract', item.id, item.title), escapeHtml(customer(item.accountId)), workflowBadge(contractLabel(item, today)), krw(item.amount), escapeHtml(fullDate(item.endsOn)), escapeHtml(fullDate(item.renewalOn))]);
+  const rows = matches.map(item => {
+    const label = contractLabel(item, today);
+    const next = ({ 준비: '계약 내용과 시작일 확인', '시작 예정': '계약 시작 확인', 만료: '종료 또는 갱신 여부 확인', 종료: '종료 처리 완료' })[label]
+      || (item.renewalOn ? '갱신 범위와 조건 검토' : '갱신 검토일 확인');
+    return [recordLink('contract', item.id, item.title), escapeHtml(customer(item.accountId)), workflowBadge(label), krw(item.amount),
+      escapeHtml(fullDate(item.endsOn)), escapeHtml(fullDate(item.renewalOn)), nextStepCell(next)];
+  });
   return heading('계약·갱신', '수주한 거래를 계약으로 등록하고 종료일과 갱신 검토일을 관리하세요.', action('new-contract', '+ 계약 등록', 'primary')) +
     `<section class="panel"><div class="view-top"><span class="muted">계약 ${number.format(matches.length)}건</span><div class="filters">
       ${lifecycleListOwner('contractOwner', owner, '계약 담당자')}
       ${select('contractFilter', lifecycleListSettings.contracts.statuses, status, 'data-lifecycle-list-filter="status" aria-label="계약 상태"', '모든 상태')}
-    </div></div>${table(['계약명', '고객사', '상태', '계약 금액', '종료일', '갱신 검토일'], rows, '조건에 맞는 계약이 없습니다.', ['계약 금액'])}</section>`;
+    </div></div>${table(['계약명', '고객사', '상태', '계약 금액', '종료일', '갱신 검토일', '다음 업무'], rows, '조건에 맞는 계약이 없습니다.', ['계약 금액'])}</section>`;
 }
 
 function relatedContracts(kind, item) {
@@ -501,6 +507,7 @@ document.addEventListener('submit', async event => {
   try {
     const endpoint = kind === 'contract' ? '/api/contracts' : '/api/followups';
     const result = await api(endpoint, { action: step, id: form.dataset.id, version: Number(form.dataset.version), values });
+    rememberForm(form);
     if (form.hasAttribute('data-calendar-followup')) selectSavedCalendarFollowup(values.due, values.owner || workById(form.dataset.id)?.owner);
     const message = kind === 'contract' ? '계약을 저장했습니다.' : ({
       create: salesPanel ? '후속 업무를 등록했습니다.' : '후속 업무를 저장했습니다.',

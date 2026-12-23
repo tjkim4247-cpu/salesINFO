@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { catalogChangeHeaders, catalogChangeSheet, catalogStatusLabels } from '../dist/catalog-import-xlsx.js';
 
 const project = new URL('../', import.meta.url);
@@ -21,6 +21,7 @@ const files = [
   ['/eco-samples.js', 'eco-samples.js', 'text/javascript; charset=utf-8'],
   ['/pack-lifecycle.js', 'pack-lifecycle.js', 'text/javascript; charset=utf-8'],
   ['/field-sales.js', 'field-sales.js', 'text/javascript; charset=utf-8'],
+  ['/form-guard.js', 'form-guard.js', 'text/javascript; charset=utf-8'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
 ];
 
@@ -42,9 +43,7 @@ const operations = await readFile(new URL('worker/operations.mjs', project), 'ut
 const quoteDelivery = await readFile(new URL('worker/quote-delivery.mjs', project), 'utf8');
 const quotePdf = await readFile(new URL('worker/quote-pdf.mjs', project), 'utf8');
 const pdfkit = await readFile(new URL('node_modules/pdfkit/js/pdfkit.standalone.js', project), 'utf8');
-const workerBuild = process.argv.includes('--workers');
-const quotePdfFontFile = new URL('worker/assets/NotoSansKR-Regular.ttf.gz', project);
-const quotePdfFont = workerBuild ? '' : (await readFile(quotePdfFontFile)).toString('base64');
+const quotePdfFont = await readFile(new URL('worker/assets/NotoSansKR-Regular.ttf.gz', project));
 const quotePdfLibrary = `let quotePdfKit;
 function loadQuotePdfKit() {
   if (quotePdfKit) return quotePdfKit;
@@ -54,7 +53,7 @@ ${pdfkit}
   quotePdfKit = module.exports;
   return quotePdfKit;
 }
-const quotePdfFontSource = '${quotePdfFont}';`;
+const quotePdfFontSource = '${quotePdfFont.toString('base64')}';`;
 const ecoSamples = await readFile(new URL('worker/eco-samples.mjs',project),'utf8');
 const fieldSales = await readFile(new URL('worker/field-sales.mjs', project), 'utf8');
 const packLifecycle = await readFile(new URL('worker/pack-lifecycle.mjs', project), 'utf8');
@@ -72,11 +71,4 @@ await mkdir(output, { recursive: true });
 const catalogExportSchema = `const catalogChangeHeaders = ${JSON.stringify(catalogChangeHeaders)};
 const catalogChangeSheet = ${JSON.stringify(catalogChangeSheet)};
 const catalogStatusLabels = ${JSON.stringify(catalogStatusLabels)};`;
-const bundle = `${worker}\n${fieldSales}\n${ecoSamples}\n${packLifecycle}\n${operations}\n${quoteDelivery}\n${quotePdf}\n${quotePdfLibrary}\n${lifecycle}\n${admin}\n${meetings}\n${xlsx}\n${meetingExport}\n${staff}\n${emailAuth}\n${enrollment}\n${catalogExportSchema}\nconst catalogTemplateSource = '${catalogTemplate.toString('base64')}';\nconst staticAssets = new Map(${JSON.stringify(assets)});\n`;
-await writeFile(new URL(workerBuild ? 'workers.js' : 'index.js', output), bundle);
-if (workerBuild) {
-  const pdfAssets = new URL('pdf-assets/', output);
-  await mkdir(pdfAssets, { recursive: true });
-  await copyFile(quotePdfFontFile, new URL('quote-font.gz', pdfAssets));
-  await copyFile(new URL('worker/assets/NotoSansKR-OFL.txt', project), new URL('NotoSansKR-OFL.txt', pdfAssets));
-}
+await writeFile(new URL('index.js', output), `${worker}\n${fieldSales}\n${ecoSamples}\n${packLifecycle}\n${operations}\n${quoteDelivery}\n${quotePdf}\n${quotePdfLibrary}\n${lifecycle}\n${admin}\n${meetings}\n${xlsx}\n${meetingExport}\n${staff}\n${emailAuth}\n${enrollment}\n${catalogExportSchema}\nconst catalogTemplateSource = '${catalogTemplate.toString('base64')}';\nconst staticAssets = new Map(${JSON.stringify(assets)});\n`);

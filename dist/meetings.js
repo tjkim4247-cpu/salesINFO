@@ -33,7 +33,7 @@ function meetingStatus(report) {
   if (report.finalized) {
     return `<section class="meeting-state archived-state" aria-label="회의 확정 상태">
       <div>${badge('확정본')}<p>${report.finalized.at.slice(0, 4)}년 ${titleDate(report.finalized.at)} · ${escapeHtml(report.finalized.by)}</p></div>
-      <a class="button primary" href="${crmPath('/api/weekly-meetings/export')}?week=${encodeURIComponent(report.week)}" download>엑셀 다운로드</a>
+      <a class="button primary" href="/api/weekly-meetings/export?week=${encodeURIComponent(report.week)}" download>엑셀 다운로드</a>
     </section>`;
   }
   const controls = data.user.role === 'admin' ? action('meeting-finalize', '실적·회의록 확정', 'primary', report.week) : '';
@@ -130,6 +130,7 @@ function meetingFollowups(week) {
 function drawWeeklyMeeting(host, report) {
   visibleMeetingReport = report;
   host.innerHTML = `${meetingStatus(report)}${meetingResults(report)}<div class="meeting-workspace">${meetingMinutes(report)}${meetingFollowups(report.week)}</div>`;
+  rememberForms(host);
 }
 
 function showMeetingRecords(selection) {
@@ -206,13 +207,15 @@ function handleMeetingClick(command, week) {
     return true;
   }
   if (command !== 'meeting-week') return false;
-  selectedMeetingWeek = week;
-  if (dialog.open) dialog.close();
-  if (currentRoute() !== 'weekly') location.hash = 'weekly';
-  else {
-    render();
-    main.focus({ preventScroll: true });
-  }
+  afterDraftCheck(document, () => {
+    selectedMeetingWeek = week;
+    if (dialog.open) dialog.close();
+    if (currentRoute() !== 'weekly') location.hash = 'weekly';
+    else {
+      render();
+      main.focus({ preventScroll: true });
+    }
+  });
   return true;
 }
 
@@ -273,7 +276,9 @@ async function submitMeetingFinalization(form) {
 document.addEventListener('change', event => {
   const control = event.target;
   if (!control.hasAttribute('data-meeting-date') || !control.value || !control.reportValidity()) return;
-  handleMeetingClick('meeting-week', calendarMonday(control.value));
+  const selected = calendarMonday(control.value);
+  control.value = selectedMeetingWeek || currentMeetingWeek();
+  handleMeetingClick('meeting-week', selected);
 });
 
 document.addEventListener('input', event => {
@@ -308,6 +313,7 @@ document.addEventListener('submit', async event => {
     if (form.isConnected) {
       form.dataset.version = result.minutes.version;
       input.value = result.minutes.minutes;
+      rememberForm(form);
       form.closest('.panel').querySelector('.panel-caption').textContent =
         `마지막 저장 · ${shortDate(result.minutes.updatedAt)} · ${result.minutes.updatedByName}`;
       notify('회의록을 저장했습니다.', 'success', form.querySelector('[data-form-feedback]'));

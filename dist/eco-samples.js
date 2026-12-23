@@ -21,11 +21,11 @@ function ecoInbox() {
   const rows=data.ecoRequests.map(r=>{
     const v=packVisitById(r.visitId);
     return [recordLink('pack-visit',v.id,ecoOrigin(r)),escapeHtml(customer(v.accountId)),escapeHtml(v.purpose),
-      badge(r.status),escapeHtml(ecoSalesStage(v,r)),escapeHtml(ownerName(v.owner)),titleDate(r.requestedAt.slice(0,10))];
+      badge(r.status),nextStepCell(ecoSalesStage(v,r),v.due),escapeHtml(ownerName(v.owner)),titleDate(r.requestedAt.slice(0,10))];
   });
   return `<section class="panel operation-panel">${panelHead('에코두레 샘플 접수','게시글 신청과 샘플실 전화 예약을 기록합니다. 현재는 담당자가 직접 접수합니다.')}
     <div class="operation-body"><div class="pack-tools">${action('pack-eco-board','게시글 신청 접수','primary')}${action('pack-eco-room','샘플실 전화 예약 접수')}</div>
-    ${rows.length?table(['접수 경로','고객사','상담 용도','접수 처리','후속 영업','담당자','접수일'],rows):'<p class="panel-caption">접수된 에코두레 샘플 신청이 없습니다.</p>'}
+    ${rows.length?table(['접수 경로','고객사','상담 용도','접수 처리','다음 업무','담당자','접수일'],rows):'<p class="panel-caption">접수된 에코두레 샘플 신청이 없습니다.</p>'}
     <a href="https://dure09801.cafe24.com/board/free/list.html?board_no=5" target="_blank" rel="noopener noreferrer">에코두레 샘플신청 게시판 열기</a></div></section>`;
 }
 

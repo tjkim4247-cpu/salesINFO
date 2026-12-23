@@ -6,7 +6,8 @@ const owner = 'local-owner';
 const ownerName = '시연 운영 관리자';
 const ownerEmail = 'demo-admin@salesinfo.example';
 const store = 'workspace';
-const key = 'snapshot';
+// The proposal has its own baseline while older browser demo records remain in IndexedDB.
+const key = 'proposal-workspace';
 const scope = self.registration.scope;
 let storage;
 let sqlite;
@@ -58,7 +59,7 @@ function saveSnapshot(storageDb, expected, bytes) {
 }
 
 function sampleData() {
-  samples ??= fetch(new URL('screen-demo-samples.sqlite', scope)).then(async response => {
+  samples ??= fetch(new URL('screen-demo-samples.sqlite', scope), { cache: 'no-cache' }).then(async response => {
     if (!response.ok) throw new Error('Sample database unavailable');
     return new Uint8Array(await response.arrayBuffer());
   }).catch(error => {
@@ -78,7 +79,7 @@ async function runDemoRequest(request, url, clientId) {
     }
   }
   if ((url.pathname.startsWith('/api/auth/') && url.pathname !== '/api/auth/mode') ||
-      url.pathname === '/api/intake-key' || url.pathname.startsWith('/api/jobs/')) {
+      ['/api/intake-key', '/api/admin/staff', '/api/admin/enrollment'].includes(url.pathname) || url.pathname.startsWith('/api/jobs/')) {
     return errorResponse('시안에서는 외부 연동과 실제 로그인 설정을 사용하지 않습니다.', 403);
   }
   sqlite ??= initSqlJs({ locateFile: filename => new URL(filename, scope).href }).catch(error => {

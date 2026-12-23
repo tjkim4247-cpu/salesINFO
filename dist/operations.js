@@ -24,7 +24,7 @@ function intakePage() {
     field('문의 내용', '<textarea name="note" required maxlength="1000"></textarea>', true),
   ].join('')}</div>`, '문의 접수');
   const admin = data.user.role === 'admin';
-  const integration = admin ? `<section class="panel operation-panel">${panelHead('외부 웹사이트 연동', '외부 문의 폼의 서버에서 비공개 접수 API로 제출할 수 있습니다.')}<div class="operation-body"><code>POST /api/web-inquiries</code><p class="panel-caption">에코두레 자동 수신은 향후 연동 대상입니다. 연결할 때는 서버에서 발급한 연동 키와 원문 게시글 번호를 사용합니다.</p>${action('intake-key', data.intakeKeyConfigured ? '연동 키 교체' : '연동 키 발급')}</div></section>` : '';
+  const integration = admin && !isProposal ? `<section class="panel operation-panel">${panelHead('외부 웹사이트 연동', '외부 문의 폼의 서버에서 비공개 접수 API로 제출할 수 있습니다.')}<div class="operation-body"><code>POST /api/web-inquiries</code><p class="panel-caption">에코두레 자동 수신은 향후 연동 대상입니다. 연결할 때는 서버에서 발급한 연동 키와 원문 게시글 번호를 사용합니다.</p>${action('intake-key', data.intakeKeyConfigured ? '연동 키 교체' : '연동 키 발급')}</div></section>` : '';
   return heading('웹 문의', '접수한 문의는 리드로 저장되고 유형별 담당자에게 자동 배정됩니다.',
     admin ? '<a class="button" href="#inquiry-routing">웹 문의 배정 규칙</a>' : '') +
     ecoInbox() + `<div class="operations-grid"><section class="panel operation-panel">${panelHead('일반 문의 양식', '회신받을 이메일과 문의 내용을 입력하세요.')}<div class="operation-body">${action('pack-web','용기 샘플 신청 접수')}${form}</div></section>${integration}</div>`;
@@ -52,6 +52,22 @@ function quotesPage() {
     `<section class="panel"><div class="view-top"><span class="muted" data-quote-count role="status"></span><div class="filters">${input('quoteQuery', quoteQuery, 'class="filter-search" type="search" data-quote-query aria-label="견적 검색" placeholder="견적 제목, 고객사 또는 번호"')}${select('quoteOwner', owners(), quoteOwner, 'data-quote-filter aria-label="견적 담당자"', '전체 담당자')}${select('quoteFilter', quoteStates, activeQuoteFilter, 'data-quote-filter aria-label="견적 상태"', '모든 상태')}</div></div><div data-quote-results></div></section>`;
 }
 
+function quoteNextStep(quote) {
+  const order = data.fieldOrders?.find(item => item.quoteId === quote.id);
+  if (order) return packOrderNextStep(order);
+  const deal = getRecord('deal', quote.dealId);
+  if (deal?.stage === '실주') return { title: '거래 종료' };
+  if (deal?.stage === '수주') return { title: '계약·납품 후속 업무 확인' };
+  const due = quote.validUntil;
+  if (due < day()) return { title: '견적 유효일과 조건 재확인', due };
+  const fieldQuote = data.fieldVisits?.some(item => item.quoteId === quote.id);
+  return { title: ({
+    초안: '견적 확인 후 승인 요청', '승인 대기': '조건 검토 후 승인 또는 반려',
+    승인: fieldQuote ? '고객 수락 확인 후 초도 발주 등록' : '고객 수락 확인 후 수주 기록',
+    반려: '반려 사유 확인 후 수정 및 재요청',
+  })[quote.status], due };
+}
+
 function drawQuoteResults() {
   const host = main.querySelector('[data-quote-results]');
   if (!host) return;
@@ -64,10 +80,11 @@ function drawQuoteResults() {
     if (event.action === '승인 요청' && !requested.has(event.quoteId)) requested.set(event.quoteId, event.date);
   }
   main.querySelector('[data-quote-count]').textContent = `견적 ${number.format(matches.length)}건`;
-  host.innerHTML = table(['견적 제목', '고객사', '담당자', '상태', '총액', '최근 요청일', '유효일'], matches.map(quote => [
+  host.innerHTML = table(['견적 제목', '고객사', '담당자', '상태', '총액', '최근 요청일', '유효일', '다음 업무'], matches.map(quote => [
       `${recordLink('quote', quote.id, quote.title)}<span class="row-sub">${escapeHtml(quote.dealName)}</span>`,
-      escapeHtml(quote.customerName), escapeHtml(ownerName(quote.dealOwner)), badge(quote.status), krw(quote.total), titleDate(requested.get(quote.id)), escapeHtml(fullDate(quote.validUntil)),
-    ]), '조건에 맞는 견적이 없습니다.');
+      escapeHtml(quote.customerName), escapeHtml(ownerName(quote.dealOwner)), badge(quote.status), krw(quote.total), titleDate(requested.get(quote.id)),
+      escapeHtml(fullDate(quote.validUntil)), nextStepCell(quoteNextStep(quote).title),
+    ]), '조건에 맞는 견적이 없습니다.', ['총액']);
 }
 
 function quoteLine(item = {}, savedIndex) {
@@ -203,13 +220,13 @@ function refreshQuoteMath() {
 }
 
 function quoteDocumentLink(quote, label) {
-  return `<a class="button" href="${crmPath(`/quotes/${quote.id}/print`)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  return `<a class="button" href="/quotes/${quote.id}/print" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
 function quotePdfLink(quote, label, deliveryId = '') {
   const query = deliveryId ? `?delivery=${encodeURIComponent(deliveryId)}` : '';
   const styling = deliveryId ? '' : ' class="button"';
-  return `<a${styling} href="${crmPath(`/quotes/${quote.id}/pdf`)}${query}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  return `<a${styling} href="/quotes/${quote.id}/pdf${query}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
 function quoteDeliveryAction(quote) {
@@ -457,7 +474,7 @@ function showQuote(id) {
   }));
   const links = `${recordLink('deal', quote.dealId, '연결 거래 보기')}${contracts.map(item => ` · ${recordLink('contract', item.id, item.title)}`).join('')}`;
   const details = facts([['연결 거래', quote.dealName], ['담당자', ownerName(quote.dealOwner)], ['유효일', fullDate(quote.validUntil)],
-    ['공급가액', krw(quote.net)], ['부가세 및 총액', `${krw(quote.tax)} · ${krw(quote.total)}`]]);
+    ['다음 업무', quoteNextStep(quote).title], ['공급가액', krw(quote.net)], ['부가세 및 총액', `${krw(quote.tax)} · ${krw(quote.total)}`]]);
   const history = timeline([...deliveries, ...review], entry => {
     if (!entry.hasMessage && !entry.hasPdf) return '';
     return `<div class="quote-delivery-actions">${entry.hasMessage ? action('show-quote-email', '발송 내용 보기', 'text', entry.deliveryId) : ''}
@@ -602,12 +619,14 @@ document.addEventListener('submit', async event => {
     if (operation === 'intake') {
       form.dataset.submission ||= crypto.randomUUID();
       const receipt = await api('/api/web-inquiries', { ...fields, submissionId: form.dataset.submission });
+      rememberForm(form);
       await refreshWorkspace();
       const lead = getRecord('lead', receipt.id);
       openDialog('문의를 접수했습니다', shortId(receipt.id), `<p>${lead ? `${escapeHtml(ownerName(lead.owner))} 담당자에게 배정했습니다.` : '영업 워크스페이스에 문의를 저장했습니다.'}</p><div class="form-end">${recordLink('lead', receipt.id, '등록된 리드 보기')}</div>`);
     } else if (operation === 'routes') {
       const mapping = Object.fromEntries(['기본', ...webTopics].map((topic, index) => [topic, fields[`route-${index}`]]));
       await api('/api/inquiry-routes', { mapping });
+      rememberForm(form);
       await refreshWorkspace();
       notify('담당자 배정 규칙을 저장했습니다.', 'success', feedback);
     } else if (operation === 'intake-key') {

@@ -127,7 +127,7 @@ async function authenticatedActor(request, env) {
   }
   if (emailOnly(env)) fail(401, '이메일로 로그인해 주세요.');
   const actor = identity(request);
-  return { actor, user: { ...await membership(env.DB, actor, env), auth: env.SALESINFO_AUTH_MODE === 'access' ? 'access' : 'chatgpt' } };
+  return { actor, user: { ...await membership(env.DB, actor, env), auth: 'chatgpt' } };
 }
 
 async function emailAuthenticationApi(request, url, env, context) {
