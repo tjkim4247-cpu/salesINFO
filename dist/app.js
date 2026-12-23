@@ -1106,7 +1106,16 @@ document.addEventListener('click', async event => {
     case 'new-lead': newLead(); break;
     case 'new-account': newAccount(); break;
     case 'address-search': await toggleAddressSearch(control); break;
-    case 'address-map': showAddressMap(control); break;
+    case 'add-delivery-site': {
+      const list = control.form.querySelector('[data-delivery-sites]');
+      list.insertAdjacentHTML('beforeend', addressBlock({}, true, true));
+      list.lastElementChild.querySelector('[data-address-field="name"]').focus();
+      break;
+    }
+    case 'remove-delivery-site':
+      control.form.querySelector('[data-action="add-delivery-site"]').focus();
+      control.closest('[data-delivery-site]').remove();
+      break;
     case 'add-account-contact': {
       const list = control.form.querySelector('[data-account-contact-list]');
       list.insertAdjacentHTML('beforeend', accountContactRow());
@@ -1135,7 +1144,7 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
-  if (input.name === 'baseAddress') updateAddressMap(input.closest('.account-address'), input.value);
+  if (input.dataset.addressField === 'baseAddress') queueAddressMap(input);
   if (input.dataset.input === 'global') refreshSearchResults();
   if (input.dataset.input === 'analysis') {
     analysisQuery = input.value;
@@ -1154,6 +1163,7 @@ document.addEventListener('input', event => {
 
 document.addEventListener('change', event => {
   const select = event.target;
+  if (select.dataset.addressField === 'baseAddress') updateAddressMap(select.closest('.account-address'), select.value);
   if (select.hasAttribute('data-search-kind')) {
     refreshSearchResults();
     return;
@@ -1183,9 +1193,11 @@ document.addEventListener('submit', event => {
       return;
     }
   }
-  const fields = [...new FormData(form)].filter(([key]) => !key.startsWith('extraContact'));
+  const fields = [...new FormData(form)].filter(([key]) => !key.startsWith('extraContact') && !key.startsWith('deliverySite'));
   const values = Object.fromEntries(fields.map(([key, value]) => [key, value.trim()]));
   const contacts = form.querySelector('[data-account-contact-list]');
+  const sites = form.querySelector('[data-delivery-sites]');
+  if (sites) values.deliverySites = editedDeliverySites(sites);
   if (contacts) values.extraContacts = editedAccountContacts(contacts);
   submitRecord(form, values);
 });

@@ -29,7 +29,7 @@ assert.deepEqual(database.exec(`SELECT count(*) FROM field_orders o JOIN quotes 
 assert.equal(database.exec('SELECT id FROM catalog_items WHERE codeKey <> lower(code)').length, 0);
 
 async function readAsset(path) {
-  const response = await crm.fetch(new Request(`https://salesinfo-screen.example${path}`), {}, {});
+  const response = await crm.fetch(new Request(`https://salesinfo-screen.example${path}`), { SALESINFO_GOOGLE_MAPS_EMBED_KEY: process.env.SALESINFO_GOOGLE_MAPS_EMBED_KEY }, {});
   assert.equal(response.status, 200, `Could not export ${path}`);
   return response.text();
 }
@@ -75,7 +75,7 @@ const serviceVersion = createHash('sha256').update(await readFile(new URL('scree
   .update(sampleBytes).digest('hex').slice(0, 16);
 await writeFile(new URL('index.html', output), html.replace('src="screen-preview.js"', `src="screen-preview.js?v=${serviceVersion}" data-worker="/screen-demo-service.js?v=${serviceVersion}"`));
 
-await writeFile(new URL('_headers', output), `/*\n  Cache-Control: no-cache\n  X-Robots-Tag: noindex, nofollow\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js; frame-src 'self' https://postcode.map.kakao.com https://www.google.com/maps/embed/; upgrade-insecure-requests; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n`);
+await writeFile(new URL('_headers', output), `/*\n  Cache-Control: no-cache\n  X-Robots-Tag: noindex, nofollow\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js; frame-src 'self' https://postcode.map.kakao.com https://www.google.com/maps/embed/ https://www.google.com/maps; upgrade-insecure-requests; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n`);
 await writeFile(new URL('robots.txt', output), 'User-agent: *\nDisallow: /\n');
 await writeFile(new URL('404.html', output), '<!doctype html><html lang="ko"><meta charset="utf-8"><title>salesINFO 체험 시안</title><p>이 주소는 체험 시안에서 사용할 수 없습니다.</p><a href="/">영업 현황으로 이동</a></html>');
 console.log(`Browser demo built at ${fileURLToPath(output)}`);

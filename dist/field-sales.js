@@ -112,16 +112,66 @@ function packPartEditor(id = '') {
   }], String(part?.available ?? 1)));
   openDialog('용기 규격 설정', item?.name || '기존 품목에 용기 사양과 호환 정보를 연결하세요.', packForm('part', item, `<div class="form-grid">${fields}</div>`, '규격 저장'));
 }
-function sampleInfo(sample) {
-  const prior = data.fieldSamples.find(p => p.id === sample.replacesId);
-  return `<article class="pack-sample"><header><strong>${escapeHtml(sample.bundle)} · ${escapeHtml(sample.spec.part)}</strong>${badge(sample.status)}</header>
-    <p>${escapeHtml(sample.spec.name)} · ${escapeHtml(sample.spec.code)} · ${number.format(sample.quantity)}개</p>
-    <small>${escapeHtml([sample.spec.material, sample.spec.dimensions, sample.spec.color].filter(Boolean).join(' · '))} · ${sample.delivery} · ${sample.deliveredOn || sample.plannedOn}
-    ${sample.reviewOn ? ' · 확인 ' + sample.reviewOn : ''}</small>
-    ${sample.address ? `<p>수령처 ${escapeHtml(sample.address)}</p>` : ''}
-    ${prior ? `<p>교체 전 샘플 · ${escapeHtml(prior.spec.code)}</p>` : ''}
+function sampleInfo(sample, actions, canAttach) {
+  const spec = sample.spec;
+  const prior = sample.replacesId && data.fieldSamples.find(p => p.id === sample.replacesId);
+  const details = [
+    ['조합 · 파트', [sample.bundle, spec.part].filter(Boolean).join(' · ')],
+    ['규격', [spec.material, spec.dimensions, spec.color].filter(Boolean).join(' · ')],
+    [sample.deliveredOn ? '실제 전달' : '전달 예정', [sample.deliveredOn || sample.plannedOn, sample.delivery].filter(Boolean).join(' · ')],
+    ['평가 확인일', sample.reviewOn], ['수령처', sample.address],
+    ['교체 전 샘플', prior?.spec.code], ['고객 의견', sample.feedback]
+  ];
+  return `<details class="sample-history-row"><summary>
+    <span class="sample-identity"><strong>${escapeHtml(spec.name)}</strong><small>${escapeHtml(spec.code)}</small></span>
+    <span class="sample-quantity">${number.format(sample.quantity)}개</span>${badge(sample.status)}
+    </summary><div class="sample-history-detail">
+    ${facts(details.filter(([,value]) => value))}
     ${sample.history.length ? `<details><summary>고객 평가 이력 (${sample.history.length})</summary>${sample.history.map(h => `<p>${escapeHtml(h.date)} · ${escapeHtml(h.actor)} · ${badge(h.status)} · ${escapeHtml(h.feedback)}</p>`).join('')}</details>` : ''}
-    ${sample.feedback ? `<p>고객 의견 · ${escapeHtml(sample.feedback)}</p>` : ''}`;
+    ${actions}${attachmentPanel('sample', sample.id, '샘플 사진·평가 자료', canAttach)}
+    </div></details>`;
+}
+
+function showSampleHistory(samples, renderRow) {
+  const section = dialog.querySelector('[data-sample-history]');
+  const pageSize = 6;
+  const paged = samples.length > pageSize;
+  section.innerHTML = `<div class="sample-history-head"><h3>샘플 이력 · ${number.format(samples.length)}건</h3>
+    ${paged ? '<input type="search" aria-label="샘플 검색" placeholder="품목명·코드·상태 검색">' : ''}</div>
+    <div class="sample-history-list"></div>
+    ${paged ? `<div class="sample-history-pages"><span role="status"></span>
+      <button type="button" class="button" data-page="-1" aria-label="샘플 이전 페이지">이전</button>
+      <button type="button" class="button" data-page="1" aria-label="샘플 다음 페이지">다음</button></div>` : ''}`;
+  const list = section.querySelector('.sample-history-list');
+  const search = section.querySelector('input');
+  const pages = section.querySelector('.sample-history-pages');
+  let page = 0;
+  function draw() {
+    const query = search?.value.trim().toLocaleLowerCase();
+    const matches = query ? samples.filter(s =>
+      [s.spec.name, s.spec.code, s.bundle, s.spec.part, s.status].some(value => value?.toLocaleLowerCase().includes(query))) : samples;
+    const start = page * pageSize;
+    const rows = matches.slice(start, start + pageSize);
+    list.innerHTML = rows.length ? rows.map(renderRow).join('') :
+      `<p class="muted">${query ? '검색 결과가 없습니다.' : '등록된 샘플이 없습니다.'}</p>`;
+    if (pages) {
+      pages.querySelector('[role="status"]').textContent = matches.length ?
+        `${start + 1}–${start + rows.length} / ${number.format(matches.length)}건` : '0건';
+      for (const button of pages.querySelectorAll('button')) {
+        button.hidden = matches.length <= pageSize;
+        button.disabled = Number(button.dataset.page) < 0 ? page === 0 : start + rows.length >= matches.length;
+      }
+    }
+  }
+  search?.addEventListener('input', () => { page = 0; draw(); });
+  pages?.addEventListener('click', event => {
+    const button = event.target.closest('[data-page]');
+    if (!button || button.disabled) return;
+    page += Number(button.dataset.page);
+    draw();
+    list.querySelector('summary').focus();
+  });
+  draw();
 }
 function packAcceptanceEditor(visit) {
   const quote = data.quotes.find(q => q.id === visit.quoteId);
@@ -164,20 +214,25 @@ function showPackVisit(id) {
     sampling = editable && !order && (!quote || ['초안', '반려'].includes(quote.status));
   const eco=ecoFor(id);
   const isEcoMail=s=>eco?.channel==='board' && eco.decisions.some(d=>d.sampleId===s.id);
-  const lines = samples.map(s => sampleInfo(s) + (sampling || editable && eco && ['전달 대기','배송 중'].includes(s.status) ? `<div class="pack-tools">
+  const renderSample = s => {
+    const actions = sampling || editable && eco && ['전달 대기','배송 중'].includes(s.status) ? `<div class="pack-tools">
     ${s.status==='배송 중' ? action('pack-deliver','수령 확인','',s.id) : s.status==='전달 대기' && !isEcoMail(s) ? action('pack-deliver','전달 기록','',s.id)+(sampling?action('pack-unavailable','제공 불가','text',s.id):'') : s.status==='전달 대기' && sampling ? action('pack-unavailable','제공 불가','text',s.id) : ''}
     ${s.deliveredOn ? action('pack-evaluate', '고객 평가', '', s.id) : ''}
-    ${['변경 요청', '제공 불가'].includes(s.status) ? action('pack-replace', '대체 샘플', '', s.id) : ''}</div>` : '') + attachmentPanel('sample',s.id,'샘플 사진·평가 자료',canEdit(visit)) + '</article>').join('');
+    ${['변경 요청', '제공 불가'].includes(s.status) ? action('pack-replace', '대체 샘플', '', s.id) : ''}</div>` : '';
+    return sampleInfo(s, actions, canEdit(visit));
+  };
   const orderView = order ? `<section class="section-stack"><h3>초도 발주 · ${krw(order.total)}</h3>
     ${facts([['발주일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference]])}
     ${quoteItemsTable(order)}<p>공급가 ${krw(order.net)} · 세액 ${krw(order.tax)}</p></section>` : '';
   openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${packFlowHeader(visit)}
-    ${facts([['상담 내용', visit.needs || '—'], ['고객 연락처', visit.contactPhone], ['상담 채널', visit.channel], ['상담 시 정한 행동',visit.nextAction], ['다음 연락일', visit.due || '미정'], ['영업 담당', ownerName(visit.owner)]])}
+    <section class="pack-visit-facts" aria-label="상담 정보">
+    ${facts([['상담 내용', visit.needs], ['상담 시 정한 행동', visit.nextAction], ['다음 연락일', visit.due || '미정'], ['영업 담당', ownerName(visit.owner)], ['상담 채널', visit.channel], ['고객 연락처', visit.contactPhone || '미등록']])}</section>
     ${ecoDetail(visit,eco)}<div class="pack-tools">${sampling && eco?.status!=='접수' ? action('pack-samples', '샘플 전달 기록', 'primary', id) + action('pack-next', '다음 행동 수정', '', id) : ''}
     ${quote ? recordLink('quote', quote.id, quote.status + ' 견적 보기') : ''}
     ${sampling && !packDesignPending(visit) && samples.some(s => s.status === '채택') ? action('pack-quote', quote ? '채택 견적 수정' : '채택 조합 견적 작성', '', id) : ''}
     ${editable && quote?.status === '승인' && !order ? action(quote.acceptedOn ? 'pack-order' : 'pack-accept', quote.acceptedOn ? '초도 발주 등록' : '고객 수락 기록', 'primary', id) + action('pack-revise', '변경 견적 작성', '', id) : ''}</div>
-    <section class="section-stack"><h3>샘플 이력 · ${samples.length}건</h3>${lines || '<p>등록된 샘플이 없습니다.</p>'}</section>${orderView}${packVisitExtras(visit)}${attachmentPanel('visit',id,'상담 자료',canEdit(visit))}`);
+    <section class="section-stack" data-sample-history></section>${orderView}${packVisitExtras(visit)}${attachmentPanel('visit',id,'상담 자료',canEdit(visit))}`);
+  showSampleHistory(samples, renderSample);
 }
 function packSampleRow(prior, web = false) {
   const parts = data.packParts.filter(p => p.active && (web || p.available));

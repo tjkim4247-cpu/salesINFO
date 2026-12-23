@@ -98,9 +98,11 @@ node scripts/preview.mjs --demo
 
 **고객사 → 고객사 등록** 또는 기존 고객사 상세에서 **주소 검색**을 누릅니다. 카카오 우편번호 검색 결과에서 도로명주소나 지번주소를 선택하면 5자리 우편번호와 기본주소가 채워집니다. 동·층·호수는 상세주소에 입력한 뒤 고객사를 저장합니다. 주소를 직접 입력할 수도 있고, 주소가 정해지지 않은 고객사는 비워둘 수 있습니다. [카카오 우편번호 서비스](https://postcode.map.kakao.com/guide)
 
-**Google 지도에서 보기**는 대한민국과 기본주소로 지도 앱 또는 새 탭을 엽니다. 상세주소는 CRM에서 확인합니다. 새 체험 시안의 리프트웍스에는 위치 확인용으로 서울시청 주소를 넣었습니다. [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started)
+**납품처 추가**를 눌러 물류센터나 지점의 이름과 기본주소를 입력합니다. 납품처는 여러 곳을 추가할 수 있으며, 수정·제거한 내용은 고객사 저장 시 반영됩니다.
 
-CRM 안에서 지도를 펼치려면 Maps Embed API와 해당 시안의 웹사이트로 사용 범위를 제한한 브라우저용 키를 `SALESINFO_GOOGLE_MAPS_EMBED_KEY`에 지정합니다. 서버형 시안은 실행 환경에서, 정적 체험 시안은 `npm run build:screen-demo`를 실행할 때 읽습니다. 키는 페이지에 포함되며 **지도 펼치기**를 선택하면 기본주소로 지도를 로드합니다. [Maps Embed API 설정](https://developers.google.com/maps/documentation/embed/embedding-map)
+고객사와 각 납품처의 기본주소 아래에 작은 지도가 표시됩니다. 지도나 **Google 지도에서 보기**를 누르면 같은 주소를 Google 지도에서 엽니다. 지도에는 대한민국과 기본주소를 전달하고, 층·호수는 CRM에서 확인합니다. [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started)
+
+지도 미리보기는 기본적으로 Google 지도 페이지의 임베드 보기를 사용합니다. Maps Embed API를 사용하는 환경은 사이트 제한을 설정한 브라우저용 키를 `SALESINFO_GOOGLE_MAPS_EMBED_KEY`에 지정합니다. 서버형 시안은 실행 시, 정적 체험 시안은 `npm run build:screen-demo` 실행 시 키를 읽습니다. [Maps Embed API 설정](https://developers.google.com/maps/documentation/embed/embedding-map)
 
 ## 열린 메뉴 탭
 

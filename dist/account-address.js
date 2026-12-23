@@ -3,58 +3,87 @@
 const mapsEmbedKey = document.querySelector('meta[name="google-maps-embed-key"]').content;
 let postcodeSdk;
 
-function accountMapActions(baseAddress) {
-  if (!baseAddress) return '';
-  const url = new URL('https://www.google.com/maps/search/');
-  url.search = new URLSearchParams({ api: '1', query: `대한민국 ${baseAddress}` });
-  return `<div class="address-map-actions">
-    ${mapsEmbedKey ? '<button type="button" class="button" data-action="address-map" aria-expanded="false">지도 펼치기</button>' : ''}
-    <a class="button" href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer" aria-label="Google 지도에서 보기 (새 창)">Google 지도에서 보기 ↗</a>
+let deliveryAddressSequence = 0;
+const mapTimers = new WeakMap();
+
+function accountMapPreview(address) {
+  if (!address) return '';
+  const query = `대한민국 ${address}`;
+  const fullMap = new URL('https://www.google.com/maps/search/');
+  fullMap.search = new URLSearchParams({ api: '1', query });
+  const preview = new URL(mapsEmbedKey ? 'https://www.google.com/maps/embed/v1/place' : 'https://www.google.com/maps');
+  preview.search = new URLSearchParams(mapsEmbedKey
+    ? { key: mapsEmbedKey, q: query, language: 'ko', region: 'KR' }
+    : { q: query, output: 'embed', hl: 'ko', z: '16' });
+  return `<div class="address-map-preview">
+    <iframe title="${escapeHtml(address)} 위치 미리보기" src="${escapeHtml(preview.href)}" loading="lazy"
+      referrerpolicy="strict-origin-when-cross-origin" tabindex="-1" aria-hidden="true"></iframe>
+    <a href="${escapeHtml(fullMap.href)}" target="_blank" rel="noopener noreferrer"
+      aria-label="${escapeHtml(address)} Google 지도에서 보기 (새 창)">Google 지도에서 보기 ↗</a>
   </div>`;
 }
 
-function accountAddressSection(item, editable) {
+function addressBlock(item, editable, delivery = false) {
   const base = item.baseAddress || '';
-  const controls = editable ? `
-    <div class="account-contacts-head"><h3 class="subhead">고객사 주소</h3>
-      <button type="button" class="button" data-action="address-search" aria-expanded="false" aria-controls="account-postcode-search">주소 검색</button></div>
-    <div id="account-postcode-search" hidden></div>
+  const name = item.name || '';
+  const panelId = delivery ? `delivery-postcode-${++deliveryAddressSequence}` : 'account-postcode-search';
+  const addressInput = (key, attrs) => {
+    const inputName = delivery ? `deliverySite${key[0].toUpperCase()}${key.slice(1)}` : key;
+    return input(inputName, item[key], `data-address-field="${key}" ${attrs}`);
+  };
+  const title = delivery ? '납품처' : '고객사 주소';
+  const search = `<button type="button" class="button" data-action="address-search" aria-expanded="false" aria-controls="${panelId}">주소 검색</button>`;
+  const controls = editable ? `<div class="account-contacts-head">
+      ${delivery ? field('납품처명', addressInput('name', 'required maxlength="65" placeholder="예: 인천 물류센터"')) : '<h3 class="subhead">고객사 주소</h3>'}
+      <div class="address-tools">${search}${delivery ? action('remove-delivery-site','제거','text') : ''}</div></div>
+    <div id="${panelId}" data-postcode-search hidden></div>
     <div class="form-grid address-fields">
-      ${field('우편번호', input('postalCode', item.postalCode, 'class="address-postcode" inputmode="numeric" autocomplete="postal-code" maxlength="5" pattern="[0-9]{5}" placeholder="5자리"'))}
-      ${field('기본주소', input('baseAddress', base, 'maxlength="200" placeholder="도로명·건물번호 또는 지번"'))}
-      ${field('상세주소', input('addressDetail', item.addressDetail, 'maxlength="120" placeholder="동·층·호수"'), true)}
-    </div>` : `<h3 class="subhead">고객사 주소</h3>${base
+      ${field('우편번호', addressInput('postalCode', `class="address-postcode" inputmode="numeric" autocomplete="${delivery ? 'off' : 'postal-code'}" maxlength="5" pattern="[0-9]{5}" placeholder="5자리"`))}
+      ${field('기본주소', addressInput('baseAddress', `maxlength="200" placeholder="도로명·건물번호 또는 지번" ${delivery ? 'required' : ''}`))}
+      ${field('상세주소', addressInput('addressDetail', 'maxlength="120" placeholder="동·층·호수"'), true)}
+    </div>` : `<h${delivery ? 4 : 3} class="subhead">${escapeHtml(delivery ? name : title)}</h${delivery ? 4 : 3}>${base
       ? facts([['우편번호', item.postalCode], ['기본주소', base], ['상세주소', item.addressDetail]])
       : '<p class="panel-caption">등록된 주소가 없습니다.</p>'}`;
-  return `<section class="account-address section-stack full" aria-label="고객사 주소">${controls}
-    <div data-address-map data-base="${escapeHtml(base)}">${accountMapActions(base)}</div></section>`;
+  return `<section class="account-address ${delivery ? 'delivery-site' : 'section-stack full'}" ${delivery ? 'data-delivery-site' : ''} aria-label="${escapeHtml(delivery && name ? name : title)}">
+    ${controls}<div data-address-map data-base="${escapeHtml(base)}">${accountMapPreview(base)}</div></section>`;
+}
+
+function accountAddressSection(item, editable) {
+  const sites = item.deliverySites || [];
+  return `${addressBlock(item, editable)}
+    <section class="section-stack full delivery-sites" aria-label="납품처">
+      <div class="account-contacts-head"><h3 class="subhead">납품처</h3>
+        ${editable ? action('add-delivery-site', '+ 납품처 추가') : ''}</div>
+      <div data-delivery-sites>${sites.map(site => addressBlock(site, editable, true)).join('')}</div>
+      <p class="panel-caption delivery-sites-empty">등록된 납품처가 없습니다.</p>
+    </section>`;
 }
 
 function updateAddressMap(section, value) {
+  clearTimeout(mapTimers.get(section));
   const map = section.querySelector('[data-address-map]');
-  const base = value.trim();
-  if (map.dataset.base === base) return;
-  map.dataset.base = base;
-  map.innerHTML = accountMapActions(base);
+  const address = value.trim();
+  map.removeAttribute('data-map-pending');
+  if (map.dataset.base === address) return;
+  map.dataset.base = address;
+  map.innerHTML = accountMapPreview(address);
 }
 
-function showAddressMap(button) {
-  const map = button.closest('[data-address-map]');
-  const existing = map.querySelector('iframe');
-  if (existing) existing.remove();
-  else {
-    const url = new URL('https://www.google.com/maps/embed/v1/place');
-    url.search = new URLSearchParams({ key: mapsEmbedKey, q: `대한민국 ${map.dataset.base}`, language: 'ko', region: 'KR' });
-    const frame = document.createElement('iframe');
-    frame.title = `고객사 위치 · ${map.dataset.base}`;
-    frame.className = 'address-map-frame';
-    frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    frame.allowFullscreen = true;
-    frame.src = url.href;
-    map.append(frame);
-  }
-  button.setAttribute('aria-expanded', String(!existing));
-  button.textContent = existing ? '지도 펼치기' : '지도 접기';
+function queueAddressMap(input) {
+  const section = input.closest('.account-address');
+  clearTimeout(mapTimers.get(section));
+  const address = input.value.trim();
+  const map = section.querySelector('[data-address-map]');
+  if (!address || map.dataset.base === address) return updateAddressMap(section, address);
+  map.setAttribute('data-map-pending', '');
+  mapTimers.set(section, setTimeout(() => {
+    if (section.isConnected) updateAddressMap(section, input.value);
+  }, 450));
+}
+
+function editedDeliverySites(list) {
+  return Array.from(list.querySelectorAll('[data-delivery-site]'), row =>
+    Object.fromEntries(Array.from(row.querySelectorAll('[data-address-field]'), el => [el.dataset.addressField, el.value.trim()])));
 }
 
 function loadPostcodeSdk() {
@@ -83,8 +112,8 @@ function loadPostcodeSdk() {
 }
 
 async function toggleAddressSearch(button) {
-  const form = button.form;
-  const panel = form.querySelector('#account-postcode-search');
+  const section = button.closest('.account-address');
+  const panel = section.querySelector('[data-postcode-search]');
   const closeSearch = () => {
     panel.replaceChildren();
     panel.hidden = true;
@@ -114,11 +143,11 @@ async function toggleAddressSearch(button) {
           status.textContent = '우편번호와 기본주소가 있는 검색 결과를 선택해 주세요.';
           return;
         }
-        const fields = form.elements;
+        const fields = Object.fromEntries(Array.from(section.querySelectorAll('[data-address-field]'), el=>[el.dataset.addressField,el]));
         if (base !== fields.baseAddress.value.trim() || result.zonecode !== fields.postalCode.value.trim()) fields.addressDetail.value = '';
         fields.postalCode.value = result.zonecode;
         fields.baseAddress.value = base;
-        updateAddressMap(button.closest('.account-address'), base);
+        updateAddressMap(section, base);
         closeSearch();
         fields.addressDetail.focus();
       },

@@ -14,7 +14,7 @@ const entities = {
 const leadWorkspaceFields = 'id, company, name, email, source, owner, status, note, date, followUp, accountId, dealId, version, topic, phone, application, modelInterest, monthlyQty, launchOn';
 const baseHeaders = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self' https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js; frame-src 'self' https://postcode.map.kakao.com https://www.google.com/maps/embed/; upgrade-insecure-requests; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self' https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js; frame-src 'self' https://postcode.map.kakao.com https://www.google.com/maps/embed/ https://www.google.com/maps; upgrade-insecure-requests; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com",
 };
 
 class ApiError extends Error {
@@ -53,7 +53,7 @@ async function dataSnapshot(db, user, env) {
       FROM members LEFT JOIN staff_access ON staff_access.email = members.verifiedEmail
         AND staff_access.memberId = members.id AND staff_access.enabled = 1 ORDER BY members.name, members.id`),
     db.prepare(`SELECT a.id, a.name, a.industry, a.contact, a.email, a.contactPositionId, COALESCE(p.name, a.contactPosition) AS contactPosition,
-      a.contactPhone, a.postalCode, a.baseAddress, a.addressDetail, a.owner, a.version, a.createdAt
+      a.contactPhone, a.postalCode, a.baseAddress, a.addressDetail, a.deliverySitesJson, a.owner, a.version, a.createdAt
       FROM accounts a LEFT JOIN contact_positions p ON p.id = a.contactPositionId ORDER BY a.nameKey`),
     db.prepare(`SELECT c.accountId, c.contactKey, c.name, c.email, c.dutyId, c.positionId, COALESCE(p.name, c.position) AS position, c.phone, c.memo,
       COALESCE(d.name, c.responsibility) AS responsibility FROM contacts c LEFT JOIN contact_duties d ON d.id = c.dutyId
@@ -74,7 +74,11 @@ async function dataSnapshot(db, user, env) {
   ]);
   const [roster, accounts, contacts, leads, deals, tickets, activities, contactDuties, contactPositions, catalogCategories, catalogUnits, catalogItems] = results.map(item => item.results || []);
   const extra = Map.groupBy(contacts, contact => contact.accountId);
-  for (const account of accounts) account.extraContacts = extra.get(account.id) || [];
+  for (const account of accounts) {
+    account.extraContacts = extra.get(account.id) || [];
+    account.deliverySites = JSON.parse(account.deliverySitesJson);
+    delete account.deliverySitesJson;
+  }
   const fieldSales = await fieldSnapshot(db);
   const quoteData = await operationsSnapshot(db, user, env);
   // General pipelines use 만원. The quote/order snapshots retain the exact amount in 원.
@@ -121,6 +125,22 @@ function email(values) {
   return value;
 }
 
+function deliverySitesJson(sites) {
+  if (!Array.isArray(sites)) fail(422, '납품처 목록을 확인해 주세요.');
+  return JSON.stringify(sites.map((site, index) => {
+    const label = `납품처 ${index + 1}`;
+    if (!site || typeof site !== 'object' || Array.isArray(site)) fail(422, `${label} 정보를 확인해 주세요.`);
+    const postalCode = field(site, 'postalCode', `${label} 우편번호`, 5);
+    if (postalCode && !/^\d{5}$/.test(postalCode)) fail(422, `${label} 우편번호는 5자리로 입력해 주세요.`);
+    return {
+      name: field(site, 'name', `${label} 이름`, 65, true),
+      postalCode,
+      baseAddress: field(site, 'baseAddress', `${label} 기본주소`, 200, true),
+      addressDetail: field(site, 'addressDetail', `${label} 상세주소`, 120),
+    };
+  }));
+}
+
 function fieldsFor(kind, values, old, stamp) {
   switch (kind) {
     case 'lead':
@@ -143,6 +163,7 @@ function fieldsFor(kind, values, old, stamp) {
       }
       return { name, nameKey: keyFor(name), industry: field(values, 'industry', '업종', 50), contact: field(values, 'contact', '대표 연락처 이름', 65, true), email: email(values),
         postalCode, baseAddress, addressDetail,
+        ...(values.deliverySites === undefined ? {} : { deliverySitesJson: deliverySitesJson(values.deliverySites) }),
         contactPhone: values.contactPhone === undefined ? old?.contactPhone || '' : field(values, 'contactPhone', '대표 연락처 전화번호', 60),
       };
     }

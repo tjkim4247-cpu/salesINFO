@@ -469,9 +469,14 @@ await request(dutyPath, 'owner', { name: '구매 승인' }, 422);
 const buyer = { name: '고객 구매 담당', email: 'buyer@customer.example', dutyId: buyerDuty,
   position: '구매팀장', phone: '02-1234-5678', memo: '구매 요청은 이메일 선호\n월요일 연락 가능' };
 const sampleAddress = { postalCode: '04524', baseAddress: '서울특별시 중구 세종대로 110', addressDetail: '시연용 3층' };
-const secondAccount = await mutate('create', 'account', { ...otherAccountFields, ...sampleAddress, extraContacts: [buyer] }, { expected: 201 });
+const deliverySites = [{ name: '수령 창고', ...sampleAddress },
+  { name: '현장 납품처', postalCode: '', baseAddress: '서울특별시 종로구 세종대로 175', addressDetail: '수령 데스크' }];
+const secondAccount = await mutate('create', 'account', { ...otherAccountFields, ...sampleAddress, deliverySites, extraContacts: [buyer] }, { expected: 201 });
 for (const invalid of [{ ...sampleAddress, postalCode: '1234' }, { ...sampleAddress, baseAddress: '' }, { ...sampleAddress, addressDetail: '가'.repeat(121) }]) {
   await mutate('update', 'account', { ...otherAccountFields, ...invalid }, { id: secondAccount.id, version: 1, expected: 422 });
+}
+for (const invalid of [null, [{}], [{...deliverySites[0],postalCode:'12'}], [{...deliverySites[0],baseAddress:''}]]) {
+  await mutate('update', 'account', { ...otherAccountFields, deliverySites: invalid }, { id: secondAccount.id, version: 1, expected: 422 });
 }
 const otherAccount = async () => (await snapshot()).accounts.find(item => item.id === secondAccount.id);
 assert.deepEqual((await otherAccount()).extraContacts, [{ accountId: secondAccount.id, contactKey: buyer.email, ...buyer, positionId: null, responsibility: '구매 승인' }]);
@@ -482,6 +487,7 @@ const contactUpdate = { ...otherAccountFields, extraContacts: [
 await mutate('update', 'account', contactUpdate, { id: secondAccount.id, version: 1, user: 'staff', expected: 403 });
 await mutate('update', 'account', contactUpdate, { id: secondAccount.id, version: 1 });
 const accountWithContacts = await otherAccount();
+assert.deepEqual(accountWithContacts.deliverySites, deliverySites);
 for (const [key, value] of Object.entries(sampleAddress)) assert.equal(accountWithContacts[key], value);
 await request('/api/quotes', 'staff', { action: 'create', values: { ...quoteFields, recipient: 'extra:updated@customer.example' } }, 422);
 assert.deepEqual(accountWithContacts.extraContacts.map(({ email, responsibility }) => [email, responsibility]), [
@@ -970,10 +976,13 @@ try {
     { categoryId, unitId });
   const readAddress = db => ({ ...db.prepare('SELECT postalCode, baseAddress, addressDetail FROM accounts WHERE id = ?').get(secondAccount.id) });
   assert.deepEqual(readAddress(recovered), sampleAddress);
+  const readSites = db => JSON.parse(db.prepare('SELECT deliverySitesJson FROM accounts WHERE id=?').get(secondAccount.id).deliverySitesJson);
+  assert.deepEqual(readSites(recovered), deliverySites);
   const {pack_parts, field_visits, field_samples, field_orders, pack_design_events, pack_reorders, pack_contacts, eco_sample_requests, record_attachments, attachment_chunks, ...v24Tables} = backup.tables;
-  const preAddressTables = { ...v24Tables, accounts: backup.tables.accounts.map(({ postalCode, baseAddress, addressDetail, ...row }) => row) };
+  const preAddressTables = { ...v24Tables, accounts: backup.tables.accounts.map(({ postalCode, baseAddress, addressDetail, deliverySitesJson, ...row }) => row) };
   restoreIntoEmptyDatabase(preAddressBackup, { format: 'salesinfo-portable-v23', tables: preAddressTables,
     sha256: createHash('sha256').update(JSON.stringify(preAddressTables)).digest('hex') });
+  assert.deepEqual(readSites(preAddressBackup), []);
   assert.deepEqual(readAddress(preAddressBackup), { postalCode: '', baseAddress: '', addressDetail: '' });
   const preDeliverySnapshotTables = { ...preAddressTables,
     quote_deliveries: backup.tables.quote_deliveries.map(({ templateSnapshot, ...row }) => row),
