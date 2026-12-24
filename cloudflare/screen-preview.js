@@ -135,6 +135,7 @@ async function startScreenPreview() {
   main.replaceChildren(status);
 
   try {
+    const uiVersion = new URL(document.currentScript.src).search;
     const workerUrl = new URL(document.currentScript.dataset.worker || '/screen-demo-service.js', location.origin).href;
     const workers = navigator.serviceWorker;
     const account = sessionStorage.getItem(demoAccountKey);
@@ -165,7 +166,7 @@ async function startScreenPreview() {
       history.replaceState(null, '', '#overview');
     }
     const app = document.createElement('script');
-    app.src = '/app.js';
+    app.src = '/app.js' + uiVersion;
     document.head.append(app);
   } catch {
     status.textContent = '브라우저 저장소를 연결하지 못했습니다. 브라우저의 사이트 저장을 허용한 뒤 새로고침해 주세요.';

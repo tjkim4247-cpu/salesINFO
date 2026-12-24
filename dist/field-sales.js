@@ -237,7 +237,7 @@ function showPackVisit(id) {
     ${sampling && !packDesignPending(visit) && samples.some(s => s.status === '채택') ? action('pack-quote', quote ? '채택 견적 수정' : '채택 조합 견적 작성', '', id) : ''}
     ${editable && quote?.status === '승인' && !order ? action(quote.acceptedOn ? 'pack-order' : 'pack-accept', quote.acceptedOn ? '초도 발주 등록' : '고객 수락 기록', 'primary', id) + action('pack-revise', '변경 견적 작성', '', id) : ''}</div>
     <section class="section-stack" data-sample-history></section>${orderView}${packVisitExtras(visit)}${attachmentPanel('visit',id,'상담 자료',canEdit(visit))}`,visit.owner);
-  if (isProposal) addDemoRecordPicker('visit', id);
+  if (isProposal) window.addDemoRecordPicker?.('visit', id);
   showSampleHistory(samples, renderSample);
 }
 function packSampleRow(prior, web = false) {

@@ -507,7 +507,7 @@ function showQuote(id) {
       ${entry.hasPdf ? quotePdfLink(quote, '첨부 PDF 보기', entry.deliveryId) : ''}</div>`;
   });
   openDialog(quote.title, `${quote.customerName} · ${shortId(quote.id)}`, `${visit?.quoteId === id ? packFlowHeader(visit) : badge(quote.status)}<section class="section-stack">${links}${details}</section><section class="section-stack"><h3 class="subhead">수신 담당자</h3>${quoteRecipientDetails(savedQuoteRecipient(quote))}</section><section class="section-stack">${items}</section>${quote.note ? `<p class="note">${escapeHtml(quote.note)}</p>` : ''}<div class="form-end">${print}${edit}${submit}${approval}${handoff}${send}</div>${attachmentPanel('quote',id,'견적·고객 수락 자료',editable)}<section class="section-stack"><h3 class="subhead">견적 이력</h3>${history}</section>`,quote.dealOwner,quote.status==='승인 대기');
-  if (isProposal) addDemoRecordPicker('quote', id);
+  if (isProposal) window.addDemoRecordPicker?.('quote', id);
 }
 
 function recordQuoteAcceptance(id) {

@@ -59,11 +59,13 @@ database.close();
 await copyFile(new URL('cloudflare/screen-preview.js', root), new URL('screen-preview.js', output));
 await copyFile(new URL('node_modules/sql.js/dist/sql-wasm-browser.wasm', root), new URL('sql-wasm-browser.wasm', output));
 await copyFile(new URL('node_modules/sql.js/LICENSE', root), new URL('sql-js-LICENSE.txt', output));
+const uiHash = createHash('sha256');
 for (const filename of assets.filter(filename => filename !== 'screen-preview.js')) {
   let contents = await readAsset(`/${filename}`);
   if (filename === 'style.css') {
     contents += '\n' + await readFile(new URL('cloudflare/screen-preview.css', root), 'utf8');
   }
+  uiHash.update(filename).update(contents);
   await writeFile(new URL(filename, output), contents);
 }
 
@@ -82,7 +84,11 @@ await build({
 const serviceVersion = createHash('sha256').update(await readFile(new URL('screen-demo-service.js', output)))
   .update(await readFile(new URL('screen-preview.js', output)))
   .update(sampleBytes).digest('hex').slice(0, 16);
-await writeFile(new URL('index.html', output), html.replace('src="screen-preview.js"', `src="screen-preview.js?v=${serviceVersion}" data-worker="/screen-demo-service.js?v=${serviceVersion}"`));
+// Keep the demo picker, its dialog hooks and styles on the same cache version.
+const uiVersion = uiHash.update(serviceVersion).digest('hex').slice(0, 16);
+const versionedPage = html.replace('src="screen-preview.js"', `src="screen-preview.js" data-worker="/screen-demo-service.js?v=${serviceVersion}"`)
+  .replace(/(href|src)="([a-z-]+\.(?:js|css))"/g, `$1="$2?v=${uiVersion}"`);
+await writeFile(new URL('index.html', output), versionedPage);
 
 await writeFile(new URL('_headers', output), `/*\n  Cache-Control: no-cache\n  X-Robots-Tag: noindex, nofollow\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js; frame-src 'self' https://postcode.map.kakao.com https://www.google.com/maps/embed/ https://www.google.com/maps; upgrade-insecure-requests; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n`);
 await writeFile(new URL('robots.txt', output), 'User-agent: *\nDisallow: /\n');
