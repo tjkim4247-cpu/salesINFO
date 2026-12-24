@@ -130,9 +130,12 @@ async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp
     if(kind==='lead'&&!independent)item.originKey='quick:'+id;
     writes.push(insertPendingTask(db,item));
   }
-  // Only replace a mirrored task title. A separate sales plan must survive task changes.
-  if (kind==='deal' && previous && row.next===previous.title && title!==previous.title) {
-    writes.push(statement(db,'UPDATE deals SET next=? WHERE id=? AND next=?',[title,row.id,previous.title]));
+  // Respect manual sales plans and independent tasks. A completed task is no longer a plan.
+  if (kind==='deal' && !independent && row.next!==title) {
+    writes.push(statement(db,`UPDATE deals SET next=? WHERE id=? AND
+      (next='' OR next=? OR (NOT EXISTS (SELECT 1 FROM followups WHERE targetId=? AND status='대기' AND title=deals.next)
+      AND EXISTS (SELECT 1 FROM followups WHERE targetId=? AND status='완료' AND title=deals.next)))`,
+      [title,row.id,previous?.title||'',row.id,row.id]));
   }
   if (!independent && kind==='lead') writes.push(statement(db,'UPDATE leads SET followUp=? WHERE id=?',[due,row.id]));
   if (!independent && kind==='visit') {
@@ -184,6 +187,16 @@ async function saveQuickEntry(db, user, values) {
     requireVersion(template, values.templateVersion);
     if (quickNeedsSample(template) && !sample || sample && !quickSampleMatches(template,sample)) fail(422,'해당 항목에 맞는 샘플을 선택해 주세요.');
   }
+  let transition;
+  if (values.stage !== undefined || values.outcome !== undefined) {
+    if (kind !== 'deal' || channel === '메모') fail(422,'일반 거래 상담에서만 단계를 변경할 수 있습니다.');
+    const stage = choice(values,'stage','거래 단계',dealStages);
+    if (stage !== row.stage) {
+      const outcome = stage==='실주' ? values.outcome
+        : stage==='수주' ? field(values,'outcome','종료 메모',1000) || row.outcome : row.outcome;
+      transition = fieldsFor('deal',{...row,stage,outcome},row,stamp);
+    }
+  }
   if (values.schedule != null && typeof values.schedule !== 'boolean') fail(422,'후속 업무 등록 여부를 확인해 주세요.');
   if (channel === '메모' && values.schedule) fail(422,'메모는 연락 일정을 변경할 수 없습니다.');
   try {
@@ -196,6 +209,11 @@ async function saveQuickEntry(db, user, values) {
       // Abort the whole batch if the selected button changed after validation.
       writes.push(statement(db, 'UPDATE quick_templates SET version=CASE WHEN version=? AND active=1 THEN version END WHERE id=?',
         [template.version,template.id]));
+    }
+    if (transition) {
+      writes.push(statement(db,'UPDATE deals SET stage=?,outcome=?,closedAt=? WHERE id=?',
+        [transition.stage,transition.outcome,transition.closedAt,row.id]),
+        logEntry(db,user,row,'deal','상태 변경',row.stage+' → '+transition.stage,stamp));
     }
     if (task) writes.push(...task.writes);
     if (kind === 'visit') {

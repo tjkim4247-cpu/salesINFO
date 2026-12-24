@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 import { localDatabase, openLocalSqlite } from './local-db.mjs';
 import { restoreIntoEmptyDatabase } from './restore.mjs';
@@ -55,7 +57,7 @@ await request(quick,await payload({...active,taskVersion:0}),409);
 await request(quick,await payload(active));
 assert.equal((await snapshot()).deals[0].next,active.title);
 const extra=await request(quick,await payload({plan:'extra',title:'시제품 평가',due:day(2)}));
-const finish={...active,plan:'finish',title:'시제품 평가',taskVersion:2,due:day(2)};
+const finish={...active,stage:'제안',plan:'finish',title:'시제품 평가',taskVersion:2,due:day(2)};
 const before=await snapshot();
 await request(quick,await payload(finish),409);
 const rolledBack=await snapshot();
@@ -67,6 +69,8 @@ const finished=await snapshot();
 assert.equal(finished.followups.find(t=>t.id===first.followupId).status,'완료');
 assert.equal(finished.followups.filter(t=>t.status==='대기').length,2);
 assert.equal(finished.deals[0].next,finish.title);
+assert.equal(finished.deals[0].stage,'제안');
+assert.equal(finished.activities.filter(a=>a.type==='상태 변경'&&a.text==='발굴 → 제안').length,1);
 const move=(id,version,n,reason,status=200)=>request(tasks,{id,version,action:'reschedule',values:{due:day(n),reason}},status);
 const outcomes=await Promise.all([move(extra.followupId,1,4,'월말 조정',[200,409]),move(next.followupId,1,4,'납기 조정',[200,409])]);
 assert.deepEqual(outcomes.map(o=>o.status).sort(),[200,409]);
@@ -97,4 +101,42 @@ for(const version of [31,30]) {
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM quick_entries').get().n,4);
   } finally {db.close();}
 }
-console.log('활동·후속 업무 권한, 일정 충돌과 일괄 저장 취소, 반복 연기, v30·v31 복구 통과');
+// Exercise the seller's own deal as a member, separate from the manager's review.
+const seller=()=>request('/api/workspace',null,200,'staff');
+assert.equal((await seller()).user.role,'member');
+const ownAccount=await request(records,{action:'create',kind:'account',values:{name:'[합성] 영업점검',contact:'김구매'}},201,'staff');
+const values={accountId:ownAccount.id,name:'샘플 테스트',amount:10,close:day(7),owner:'staff'};
+const ownDeal=await request(records,{action:'create',kind:'deal',values},201,'staff');
+const getDeal=async()=>(await seller()).deals.find(d=>d.id===ownDeal.id);
+const call=async options=>request(quick,await payload({targetId:ownDeal.id,version:(await getDeal()).version,...options}),200,'staff');
+const missed=(await seller()).quickTemplates.find(t=>t.id==='missed');
+await call({templateId:missed.id,templateVersion:missed.version,note:missed.body,schedule:false});
+const reviewSource=readFileSync(new URL('../dist/sales-progress.js',import.meta.url),'utf8');
+const lastContact=data=>runInNewContext(reviewSource+'\nreviewContactDates()',{
+  data,document:{addEventListener(){}},contactTypes:new Set(['전화 상담','현장 방문']),activityWhen:log=>log.occurredAt||log.date,
+});
+assert.equal(lastContact(await snapshot()).has(ownDeal.id),false);
+const savedCall=await payload({targetId:ownDeal.id,version:(await getDeal()).version,
+  note:'샘플 요청 확인',title:'샘플 전달',due:day(2),stage:'상담'});
+await request(quick,{...savedCall,stage:'실주',outcome:' '},422,'staff');
+await request(quick,{...savedCall,stage:'예약'},422,'staff');
+await request(quick,{...savedCall,channel:'메모',schedule:false},422,'staff');
+await request(quick,{...savedCall,kind:'account',targetId:ownAccount.id},422,'staff');
+assert.equal((await getDeal()).stage,'발굴');
+const follow=await request(quick,savedCall,200,'staff');
+assert.deepEqual(await request(quick,savedCall,200,'staff'),follow);
+const reviewed=await snapshot();
+assert.equal(lastContact(reviewed).get(ownDeal.id).slice(0,10),today);
+assert.equal((await getDeal()).stage,'상담');
+assert.equal((await getDeal()).next,savedCall.title);
+assert.equal(reviewed.activities.filter(a=>a.recordId===ownDeal.id&&a.type==='상태 변경').length,1);
+await call({schedule:false,stage:'실주',outcome:'규격 차이'});
+const lost=await getDeal();
+assert.equal(lost.outcome,'규격 차이');
+assert.equal(lost.closedAt.slice(0,10),today);
+await call({schedule:false,stage:'협상'});
+assert.equal((await getDeal()).closedAt,null);
+await call({schedule:false,stage:'수주'});
+assert.equal((await getDeal()).closedAt.slice(0,10),today);
+assert.deepEqual(reviewed.followups.filter(t=>t.targetId===ownDeal.id&&t.status==='대기').map(t=>t.id),[follow.followupId]);
+console.log('활동·후속 업무 권한, 일정 충돌과 일괄 저장 취소, 반복 연기, v30·v31 복구, 영업담당자 부재중·상담·업무·단계 변경 통과');

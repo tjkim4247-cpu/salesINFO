@@ -924,18 +924,28 @@ function accountContactsReadOnly(contacts) {
   </section>`;
 }
 
+function dealStagePicker(stage) {
+  return `<fieldset class="deal-stages full"><legend>단계</legend><div>
+      ${stages.map(({name})=>`<label class="${toneByStatus.get(name)}">
+        <input type="radio" name="stage" value="${name}" required ${name===stage?'checked':''}><span>${name}</span>
+      </label>`).join('')}</div></fieldset>`;
+}
+
 function dealEditForm(item, stage = item.stage) {
   const {task,completed}=salesProgressFor(data,{deal:item,lead:data.leads.find(l=>l.dealId===item.id)},day());
   const finished=completed.some(t=>t.title===item.next);
-  const next=finished?'':item.next;
+  const pending=pendingQuickTasks('deal',item);
+  const linked=pending.some(t=>t.title===item.next);
+  const next=finished&&!linked?'':item.next;
+  const nextField=task && (!next||linked)
+    ? input('next',next,'type="hidden"')+`<div class="full deal-next-summary">다음 조치 · 후속 업무 연동
+        <strong>${escapeHtml(task.title)} · ${titleDate(task.due)}</strong></div>`
+    : field(task?'별도 영업 계획 (대기 업무 우선)':'다음 조치', input('next',next,'maxlength="140"'), true);
   return form('update-deal', item.id, [
     input('accountId', item.accountId, 'type="hidden"'), field('거래명', input('name', item.name, 'required maxlength="80"'), true),
-    `<fieldset class="deal-stages full"><legend>단계</legend><div>
-      ${stages.map(({name})=>`<label class="${toneByStatus.get(name)}">
-        <input type="radio" name="stage" value="${name}" required ${name===stage?'checked':''}><span>${name}</span>
-      </label>`).join('')}</div></fieldset>`, ownerField(item.owner),
+    dealStagePicker(stage), ownerField(item.owner),
     field('거래 금액 (만원)', input('amount', item.amount, 'required type="number" min="1" max="99999999" step="1"')),
-    field('예상 마감일', input('close', item.close, 'required type="date"')), field(task?'다음 조치 (대기 업무 우선)':'다음 조치', input('next',next,'maxlength="140"'+(task?' placeholder="'+escapeHtml(task.title)+'"':'')), true),
+    field('예상 마감일', input('close', item.close, 'required type="date"')), nextField,
     memo('종료 메모 (실주 시 필수)', 'outcome', item.outcome),
   ].join(''), '거래 저장');
 }
