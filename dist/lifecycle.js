@@ -294,12 +294,14 @@ function followupsContent() {
   const { owner, status } = lifecycleListSelection('followups');
   const today = day();
   const terms=normalizeSearch(followupQuery).trim().split(/\s+/);
-  const tasks = matchingFollowups(owner, status, today).filter(t=>{
+  const automatic=quoteFollowups().filter(t=>
+    (!owner || t.owner===owner) && (!status || status==='대기' || status===taskLabel(t,today) || status===dueByToday && t.due<=today));
+  const tasks = [...matchingFollowups(owner, status, today),...automatic].filter(t=>{
     const text=normalizeSearch([t.title,followupTargetTitle(t),customer(t.accountId),ownerName(t.owner)].join(' '));
     return terms.every(term=>text.includes(term));
   }).sort((a,b)=>a.due.localeCompare(b.due));
   const columns = ['업무명', '연결 기록', '담당자', '기한', '상태'];
-  const rows = tasks.map(item => [recordLink('followup', item.id, item.title),
+  const rows = tasks.map(item => [recordLink(item.kind==='quote'?'quote':'followup', item.id, item.title),
     followupTargetLink(item), escapeHtml(ownerName(item.owner)), titleDate(item.due), badge(taskLabel(item, today))]);
   return `<div class="view-top"><span class="muted">후속 업무 ${number.format(tasks.length)}건</span><div class="filters">
     ${lifecycleListOwner('workOwner', owner, '업무 담당자')}

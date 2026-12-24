@@ -76,7 +76,7 @@ function salesProgressFor(workspace, { deal, lead }, today) {
   ][activeIndex];
   const owner = contract?.owner || deal?.owner || lead?.owner;
   const approving = activeIndex === 4 && quote?.status === '승인 대기';
-  const currentOwner = approving ? '영업관리자·관리자 (개별 승인자 미지정)' : ownerName(owner);
+  const currentOwner = approving ? approvalInfo(quote).reviewer : ownerName(owner);
 
   const targets = new Map([['lead', lead?.id], ['deal', deal?.id], ['contract', contract?.id]]);
   const linkedTasks = workspace.followups.filter(item => targets.get(item.targetKind) === item.targetId);
@@ -104,11 +104,11 @@ function salesProgressFor(workspace, { deal, lead }, today) {
   } else if (won) {
     next = nextAction('수주 거래에 계약 등록', '단계 기준 안내', dealSource);
   } else if (activeIndex === 5) {
-    next = nextAction('고객 수락 여부 확인 후 수주 기록', '단계 기준 안내', quoteSource, quote.validUntil);
+    next = nextAction(quoteNextStep(quote).title, '견적 처리 상태', quoteSource, quote.validUntil);
   } else if (activeIndex === 4) {
     if (expired && approving) next = nextAction('유효일이 지난 견적을 반려하고 재요청 안내', '단계 기준 안내', quoteSource);
     else if (expired || quote?.status === '반려') next = nextAction('견적 조건·유효일 수정 후 재요청', '단계 기준 안내', quoteSource);
-    else if (approving) next = nextAction('견적 승인 또는 반려', '승인 요청 기록', quoteSource, quote.validUntil);
+    else if (approving) next = nextAction(quoteNextStep(quote).title, '승인 요청 기록', quoteSource, quote.validUntil);
     else if (quote) next = nextAction('견적 검토 후 승인 요청', '단계 기준 안내', quoteSource, quote.validUntil);
     else next = nextAction(deal.next || '견적 작성 및 승인 요청', deal.next ? '거래에 등록된 다음 조치' : '단계 기준 안내', dealSource);
   } else if (deal) {
@@ -282,11 +282,16 @@ function salesStepProgress(item) {
 }
 
 // Follow the latest successful send per quote. Other contacts are not proof of a reply.
+function successfulDeliveries() {
+  const outside=data.quoteEvents.filter(e=>e.action==='고객 전달').map(e=>({id:e.id,quoteId:e.quoteId,updatedAt:e.date,status:'manual'}));
+  return [...data.quoteDeliveries.filter(d=>['accepted','simulated'].includes(d.status)),...outside].sort(byNewest('updatedAt'));
+}
+
 function unansweredDeliveries() {
   const replied=new Set(data.activities.map(a=>a.replyDeliveryId).filter(Boolean));
   const current=new Map();
-  for(const item of data.quoteDeliveries) {
-    if(!['accepted','simulated'].includes(item.status) || current.has(item.quoteId)) continue;
+  for(const item of successfulDeliveries()) {
+    if(current.has(item.quoteId)) continue;
     current.set(item.quoteId,item);
   }
   const open=new Set(openDeals(data.deals).map(d=>d.id));
@@ -390,7 +395,7 @@ function salesReviewRows(owner,today,days) {
   for(const {quote,delivery,visit} of unansweredDeliveries()) {
     if(owner&&quote.dealOwner!==owner)continue;
     lists.waiting.push({kind:'quote',id:quote.id,company:quote.customerName,name:quote.title,owner:quote.dealOwner,
-      stage:'회신 대기',when:delivery.updatedAt,note:delivery.status==='simulated'?'모의 발송':'발송 접수',
+      stage:'회신 대기',when:delivery.updatedAt,note:delivery.status==='manual'?'외부 전달':delivery.status==='simulated'?'모의 발송':'발송 접수',
       action:action('quick-reply','회신 기록','',[(visit?'visit':'deal'),visit?.id||quote.dealId,delivery.id].join('|'))});
   }
   const delays=new Map((data.postponed||[]).map(row=>[row.followupId,row]));

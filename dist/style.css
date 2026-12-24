@@ -1507,3 +1507,41 @@ dialog { scroll-padding-block: 85px 72px; }
 @media(max-width:410px) {
   body:has([data-workday-view], [data-followup-search]) .topbar .breadcrumb {visibility:hidden;}
 }
+
+/* Quote review and role-specific work queues */
+.quote-inbox { padding:16px 18px; margin:14px 0; min-width:0; }
+.quote-inbox h2 { font-size:1.04rem; }
+.quote-inbox .view-top { gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+.quote-inbox a { font-size:.86rem; color:#234eb3; }
+.quote-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:6px 0 10px; }
+.quote-stats span,.quote-alert { padding:9px 12px; border-radius:7px; background:#eff4ff; font-size:.86rem; overflow-wrap:anywhere; }
+.quote-stats b { float:right; font-size:1rem; color:#20499c; }
+.quote-alert { margin-top:6px; }
+.quote-count { margin-left:auto; padding:1px 7px; color:white; background:#234eb3; font-size:.76rem; border-radius:12px; }
+.quote-focus,.quote-feedback { padding:12px 14px; background:#f1f5fc; border:1px solid #d4e1f8; border-radius:9px; overflow-wrap:anywhere; }
+.quote-focus div { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.quote-focus strong { font-size:1.28rem; color:#173c84; }
+.quote-focus p,.quote-feedback p { margin:5px 0 0; white-space:pre-wrap; }
+.quote-next { color:#224fa6; font-weight:700; }
+.quote-feedback { background:#f7f9fc; font-size:.88rem; }
+.quote-feedback.returned { border-color:#f6c8c1; color:#962626; background:#fff5f2; }
+.quote-review { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.quote-review > details { border-top:1px solid var(--line); padding-top:10px; }
+.quote-review > details > summary { cursor:pointer; font-weight:700; padding:4px 0; }
+.quote-actions { position:sticky; bottom:0; z-index:1; margin:0; padding:10px 0; background:var(--paper); border-top:1px solid var(--line); }
+.quote-actions [data-action=reject-quote] { color:#ae2929; border-color:#dfa5a5; }
+.quote-review .quote-send { margin:0; }
+#record-dialog:has(.quote-review) .dialog-header { z-index:2; }
+#record-dialog:has(.quote-review) .dialog-body { padding-bottom:0; }
+#record-dialog:has(.quote-review) { scroll-padding-block:110px 90px; }
+@media(max-width:740px){
+  .quote-inbox { padding:12px; }
+  .quote-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .quote-stats span { padding:8px; font-size:.8rem; }
+  .quote-actions .button,.quote-send .button { flex:1 1 auto; min-height:42px; }
+  .quote-review .quote-actions { padding-bottom:max(10px,env(safe-area-inset-bottom)); }
+}
+@media(max-height:500px){.quote-actions { position:static; }}
+.quote-feedback,.quote-focus,.quote-header { word-break:keep-all; }
+.quote-actions { gap:6px; }
+@media(max-width:430px){ .quote-actions .button { padding-inline:7px; font-size:.8rem; } }

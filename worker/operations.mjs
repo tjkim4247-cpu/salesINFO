@@ -171,6 +171,30 @@ function quoteEvent(db, user, id, action, note, condition = false) {
     [idFor('QE'), id, action, note, user.id, time()]);
 }
 
+function revisionSummary(old, next) {
+  const changes=[];
+  const money=n=>Number(n).toLocaleString('ko-KR')+'원';
+  if (old.total!==next.total) changes.push('총액 '+money(old.total)+' → '+money(next.total));
+  const rows=items=>JSON.parse(items).map(i=>[i.sampleId||i.catalogId||i.code||i.name,i.quantity,i.unitPrice]);
+  if (JSON.stringify(rows(old.itemsJson))!==JSON.stringify(rows(next.itemsJson))) changes.push('품목·수량·단가 변경');
+  if (old.validUntil!==next.validUntil) changes.push('유효일 '+old.validUntil+' → '+next.validUntil);
+  if (old.note!==next.note) changes.push('조건 '+(old.note||'없음')+' → '+(next.note||'없음'));
+  if (old.taxRate!==next.taxRate) changes.push('부가세율 '+next.taxRate+'%');
+  if (next.customerContact && next.customerContact!==old.customerContact) changes.push('수신자 변경');
+  return changes.join(' · ') || '견적 정보 저장';
+}
+async function resubmitQuote(db,user,old,fields,values) {
+  if (!values.resubmit) return [];
+  if (!await statement(db,"SELECT 1 FROM quote_events WHERE quoteId=? AND action='반려'",[old.id]).first()) fail(409,'반려된 견적을 다시 선택해 주세요.');
+  if (fields.validUntil<time().slice(0,10)) fail(422,'유효일을 확인해 주세요.');
+  fields.status='승인 대기';
+  return [quoteEvent(db,user,old.id,'승인 요청',field(values,'requestNote','요청 의견',1000),true)];
+}
+
+const eligibleReviewer = `SELECT m.id FROM members m LEFT JOIN staff_access s
+  ON s.memberId=m.id AND s.email=m.verifiedEmail AND s.enabled=1
+  WHERE m.active=1 AND (m.role='admin' OR s.role='manager')`;
+
 async function changeQuote(db, user, payload) {
   const { action, id, version, values } = payload;
   if (!values || typeof values !== 'object' || Array.isArray(values)) fail(422, '견적 정보를 확인해 주세요.');
@@ -194,18 +218,38 @@ async function changeQuote(db, user, payload) {
   const { status } = quote;
   let changes;
   let label;
+  let resubmission=[];
   let note = '';
   if (action === 'edit' && ['초안', '반려'].includes(status)) {
     if (await statement(db,'SELECT id FROM field_visits WHERE quoteId=?',[id]).first()) fail(409,'현장 상담에서 채택 견적을 수정해 주세요.');
     const recipient = values.recipient === undefined || values.recipient === 'saved' ? {} : await quoteRecipientSnapshot(db, deal.accountId, values);
     changes = { ...await quoteFields(db, values, JSON.parse(quote.itemsJson)), ...recipient, owner: deal.owner, status: '초안' };
     label = '초안 수정';
+    note=revisionSummary(quote,changes);
+    resubmission=await resubmitQuote(db,user,quote,changes,values);
   } else if (action === 'submit' && status === '초안') {
     if (quote.validUntil < time().slice(0, 10)) fail(422, '유효일이 지난 견적은 승인 요청 전에 수정해 주세요.');
+    const reviewer=field(values,'reviewer','검토 담당',256);
+    if (reviewer && !await statement(db,eligibleReviewer+' AND m.id=?',[reviewer]).first())
+      fail(422,'검토 담당을 다시 선택해 주세요.');
     changes = { status: '승인 대기' };
     label = '승인 요청';
+    note=field(values,'requestNote','요청 의견',1000);
+  } else if (action==='deliver' && status==='승인') {
+    const channel=field(values,'channel','전달 방법',20,true);
+    if (!['전화','카카오톡','방문','외부 메일','기타'].includes(channel)) fail(422,'전달 방법을 선택해 주세요.');
+    if (quote.acceptedOn || quote.validUntil<time().slice(0,10) || ['수주','실주'].includes(deal.stage) || visit && visit.disposition!=='진행')
+      fail(409,'전달할 수 있는 견적을 확인해 주세요.');
+    if(await statement(db,`SELECT 1 FROM quote_events WHERE quoteId=? AND action='고객 전달'
+      UNION ALL SELECT 1 FROM quote_deliveries WHERE quoteId=? AND status IN ('accepted','simulated','sending','uncertain')`,[id,id]).first())
+      fail(409,'기존 전달 이력을 먼저 확인해 주세요.');
+    label='고객 전달';
+    note=[channel,field(values,'recipient','수신자',100,true),field(values,'deliveryNote','전달 메모',300)].filter(Boolean).join(' · ');
+    changes={status};
   } else if (['approve', 'reject'].includes(action) && status === '승인 대기') {
     if (!teamEditor(user)) fail(403, '견적 승인에는 영업관리자 권한이 필요합니다.');
+    const assigned=await statement(db,`${eligibleReviewer} AND m.id=(SELECT note FROM quote_events WHERE quoteId=? AND action='검토 지정' ORDER BY rowid DESC LIMIT 1)`,[id]).first();
+    if (assigned && user.role!=='admin' && user.id!==assigned.id) fail(403,'지정된 검토 담당자만 처리할 수 있습니다.');
     if (action === 'approve' && quote.validUntil < time().slice(0, 10)) fail(422, '유효일이 지난 견적은 반려 후 수정해 주세요.');
     note = field(values, 'reviewNote', '승인 검토 의견', 300, action === 'reject');
     label = action === 'approve' ? '승인' : '반려';
@@ -217,10 +261,35 @@ async function changeQuote(db, user, payload) {
     const ids = new Set(accepted.results.map(row => row.id));
     if (JSON.parse(quote.itemsJson).some(row => !ids.has(row.sampleId))) fail(409,'샘플 평가가 변경되었습니다. 채택 견적을 수정해 주세요.');
   }
+  // Recheck the selected task version inside the same transaction as the quote.
+  const completion = [];
+  let guard = '';
+  const params = [];
+  if (action === 'submit' && values.requestTask) {
+    const [taskId, expected] = field(values, 'requestTask', '완료할 업무', 64).split('|');
+    const task = await workflowRecord(db, 'followup', taskId);
+    checkEditor(user, task);
+    if (task.targetKind !== 'deal' || task.targetId !== deal.id || task.status !== '대기' || task.version !== Number(expected))
+      fail(409, '연결할 업무가 변경되었습니다. 견적을 다시 열어 주세요.');
+    guard = " AND EXISTS (SELECT 1 FROM followups WHERE id=? AND version=? AND status='대기')";
+    params.push(task.id,task.version);
+    const where = 'id=? AND version=? AND changes()=1';
+    const stamp = time();
+    completion.push(
+      followupHistoryEntry(db,user,stamp,where,params,{status:'완료',reason:'견적 승인 요청'}),
+      statement(db,`UPDATE followups SET status='완료',completedAt=?,version=version+1 WHERE ${where}`,[stamp,...params]),
+      logEntry(db,user,deal,'deal','후속 업무',task.title+' · 견적 승인 요청으로 완료',stamp,true)
+    );
+    // Clear the visit's cached appointment only if it mirrors this completed task.
+    if(visit && visit.nextAction===task.title && visit.due===task.due)
+      completion.push(statement(db,"UPDATE field_visits SET nextAction='',due='' WHERE id=? AND changes()=1",[visit.id]));
+  }
+  if (action==='submit' && (values.reviewer || await statement(db,"SELECT 1 FROM quote_events WHERE quoteId=? AND action='검토 지정'",[id]).first()))
+    completion.push(quoteEvent(db,user,id,'검토 지정',field(values,'reviewer','검토 담당',256),true));
   const results = await db.batch([
     ...(visit ? [visitGuard(db,visit)] : []),
-    statement(db, `UPDATE quotes SET ${Object.keys(changes).map(name => `${name} = ?`).join(', ')}, version = version + 1 WHERE id = ? AND version = ?`, [...Object.values(changes), id, version]),
-    quoteEvent(db, user, id, label, note, true),
+    statement(db, `UPDATE quotes SET ${Object.keys(changes).map(name => `${name} = ?`).join(', ')}, version = version + 1 WHERE id = ? AND version = ?${guard}`, [...Object.values(changes), id, version,...params]),
+    quoteEvent(db, user, id, label, note, true), ...resubmission, ...completion,
   ]);
   if (results[visit ? 1 : 0].meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 견적을 다시 열어 주세요.');
   return id;

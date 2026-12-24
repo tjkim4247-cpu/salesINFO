@@ -5,7 +5,7 @@ import { demoRequest } from '../cloudflare/screen-demo-request.mjs';
 
 const SQL = await initSqlJs();
 const sample = new URL('../.salesinfo-local/browser-demo/screen-demo-samples.sqlite', import.meta.url);
-const db = new SQL.Database(await readFile(sample));
+let db = new SQL.Database(await readFile(sample));
 db.run('PRAGMA foreign_keys = ON');
 
 async function request(account, path = '/api/workspace', payload, status = 200) {
@@ -35,6 +35,58 @@ for (const { id, role, name } of initial.members) {
 const draft = initial.quotes.find(q => q.status === '초안');
 assert.equal(draft.dealOwner, rep);
 const transition = (quote, action) => ({ id: quote.id, version: quote.version, action, values: {} });
+// Run the complete return/review path in a second database to keep the
+// reassignment and shared queue checks below independent.
+const baseDb=db;
+db=new SQL.Database(await readFile(sample));
+db.run('PRAGMA foreign_keys = ON');
+{
+  const assigned=initial.members.find(m=>m.role==='manager' && m.id!==manager).id;
+  const task=initial.followups.find(t=>t.targetId===draft.dealId);
+  const params={reviewer:assigned,requestTask:task.id+'|'+task.version,requestNote:'조합 단가 검토'};
+  const submit=values=>({...transition(draft,'submit'),values});
+  await request(rep,'/api/quotes',submit({...params,reviewer:other}),422);
+  await request(rep,'/api/quotes',submit({...params,requestTask:task.id+'|0'}),409);
+  await request(rep,'/api/quotes',submit(params));
+  await request(rep,'/api/quotes',submit(params),409);
+  const pending=await request(assigned);
+  const q=pending.quotes.find(x=>x.id===draft.id);
+  assert.equal(q.status,'승인 대기');
+  assert.equal(pending.followups.find(t=>t.id===task.id).status,'완료');
+  const audit=await request(rep,'/api/followups/history?id='+task.id);
+  assert.equal(audit.events.length,1);
+  assert.equal(audit.events[0].actorId,rep);
+  await request(manager,'/api/quotes',transition(q,'approve'),403);
+  await request(assigned,'/api/quotes',transition(q,'reject'),422);
+  await request(assigned,'/api/quotes',{...transition(q,'reject'),values:{reviewNote:'운송비 명시'}});
+  const returned=await request(rep);
+  const v=returned.fieldVisits.find(v=>v.quoteId===draft.id);
+  const revision={action:'quote',id:v.id,version:v.version,quoteVersion:returned.quotes.find(x=>x.id===q.id).version,
+    title:q.title,recipient:'saved',validUntil:q.validUntil,taxRate:q.taxRate,note:'운송비 포함',requestNote:'고객 확인',resubmit:true,
+    lines:q.items.map(i=>({sampleId:i.sampleId,boxes:i.quantity/i.boxQty,unitPrice:i.unitPrice,bundle:i.bundle}))};
+  await request(rep,'/api/field-sales',revision);
+  const retry=await request(assigned);
+  const revised=retry.quotes.find(x=>x.id===q.id);
+  assert.equal(revised.status,'승인 대기');
+  assert.equal(retry.quoteEvents.filter(e=>e.quoteId===q.id && e.action==='승인 요청').length,2);
+  assert.ok(retry.quoteEvents.some(e=>e.action==='초안 수정' && e.note.includes('운송비 포함') && !e.note.includes('단가 변경')));
+  assert.equal(retry.fieldVisits.find(item=>item.id===v.id).nextAction,'');
+  await request(assigned,'/api/quotes',transition(revised,'approve'));
+  const approved=(await request(rep)).quotes.find(x=>x.id===q.id);
+  const deliver={...transition(approved,'deliver'),values:{channel:'방문',recipient:q.customerContact}};
+  await request(other,'/api/quotes',deliver,403);
+  await request(rep,'/api/quotes',deliver);
+  await request(rep,'/api/quotes',deliver,409);
+  const handed=await request(rep);
+  const delivery=handed.quoteEvents.find(e=>e.quoteId===q.id && e.action==='고객 전달');
+  const reply=await request(rep,'/api/quick-entries',{requestId:'E-'+'D'.repeat(32),kind:'visit',targetId:v.id,
+    version:handed.fieldVisits.find(x=>x.id===v.id).version,channel:'전화 상담',note:'수량 확인',schedule:false,replyDeliveryId:delivery.id});
+  assert.equal((await request(rep)).activities.find(a=>a.id===reply.id).replyDeliveryId,delivery.id);
+  assert.equal(db.exec('PRAGMA foreign_key_check').length,0);
+  console.log('검토자 지정·연결 업무 완료·반려·수정 재요청·승인·외부 전달·고객 회신 통과');
+}
+db.close();
+db=baseDb;
 await request(other, '/api/quotes', transition(draft, 'submit'), 403);
 await request(rep, '/api/quotes', transition(draft, 'submit'));
 const waiting = (await request(manager)).quotes.find(q => q.id === draft.id);

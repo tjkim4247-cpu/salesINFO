@@ -229,9 +229,11 @@ async function fieldQuoteWrites(db, user, visit, values) {
     const old = await findQuote(db, visit.quoteId);
     if (!['초안', '반려'].includes(old.status)) fail(409, '초안 또는 반려된 견적만 수정할 수 있습니다.');
     requireVersion(old, values.quoteVersion);
+    const resubmission=await resubmitQuote(db,user,old,fields,values);
+    fields.status ||= '초안';
     const keys = Object.keys(fields);
-    return [statement(db, `UPDATE quotes SET ${keys.map(k => k + '=?').join(',')},status='초안',
-      version=CASE WHEN version=? THEN version+1 END WHERE id=?`, [...Object.values(fields), old.version, old.id]), statement(db, "UPDATE deals SET amount=?, close=?, version=version+1 WHERE id=?", [Math.max(1, Math.round(amounts.total / 10000)), validUntil, visit.dealId]), quoteEvent(db, user, old.id, '초안 수정', '채택 샘플 견적 수정')];
+    return [statement(db, `UPDATE quotes SET ${keys.map(k => k + '=?').join(',')},
+      version=CASE WHEN version=? THEN version+1 END WHERE id=?`, [...Object.values(fields), old.version, old.id]), statement(db, "UPDATE deals SET amount=?, close=?, version=version+1 WHERE id=?", [Math.max(1, Math.round(amounts.total / 10000)), validUntil, visit.dealId]), quoteEvent(db, user, old.id, '초안 수정', revisionSummary(old,fields)), ...resubmission];
   }
   const stamp = time(),
     dealId = idFor('D'),

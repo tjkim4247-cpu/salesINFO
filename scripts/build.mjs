@@ -6,6 +6,7 @@ const files = [
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
   ['/data.js', 'data.js', 'text/javascript; charset=utf-8'],
+  ['/quote-work.js', 'quote-work.js', 'text/javascript; charset=utf-8'],
   ['/operations.js', 'operations.js', 'text/javascript; charset=utf-8'],
   ['/lifecycle.js', 'lifecycle.js', 'text/javascript; charset=utf-8'],
   ['/admin.js', 'admin.js', 'text/javascript; charset=utf-8'],

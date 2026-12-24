@@ -187,7 +187,9 @@ async function saveQuickEntry(db, user, values) {
   const replyDeliveryId=field(values,'replyDeliveryId','회신 대상 발송',48);
   if(replyDeliveryId){
     const delivery=await statement(db,`SELECT d.updatedAt,q.id AS quoteId,q.dealId FROM quote_deliveries d
-      JOIN quotes q ON d.quoteId=q.id WHERE d.id=? AND d.status IN ('accepted','simulated')`,[replyDeliveryId]).first();
+      JOIN quotes q ON d.quoteId=q.id WHERE d.id=? AND d.status IN ('accepted','simulated')
+      UNION ALL SELECT e.date,q.id,q.dealId FROM quote_events e JOIN quotes q ON q.id=e.quoteId
+      WHERE e.id=? AND e.action='고객 전달'`,[replyDeliveryId,replyDeliveryId]).first();
     if (!delivery || channel==='메모' || !['visit','deal'].includes(kind) ||
         (kind==='visit'?row.quoteId!==delivery.quoteId:row.id!==delivery.dealId) ||
         occurredAt.slice(0,16)<delivery.updatedAt.slice(0,16)) {

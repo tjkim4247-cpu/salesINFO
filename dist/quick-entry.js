@@ -685,7 +685,7 @@ function quickResult(id,previous) {
     <p class="note">${escapeHtml(record.text)}</p>
     <dl class="quick-saved">${lines.join('')}</dl>
     <div class="form-end">${action('close','닫기')}${linkedTask?action('followup','업무 보기','',linkedTask.id):''}${action(visit?'pack-visit':entry.targetKind,deal?'거래 보기':'기록 보기','',entry.targetId)}
-    ${quickGuideLink(entry,visit)}</div></section>`,task?.owner||previous.task?.owner||deal?.owner||visit?.owner);
+    ${quoteAfterContact(entry,visit)}</div></section>`,task?.owner||previous.task?.owner||deal?.owner||visit?.owner);
 }
 
 function quickClick(command,id,control) {

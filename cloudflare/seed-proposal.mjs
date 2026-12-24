@@ -114,14 +114,15 @@ export function seedProposal(db) {
     put('leads', { id: leadId, company: customer.name, name: customer.contact, email: customer.email,
       owner, source: index % 2 ? '전화' : '웹 문의', status: '전환 완료', note: title + ' 검토 문의', date: stamp(-22 + index),
       followUp: '', accountId: customer.id, dealId, application: title, topic: '용기 샘플' });
-    if (!project.accepted) put('followups', { id: id('W', n), targetKind: 'deal', targetId: dealId, accountId: customer.id,
+    if (!project.accepted && (!project.quote || project.quote === '초안')) put('followups', { id: id('W', n), targetKind: 'deal', targetId: dealId, accountId: customer.id,
       title: project.next, due, owner, status: '대기', note: '', createdAt });
     if (!project.quote) continue;
 
     put('quotes', { id: quoteId, dealId, owner, customerName: customer.name, customerContact: customer.contact,
       recipientDuty: '구매', recipientPosition: customer.contactPosition, recipientEmail: customer.email,
-      title: title + ' 견적', validUntil: project.accepted ? day(-1) : day(30), acceptedOn: project.accepted ? day(-2) : '', itemsJson: JSON.stringify(items), taxRate: 10, net, tax, total,
+      title: title.endsWith('견적') ? title : title + ' 견적', validUntil: project.accepted ? day(-1) : day(30), acceptedOn: project.accepted ? day(-2) : '', itemsJson: JSON.stringify(items), taxRate: 10, net, tax, total,
       note: '품목별 수량, 단가와 공급 조건을 검토하는 시연 견적입니다.', status: project.quote, createdAt });
+    if (project.quote === '초안') put('quote_events', {id:id('QE',n*10+4),quoteId,action:'요청 업무 연결',note:id('W',n),actor:owner,date:createdAt});
     for (const [step, event] of ['초안 생성', ...(project.quote === '초안' ? [] : ['승인 요청']),
       ...(['승인', '반려'].includes(project.quote) ? [project.quote] : [])].entries()) {
       put('quote_events', { id: id('QE', n * 10 + step), quoteId, action: event, note: '합성 시연 이력',

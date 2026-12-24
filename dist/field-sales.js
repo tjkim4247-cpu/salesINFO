@@ -290,7 +290,7 @@ function packPriceEditor(visit, order = false, due = '') {
       <output data-pack-subtotal></output></fieldset>`;
   }).join('');
   const today = day();
-  const extra = order ? field('발주 접수일', input('orderedOn', today, `type="date" min="${quote.acceptedOn}" max="${today}" required`)) + field('납품 요청일', input('deliveryOn', due && (due >= today ? due : today), 'type="date" required')) + field('발주 근거', input('reference', '', 'required maxlength="250" placeholder="발주서 번호 또는 고객 확인 내용"'), true) : field('견적 제목', input('title', quote?.title || visit.purpose.slice(0, 75) + ' 견적', 'required maxlength="80"'), true) + field('유효일', input('validUntil', quote?.validUntil || (due >= today ? due : shiftCalendarDate(today, 14)), 'type="date" required')) + field('부가세율 (%)', input('taxRate', quote?.taxRate ?? 10, 'type="number" min="0" max="100" required')) + field('견적 수신자', select('recipient', [...(quote ? [{
+  const extra = order ? field('발주 접수일', input('orderedOn', today, `type="date" min="${quote.acceptedOn}" max="${today}" required`)) + field('납품 요청일', input('deliveryOn', due && (due >= today ? due : today), 'type="date" required')) + field('발주 근거', input('reference', '', 'required maxlength="250" placeholder="발주서 번호 또는 고객 확인 내용"'), true) : field('견적 제목', input('title', quote?.title || defaultQuoteTitle(visit.purpose), 'required maxlength="80"'), true) + field('유효일', input('validUntil', quote?.validUntil || (due >= today ? due : shiftCalendarDate(today, 14)), 'type="date" required')) + field('부가세율 (%)', input('taxRate', quote?.taxRate ?? 10, 'type="number" min="0" max="100" required')) + field('견적 수신자', select('recipient', [...(quote ? [{
     value: 'saved',
     label: '저장된 수신자 · ' + quote.customerContact
   }] : []), {
@@ -300,7 +300,8 @@ function packPriceEditor(visit, order = false, due = '') {
     value: 'extra:' + c.contactKey,
     label: c.name
   }))], quote ? 'saved' : 'primary')) + memo('견적 조건', 'note', quote?.note);
-  openDialog(order ? '초도 발주 등록' : '채택 조합 견적', visit.purpose, packForm(order ? 'order' : 'quote', visit, `<div class="form-grid">${extra}</div>${rows}<output class="pack-total" data-pack-total></output>`, order ? '발주 확정' : '견적 초안 저장', `data-quote-id="${quote?.id || ''}" data-quote-version="${quote?.version || 0}" data-tax="${quote?.taxRate ?? 10}"`));
+  openDialog(order ? '초도 발주 등록' : '채택 조합 견적', visit.purpose, packForm(order ? 'order' : 'quote', visit, `${order?'':revisionEditor(quote)}<div class="form-grid">${extra}</div>${rows}<output class="pack-total" data-pack-total></output>`, order ? '발주 확정' : '견적 초안 저장', `data-quote-id="${quote?.id || ''}" data-quote-version="${quote?.version || 0}" data-tax="${quote?.taxRate ?? 10}"`));
+  if(!order) addResubmit(quote);
   packMath(dialog.querySelector('form'));
 }
 function packMath(form) {
@@ -346,6 +347,7 @@ function packWorkItems() {
       if (['변경 요청', '제공 불가'].includes(s.status) && !samples.some(r => r.replacesId === s.id)) tasks.push(task('대체 샘플 확인 · ' + label, s.reviewOn));
     }
     if (pendingNotice) tasks.push(task('원문 출고 안내',eco.shippedOn));
+    if (quote && (quoteWork(quote) || linkedRequest(quote))) return tasks;
     if (quote?.status==='승인' && !ordered) {
       const next=packNextStep(v);
       tasks.push({...task(next.title,next.due),stage:quote.acceptedOn ? packAcceptanceStage : ''});
@@ -471,8 +473,8 @@ document.addEventListener('submit', async event => {
   const f = event.target;
   if (!f.matches('[data-pack-form]')) return;
   event.preventDefault();
-  const button = f.querySelector('[type="submit"]');
-  if (button.disabled) return;
+  const button = event.submitter || f.querySelector('[type="submit"]');
+  if (button.disabled || f.querySelector('[data-pending]')) return;
   const kind = f.dataset.packForm;
   const v = {
     ...Object.fromEntries(new FormData(f)),
@@ -480,6 +482,7 @@ document.addEventListener('submit', async event => {
     id: f.dataset.id,
     version: Number(f.dataset.version)
   };
+  if(button.hasAttribute('data-resubmit')) v.resubmit=true;
   delete v.evidenceFile;
   if (['order','accept'].includes(kind)) v.quoteId = f.dataset.quoteId;
   if (kind === 'visit') v.requestId = f.dataset.requestId;

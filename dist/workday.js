@@ -2,12 +2,12 @@
 
 const workdayTypes = {
   'pack-visit': '방문·샘플',
-  followup: '후속 업무', lead: '리드 연락', deal: '거래 마감', quote: '견적 승인', contract: '계약 갱신', ticket: '첫 응대',
+  followup: '후속 업무', lead: '리드 연락', deal: '거래 마감', quote: '견적 승인·후속', contract: '계약 갱신', ticket: '첫 응대',
 };
 const workdayPeriods = {
   overdue: '기한 경과',
   today: '오늘 마감',
-  review: '일정·승인 확인',
+  review: '일정 미정·검토',
   upcoming: '향후 7일',
   later: '이후 일정',
 };
@@ -88,12 +88,12 @@ function workdayItems(today) {
   });
   const dealOwners = new Map(data.deals.map(item => [item.id, item.owner]));
   return [
-    ...packWorkItems(),
+    ...packWorkItems(), ...quoteFollowups(),
     ...tasks.map(workdayFollowup),
     ...activeLeads.map(item => ({ kind: 'lead', id: item.id, title: item.name, owner: item.owner, due: item.followUp, context: item.company })),
     ...openDeals(data.deals).filter(d=>!data.fieldVisits.some(v=>v.dealId===d.id)).map(item => ({ kind: 'deal', id: item.id, title: item.name, owner: item.owner, due: item.close, context: customer(item.accountId) })),
-    ...data.quotes.filter(item => hasTeamEdit() && item.status === '승인 대기')
-      .map(item => ({ kind: 'quote', id: item.id, title: item.title, owner: dealOwners.get(item.dealId), due: '', context: item.customerName })),
+    ...reviewQueue()
+      .map(item => ({ kind: 'quote', id: item.id, title: (approvalInfo(item).retry?'재요청 · ':'')+quoteDisplayName(item), owner: dealOwners.get(item.dealId), due: '', context: [item.customerName,krw(item.total),approvalInfo(item).actor+' 요청',shortDate(approvalInfo(item).at),approvalInfo(item).wait+' 대기'].join(' · ') })),
     ...data.contracts.filter(item => item.status === '유효' && item.renewalOn && item.startsOn <= today && (!item.endsOn || item.endsOn >= today))
       .map(item => ({ kind: 'contract', id: item.id, title: item.title, owner: item.owner, due: item.renewalOn, context: customer(item.accountId) })),
     ...data.tickets.filter(responseDue)
@@ -110,7 +110,7 @@ function calendarRecordLink(item, className) {
 
 function workdayStatus(item) {
   if (workdayCompleted) return '완료';
-  if (item.kind === 'quote') return '승인 대기';
+  if (item.kind === 'quote') return item.state || '승인 대기';
   return item.period === 'review' ? '일정 미정' : workdayPeriods[item.period];
 }
 
@@ -134,7 +134,7 @@ function workdayRow(item, calendarActions) {
   return `<li class="workday-row">
     <div class="workday-record">${record}${item.stage ? badge(item.stage) : ''}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
       ${actions || (item.kind==='followup' ? followupHistory(item) : '')}</div>
-    <span class="workday-type">${workdayTypes[item.kind]}</span>
+    <span class="workday-type">${item.state ? '견적 후속' : workdayTypes[item.kind]}</span>
     <span class="workday-owner">${ownerLabel} ${escapeHtml(ownerName(item.owner))}${reassign}</span>
     <span class="workday-date${workdayCompleted ? ' workday-completed-date' : ''}">${timing}</span>
     ${state}
@@ -198,7 +198,7 @@ function workdayList(items) {
   return `<div class="workday-cards" role="group" aria-label="업무 기한별 필터">${cards}</div>
     <section class="panel workday-panel" aria-labelledby="workday-list-title">
       <div class="view-top workday-list-top"><div><h2 id="workday-list-title">${listTitle} <span class="muted">${matches.length}건</span></h2>
-      ${workdayOwner === 'mine' && hasTeamEdit() && (!workdayType || workdayType === 'quote') ? '<p class="panel-caption">승인 대기 견적은 팀 전체에서 표시합니다.</p>' : ''}</div>
+      ${workdayOwner === 'mine' && hasTeamEdit() && (!workdayType || workdayType === 'quote') ? '<p class="panel-caption">공동 검토와 내게 지정된 견적을 표시합니다.</p>' : ''}</div>
       <div class="workday-list-switch"><button type="button" class="button" data-group-deal${activeClass(groupWorkByDeal)}>거래별 보기</button><button type="button" class="button" data-workday-period="all"${activeClass(workdayPeriod === 'all')}>전체 일정</button></div></div>
       ${groupWorkByDeal?workdayDealGroups(matches):workdayRows(matches, '선택한 조건에 해당하는 업무가 없습니다.')}
     </section>`;
@@ -265,7 +265,7 @@ function workdayCalendar(items, today) {
   </section>
   ${unscheduled.length ? `<section class="panel workday-panel workday-calendar-details" aria-labelledby="workday-unscheduled-title">
     <div class="view-top workday-list-top"><div><h2 id="workday-unscheduled-title" tabindex="-1">${workdayCompleted ? '완료일 미기록' : '일정 미정·승인 대기'} <span class="muted">${unscheduled.length}건</span></h2>
-    ${!workdayCompleted && workdayOwner === 'mine' && unscheduled.some(item => item.kind === 'quote') ? '<p class="panel-caption">승인 대기 견적은 팀 전체에서 표시합니다.</p>' : ''}</div></div>
+    ${!workdayCompleted && workdayOwner === 'mine' && unscheduled.some(item => item.kind === 'quote' && !item.state) ? '<p class="panel-caption">공동 검토와 내게 지정된 견적을 표시합니다.</p>' : ''}</div></div>
     ${workdayRows(unscheduled, '')}
   </section>` : ''}</div></div>`;
 }
@@ -280,7 +280,7 @@ function workdayContent() {
     return workdayView === 'calendar' ? workdayCalendar(completed, today) : workdayCompletedList(completed);
   }
   const items = workdayItems(today)
-    .filter(item => (!owner || item.owner === owner || (workdayOwner === 'mine' && item.kind === 'quote')) && (!workdayType || item.kind === workdayType))
+    .filter(item => (!owner || item.owner === owner || (workdayOwner === 'mine' && item.kind === 'quote' && !item.state)) && (!workdayType || item.kind === workdayType))
     .map(item => ({ ...item, period: classifyWorkdayDue(item.due, clock, today, weekEnd) }));
   return workdayView === 'calendar' ? workdayCalendar(items, today) : workdayList(items);
 }
@@ -297,7 +297,7 @@ function workdayPage() {
     </div>${select('workdayOwner', scope, workdayOwner, 'data-workday-filter aria-label="업무 범위"')}
     ${workdayCompleted ? '' : select('workdayType', types, workdayType, 'data-workday-filter aria-label="업무 유형"', '모든 유형')}`;
   return heading('오늘 할 일', '기한이 지난 업무와 오늘 할 연락부터 확인하고 상담·완료·기한 변경을 바로 처리하세요.', '', `${shortDate(day())} · 한국 시간`) +
-    `<div class="view-controls" role="group" aria-label="업무 목록 보기 및 필터">${controls}</div><div data-live-followups>${workdayContent()}</div>`;
+    `<div class="view-controls" role="group" aria-label="업무 목록 보기 및 필터">${controls}</div>${hasTeamEdit()?approvalPanel(true):''}<div data-live-followups>${workdayContent()}</div>`;
 }
 
 function broadcastFollowupChange() {
@@ -360,6 +360,11 @@ async function syncFollowupViews(fromAnotherTab = false) {
 }
 
 followupChannel?.addEventListener('message', event => {
+  if (event.data==='quotes-changed') {
+    quoteSyncNeeded=true;
+    if (dialog.open) notify('다른 탭에서 업무가 변경됐습니다. 창을 닫으면 최신 상태로 갱신합니다.');
+    syncQuoteChanges();
+  }
   if (event.data === 'followups-changed') void syncFollowupViews(true);
 });
 window.addEventListener('focus', () => void syncFollowupViews());

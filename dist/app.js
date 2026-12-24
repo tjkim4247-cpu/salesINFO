@@ -13,7 +13,7 @@ const routes = {
   'field-sales': '방문·샘플 영업',
   overview: '영업 현황', workday: '오늘 할 일', leads: '리드', accounts: '고객사', pipeline: '파이프라인',
   tickets: '지원 티켓', activities: '활동', analysis: 'Salesforce 기능 분석',
-  intake: '웹 문의', quotes: '견적·승인', alerts: '응답 기한 알림',
+  intake: '웹 문의', quotes: '견적·승인', alerts: '업무 알림',
   followups: '후속 업무', contracts: '계약·갱신', reports: '운영 리포트', weekly: '주간 영업회의', admin: '운영 관리', staff: '사용자 관리', login: '이메일 로그인',
   enrollment: '가입 관리', 'contact-duties': '담당 업무 마스터', 'contact-positions': '직책 마스터',
   'catalog-items': '품목 마스터', 'catalog-categories': '품목 분류 마스터', 'catalog-units': '판매 단위 마스터',
@@ -107,6 +107,7 @@ async function api(path, payload) {
     error.status = response.status;
     throw error;
   }
+  if (payload && /^\/api\/(quotes|field-sales|records)(\/|\?|$)/.test(path)) followupChannel?.postMessage('quotes-changed');
   if (path === '/api/followups' && payload) broadcastFollowupChange();
   return body;
 }
@@ -492,6 +493,7 @@ function overview() {
       </dl>
     </section>
     ${gettingStarted}
+    ${approvalPanel()}
     <div class="dashboard-grid">
       <section class="panel">
         ${panelHead('단계별 파이프라인', '진행 중 거래 · 예상 계약 금액', '<a class="button text" href="#pipeline">보드 보기</a>')}
