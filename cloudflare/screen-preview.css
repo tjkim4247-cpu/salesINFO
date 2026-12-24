@@ -41,3 +41,30 @@
   :root { scrollbar-gutter: auto; }
   body { min-width: 0; }
 }
+
+.demo-record-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-light);
+}
+.demo-record-account label { font-size: .82rem; font-weight: 700; color: var(--accent-hover); }
+.demo-record-account small { color: var(--muted); font-size: .78rem; }
+#demo-record-picker {
+  width: 196px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  cursor: pointer;
+  font-size: .84rem;
+  background-color: var(--accent-soft);
+  color: var(--accent-hover);
+  border-color: var(--accent-line);
+}
+@media (max-width: 580px) {
+  #demo-record-picker { flex: 1; min-height: 40px; }
+  .demo-record-account small { flex-basis: 100%; }
+}

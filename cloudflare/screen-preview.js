@@ -42,6 +42,51 @@ function renderDemoAccounts(user, members) {
     picker.disabled = false;
     return;
   }
+  configureDemoPicker(picker, user, members);
+  hint.textContent = demoRoles[user.role][1];
+
+  // Consume the handoff once. No draft, action or permission is carried across users.
+  const record = history.state?.demoRecord;
+  if (record) {
+    const { demoRecord, ...state } = history.state;
+    history.replaceState(state, '');
+    if (record.account === user.id && record.route === currentRoute() && canOpenWorkspaceMenu(record.route, user)) {
+      queueMicrotask(() => restoreDemoRecord(record));
+    }
+  }
+}
+
+function restoreDemoRecord({kind, id}) {
+  if (typeof id !== 'string' || dialog.open) return;
+  if (Object.hasOwn(recordTypes, kind)) showRecord(kind, id);
+  else if (kind === 'quote') showQuote(id);
+  else if (kind === 'followup') showFollowup(id);
+  else if (kind === 'contract') showContract(id);
+  else if (kind === 'visit') showPackVisit(id);
+  if (!dialog.open) notify('전환한 계정에서 이 기록을 열 수 없습니다.');
+}
+
+// The page picker is outside the active modal. Keep the viewer separate from
+// the assigned owner, and always re-read the record through the new workspace.
+function addDemoRecordPicker(kind, id) {
+  const bar = document.createElement('div');
+  bar.className = 'demo-record-account';
+  const label = document.createElement('label');
+  label.htmlFor = 'demo-record-picker';
+  label.textContent = '계정 전환';
+  const picker = document.createElement('select');
+  picker.id = label.htmlFor;
+  picker.className = 'select';
+  const hint = document.createElement('small');
+  hint.id = 'demo-record-hint';
+  hint.textContent = '선택한 계정으로 이 기록을 다시 엽니다.';
+  picker.setAttribute('aria-describedby', hint.id);
+  configureDemoPicker(picker, data.user, data.members, {kind, id});
+  bar.append(label, picker, hint);
+  dialog.querySelector('.dialog-body').prepend(bar);
+}
+
+function configureDemoPicker(picker, user, members, record = null) {
   const groups = [];
   for (const [role, [label, description]] of Object.entries(demoRoles)) {
     const group = document.createElement('optgroup');
@@ -55,7 +100,6 @@ function renderDemoAccounts(user, members) {
   picker.replaceChildren(...groups);
   picker.value = user.id;
   picker.disabled = false;
-  hint.textContent = demoRoles[user.role][1];
   picker.onchange = () => {
     const next = members.find(person => person.id === picker.value);
     picker.value = user.id;
@@ -65,9 +109,17 @@ function renderDemoAccounts(user, members) {
       return;
     }
     afterDraftCheck(document, () => {
-      sessionStorage.setItem(demoAccountKey, next.id);
-      // Start with fresh filters, dialogs and permissions, keeping an accessible work screen.
-      if (!canOpenWorkspaceMenu(currentRoute(), next)) history.replaceState(null, '', '#overview');
+      const route = currentRoute();
+      const allowed = canOpenWorkspaceMenu(route, next);
+      // Drop per-user list filters (including #followups?owner=...) on every switch.
+      const state = allowed && record ? {demoRecord: {...record, route, account: next.id}} : null;
+      try {
+        sessionStorage.setItem(demoAccountKey, next.id);
+      } catch {
+        notify('브라우저의 사이트 저장을 허용한 후 다시 전환해 주세요.', 'error');
+        return;
+      }
+      history.replaceState(state, '', allowed ? '#' + route : '#overview');
       picker.disabled = true;
       location.reload();
     });

@@ -379,6 +379,7 @@ function showFollowup(id) {
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
   const label = item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
   openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ...note])}</section><section class="section-stack">${linked}</section>${related}${followupHistory(item)}<div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`,item.owner);
+  if (isProposal) addDemoRecordPicker('followup', id);
 }
 
 function finishFollowupEditor(item) {
@@ -473,6 +474,7 @@ function showContract(id) {
   const details = facts([['시작일', fullDate(item.startsOn)], ['종료일', fullDate(item.endsOn)], ['갱신 검토일', fullDate(item.renewalOn)],
     ['계약 금액', krw(item.amount)], ['담당자', ownerName(item.owner)], ['계약 메모', item.note]]);
   openDialog(item.title, `${customer(item.accountId)} · ${item.reference || shortId(id)}`, `${badge(contractLabel(item))}<section class="section-stack">${details}</section><div class="form-end">${recordLink('deal', item.dealId, '수주 거래 보기')} ${item.quoteId ? recordLink('quote', item.quoteId, '승인 견적 보기') : ''} ${closedAt ? meetingWeekAction(closedAt) : ''} ${canEdit(item) ? action('edit-contract', '계약 수정', '', id) : ''}</div><section class="section-stack"><h3 class="subhead">지원 티켓 · ${rows.length}건</h3>${table(['문의 제목', '상태', '응대 기한'], rows)}</section>${attachmentPanel('contract',id,'계약서·부속 서류',canEdit(item))}${recordFollowups('contract', item)}<section class="section-stack"><h3 class="subhead">계약 변경 이력</h3>${timeline(log)}</section>`,item.owner);
+  if (isProposal) addDemoRecordPicker('contract', id);
 }
 
 function workflowForm(kind, action, item, content, label, buttonClass = 'button primary') {

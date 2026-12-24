@@ -46,6 +46,17 @@ assert.equal(quotes.find(q => q.id === draft.id).status, '승인');
 assert.deepEqual(quoteEvents.filter(e => e.quoteId === draft.id).slice(0, 2).map(e => [e.action, e.actor]),
   [['승인', manager], ['승인 요청', rep]]);
 
+// The same visit stays visible to the next viewer. Its original author must not change.
+const visit = initial.fieldVisits.find(v => v.dealId === draft.dealId);
+const call = {requestId: 'E-' + 'B'.repeat(32), kind: 'visit', targetId: visit.id,
+  version: (await request(rep)).fieldVisits.find(v => v.id === visit.id).version,
+  channel: '전화 상담', note: '도면 요청 확인', schedule: false};
+await request(other, '/api/quick-entries', call, 403);
+const saved = await request(rep, '/api/quick-entries', call);
+const fromManager = await request(manager);
+assert.equal(fromManager.activities.find(a => a.id === saved.id).owner, rep);
+assert.equal(fromManager.quickEntries.find(e => e.id === saved.id).targetId, visit.id);
+
 const task = initial.followups.find(t => t.owner === rep);
 const assign = { id: task.id, version: task.version, action: 'reassign', values: { owner: other } };
 await request(rep, '/api/followups', assign, 403);
@@ -70,4 +81,4 @@ db.run('UPDATE members SET active = 0 WHERE id = ?', [other]);
 await request(other, '/api/workspace', null, 403);
 assert.equal(db.exec('PRAGMA foreign_key_check').length, 0);
 db.close();
-console.log('공개 시안 10개 계정, 권한별 견적 요청·승인과 후속 업무 재배정·완료, 이력 및 접근 제한 통과');
+console.log('공개 시안 10개 계정, 상담 기록자 보존, 권한별 견적 요청·승인과 후속 업무 재배정·완료, 이력 및 접근 제한 통과');

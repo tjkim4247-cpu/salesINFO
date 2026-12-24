@@ -924,6 +924,7 @@ function showLead(item, review = false) {
   const convert = visit ? recordLink('pack-visit',visit.id,'샘플 상담 열기') : item.dealId ? recordLink('deal', item.dealId, '전환된 거래 보기') : editable ? action('pack-lead-visit','용기 상담 시작','primary',item.id) + action('convert', '일반 거래로 전환', '', item.id) : '';
   openDialog(review ? '리드 검토 결과 등록' : item.name, `${item.company} · ${shortId(item.id)}${item.topic ? ` · ${item.topic}` : ''}`,
     review ? detail : `${quickLinkForLead(item,visit)}${visit ? packFlowHeader(visit) : ''}${convert ? `<div class="pack-tools">${convert}</div>` : ''}${recordHistory('lead',item)}${detail}${attachmentPanel('lead',item.id,'문의 첨부 자료',canEdit(item))}`,item.owner);
+  if (isProposal && !review) addDemoRecordPicker('lead', item.id);
 }
 
 function showAccount(item) {
@@ -934,6 +935,7 @@ function showAccount(item) {
     ['대표 연락처 직책', item.contactPosition], ['대표 연락처 전화번호', item.contactPhone], ['담당자', ownerName(item.owner)]]);
   const extra = editable ? '' : accountAddressSection(item, false) + accountContactsReadOnly(item.extraContacts || []);
   openDialog(item.name, `${item.industry || '업종 미지정'} · ${shortId(item.id)}`, `${quickLink('account',item)}${customerChronology(item.id)}${recordHistory('account',item)}${packAccountActions(item)}${detail}${extra}${attachmentPanel('account',item.id,'고객사 공통 서류',editable)}${relatedContracts('account', item)}<section class="section-stack"><h3 class="subhead">영업 기회 · ${deals.length}건</h3>${table(['거래명', '단계', '금액'], deals.map(deal => [recordLink('deal', deal.id, deal.name), badge(deal.stage), money(deal.amount)]))}</section><section class="section-stack"><h3 class="subhead">지원 티켓 · ${tickets.length}건</h3>${table(['문의 제목', '상태'], tickets.map(ticket => [recordLink('ticket', ticket.id, ticket.title), badge(ticket.status)]))}</section>`,item.owner);
+  if (isProposal) addDemoRecordPicker('account', item.id);
 }
 
 function accountContactsReadOnly(contacts) {
@@ -996,6 +998,7 @@ function showDeal(item) {
     ${recordHistory('deal',item)}
     <details class="record-fold record-edit" data-fold="deal"><summary>거래 정보${canEdit(item)?' 수정':''} · 마감 ${titleDate(item.close)}</summary>${detail}</details>
     <div class="record-links">${links}</div>${quotes}${item.closedAt ? facts([['수주·실주 확정일', shortDate(item.closedAt)]]) : ''}${attachmentPanel('deal',item.id,'제안·협상 자료',canEdit(item))}${relatedContracts('deal', item)}`,item.owner);
+  if (isProposal) addDemoRecordPicker('deal', item.id);
 }
 
 function showTicket(item, nextWork = false) {
@@ -1016,6 +1019,7 @@ function showTicket(item, nextWork = false) {
     return;
   }
   openDialog(item.title, `${customer(item.accountId)} · ${shortId(item.id)} · ${item.source}`, `${recordLink('account', item.accountId, '고객사 상세 보기')}${order ? ' · '+recordLink('pack-purchase',order.id,'발주 보기 · '+order.reference) : ''}${facts([['문의 구분',item.issueKind],['대상 품목',item.fieldItemCode || (order?'발주 전체':'')]])}${item.contractId ? ` · ${recordLink('contract', item.contractId, '계약 상세 보기')}` : ''}<div class="section-stack">${facts([['첫 응대 시각', shortDate(item.firstResponseAt)], ['해결 시각', shortDate(item.resolvedAt)]])}</div>${recordHistory('ticket',item)}<div class="section-stack">${detail}</div>${attachmentPanel('ticket',item.id,'현장 사진·처리 증빙',canEdit(item))}`,item.owner);
+  if (isProposal) addDemoRecordPicker('ticket', item.id);
 }
 
 const recordTypes = {
