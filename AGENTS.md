@@ -1,6 +1,8 @@
 # salesINFO 작업 규칙
 
 - `crm-preview`가 salesINFO의 기존 Git 저장소다. 이 저장소에서 작업하고, 커밋·푸시·배포·서버 DB 변경은 현재 요청의 승인 범위를 따른다.
+- Git 반영 요청으로 GitHub `main`에 푸시하거나 병합하면, 반영된 커밋 SHA로 Cloudflare Workers Builds 기록을 찾아 빌드·검사·자동 배포가 끝날 때까지 확인한다. `salesinfo-screen-preview`에서 해당 버전의 트래픽 100% 적용과 [공개 시안](https://salesinfo-screen-preview.tjkim4247.workers.dev/)의 정상 동작을 확인한다.
+- Git 반영 결과와 함께 커밋 SHA, Cloudflare 빌드 링크, 배포 버전과 검증 결과를 보고한다. 자동 배포가 시작되지 않거나 실패하면 원인과 남은 조치를 알린다. 결과를 확인할 수 없으면 미확인으로 명시한다.
 - 먼저 요청한 업무 영역과 파일을 확인한다. 관련 코드와 필요한 문서만 읽고, 상태 정리가 필요하면 [업무 영역별 현황](docs/업무_영역별_현황.md)의 해당 절을 연다.
 - 브라우저 화면 소스는 `dist/`, 서버 로직은 `worker/`, DB 마이그레이션은 `drizzle/`에 있다. `dist/server/`와 `pages-dist/`는 빌드로 갱신한다.
 - 기존 UI 진입점, 역할별 서버 권한, 저장된 데이터 형식을 기준으로 변경한다. 스키마가 바뀌면 기존 데이터에도 순서대로 적용할 수 있는 마이그레이션을 추가한다.
