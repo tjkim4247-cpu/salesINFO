@@ -283,10 +283,21 @@ function followupTargetLink(item) {
   return recordLink(item.targetKind === 'meeting' ? 'meeting-week' : item.targetKind, item.targetId, followupTargetTitle(item));
 }
 
+let followupQuery='';
+document.addEventListener('input',event=>{
+  if(!event.target.matches('[data-followup-search]'))return;
+  followupQuery=event.target.value;
+  main.querySelector('[data-live-followups]').innerHTML=followupsContent();
+});
+
 function followupsContent() {
   const { owner, status } = lifecycleListSelection('followups');
   const today = day();
-  const tasks = matchingFollowups(owner, status, today);
+  const terms=normalizeSearch(followupQuery).trim().split(/\s+/);
+  const tasks = matchingFollowups(owner, status, today).filter(t=>{
+    const text=normalizeSearch([t.title,followupTargetTitle(t),customer(t.accountId),ownerName(t.owner)].join(' '));
+    return terms.every(term=>text.includes(term));
+  }).sort((a,b)=>a.due.localeCompare(b.due));
   const columns = ['업무명', '연결 기록', '담당자', '기한', '상태'];
   const rows = tasks.map(item => [recordLink('followup', item.id, item.title),
     followupTargetLink(item), escapeHtml(ownerName(item.owner)), titleDate(item.due), badge(taskLabel(item, today))]);
@@ -298,7 +309,7 @@ function followupsContent() {
 
 function followupsPage() {
   return heading('후속 업무', '담당자와 기한을 기준으로 다음 연락과 고객 후속 조치를 관리하세요.', action('new-followup', '+ 후속 업무 추가', 'primary')) +
-    `<section class="panel" data-live-followups>${followupsContent()}</section>`;
+    `<section class="panel"><div class="followup-search"><input type="search" aria-label="후속 업무 검색" data-followup-search placeholder="업무명·고객사·거래명·담당자" value="${escapeHtml(followupQuery)}"></div><div data-live-followups>${followupsContent()}</div></section>`;
 }
 
 function recordFollowups(kind, item) {
@@ -345,17 +356,29 @@ function followupEditor(target = '', item = null, calendarDue = '') {
   if (calendarDue && !item) dialog.querySelector('form').setAttribute('data-calendar-followup', '');
 }
 
+function taskContacts(id) {
+  const links=new Set(data.quickEntries.filter(e=>e.followupId===id || e.sourceTaskId===id).map(e=>e.id));
+  return data.activities.filter(a=>links.has(a.id))
+    .sort((a,b)=>activityWhen(b).localeCompare(activityWhen(a))||b.date.localeCompare(a.date));
+}
+
 function showFollowup(id) {
   const item = workById(id);
   if (!item) return;
   const editable = canEdit(item);
   const linked = followupTargetLink(item);
+  const logs=taskContacts(id);
+  const related=logs.length?`<section class="section-stack task-contacts">
+    <h3 class="subhead">관련 상담 이력 · ${logs.length}건</h3>${activityRows(logs.slice(0,3),true,false)}
+    ${logs.length>3?`<details class="record-fold"><summary>이전 상담 ${logs.length-3}건</summary>${activityRows(logs.slice(3),false,false)}</details>`:''}
+  </section>`:'';
+  const note=item.note && !logs.some(a=>a.text===item.note)?[['업무 메모',item.note]]:[];
   const edit = editable && item.status === '대기' ? action('edit-followup', '업무 수정', '', id) : '';
   const transition = editable ? workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
   const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
   const label = item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
-  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ['메모', item.note]])}</section><section class="section-stack">${linked}</section>${followupHistory(item)}<div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`);
+  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ...note])}</section><section class="section-stack">${linked}</section>${related}${followupHistory(item)}<div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`,item.owner);
 }
 
 function finishFollowupEditor(item) {
@@ -449,7 +472,7 @@ function showContract(id) {
   const closedAt = getRecord('deal', item.dealId)?.closedAt;
   const details = facts([['시작일', fullDate(item.startsOn)], ['종료일', fullDate(item.endsOn)], ['갱신 검토일', fullDate(item.renewalOn)],
     ['계약 금액', krw(item.amount)], ['담당자', ownerName(item.owner)], ['계약 메모', item.note]]);
-  openDialog(item.title, `${customer(item.accountId)} · ${item.reference || shortId(id)}`, `${badge(contractLabel(item))}<section class="section-stack">${details}</section><div class="form-end">${recordLink('deal', item.dealId, '수주 거래 보기')} ${item.quoteId ? recordLink('quote', item.quoteId, '승인 견적 보기') : ''} ${closedAt ? meetingWeekAction(closedAt) : ''} ${canEdit(item) ? action('edit-contract', '계약 수정', '', id) : ''}</div><section class="section-stack"><h3 class="subhead">지원 티켓 · ${rows.length}건</h3>${table(['문의 제목', '상태', '응대 기한'], rows)}</section>${attachmentPanel('contract',id,'계약서·부속 서류',canEdit(item))}${recordFollowups('contract', item)}<section class="section-stack"><h3 class="subhead">계약 변경 이력</h3>${timeline(log)}</section>`);
+  openDialog(item.title, `${customer(item.accountId)} · ${item.reference || shortId(id)}`, `${badge(contractLabel(item))}<section class="section-stack">${details}</section><div class="form-end">${recordLink('deal', item.dealId, '수주 거래 보기')} ${item.quoteId ? recordLink('quote', item.quoteId, '승인 견적 보기') : ''} ${closedAt ? meetingWeekAction(closedAt) : ''} ${canEdit(item) ? action('edit-contract', '계약 수정', '', id) : ''}</div><section class="section-stack"><h3 class="subhead">지원 티켓 · ${rows.length}건</h3>${table(['문의 제목', '상태', '응대 기한'], rows)}</section>${attachmentPanel('contract',id,'계약서·부속 서류',canEdit(item))}${recordFollowups('contract', item)}<section class="section-stack"><h3 class="subhead">계약 변경 이력</h3>${timeline(log)}</section>`,item.owner);
 }
 
 function workflowForm(kind, action, item, content, label, buttonClass = 'button primary') {
@@ -481,6 +504,7 @@ document.addEventListener('change', event => {
     const deal = getRecord('deal', control.value);
     if (deal) {
       control.form.elements.owner.value = deal.owner;
+      control.form.elements.owner.dispatchEvent(new Event('change'));
       if (!control.form.elements.title.value) control.form.elements.title.value = deal.name;
     }
     refreshContractAmount(control.form);
@@ -546,6 +570,9 @@ document.addEventListener('submit', async event => {
     if (salesPanel) {
       savedWithoutRefresh = !refreshed;
       salesFollowupFeedback(salesPanel, refreshed ? message : `${message} 새로고침하면 최신 상태를 확인할 수 있습니다.`, 'success', result.id);
+    } else if (step==='complete' && form.closest('.workday-actions')) {
+      savedWithoutRefresh=!refreshed;
+      notify(refreshed ? message+' 완료한 후속 업무에서 다시 열 수 있습니다.' : message+' 새로고침해 주세요.','success',feedback);
     } else if (step === 'reassign') {
       if (form.isConnected && dialog.open) dialog.close();
       notify(refreshed ? message : `${message} 새로고침하면 최신 상태를 확인할 수 있습니다.`, 'success', feedback);

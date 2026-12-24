@@ -9,6 +9,7 @@ function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v31', backupTables],
     ['salesinfo-portable-v30', backupTables],
     ['salesinfo-portable-v29', deliveryBackupTables],
     ['salesinfo-portable-v28', deliveryBackupTables],
@@ -48,6 +49,8 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version < 32) normalized.quick_entries = normalized.quick_entries.map(row=>
+    withDefaults(row,{sourceTaskId:null,taskAction:'',stageChange:''}));
   if (version < 31) {
     normalized.activities = normalized.activities.map(row=>withDefaults(row,{occurredAt:'',replyDeliveryId:''}));
     normalized.quick_entries = normalized.quick_entries.map(row=>withDefaults(row,{independent:0}));

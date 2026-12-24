@@ -20,6 +20,7 @@ let workdayOwner = 'mine';
 let workdayType = '';
 let workdayPeriod = '';
 let workdayView = 'list';
+let groupWorkByDeal = false;
 let workdayCompleted = false;
 let workdayCalendarSpan = 'month';
 let workdayCalendarDate = '';
@@ -65,7 +66,8 @@ function canMoveCalendarFollowup(item) {
 
 function workdayFollowup(item) {
   return { kind: 'followup', id: item.id, title: item.title, owner: item.owner, due: item.due,
-    context: followupTargetTitle(item), completedAt: item.completedAt, version: item.version,
+    context: item.targetKind==='deal' && !quickVisitForTask(item.id)
+      ? customer(item.accountId)+' · '+followupTargetTitle(item) : followupTargetTitle(item), completedAt: item.completedAt, version: item.version,
     canMove: canMoveCalendarFollowup(item) };
 }
 
@@ -117,16 +119,21 @@ function workdayRow(item, calendarActions) {
   const ownerLabel = item.kind === 'quote' ? '거래 담당' : '담당';
   const movable = calendarActions && item.canMove;
   const record = movable ? calendarRecordLink(item, 'row-link') : recordLink(item.kind, item.id, item.title);
-  const changeDue = item.canMove ? `<button type="button" class="workday-row-action" data-workday-edit-due="${escapeHtml(item.id)}">기한 변경</button>` : '';
+  const task=item.kind==='followup' && !workdayCompleted && workById(item.id);
+  const actions=task && canEdit(task) ? `<div class="workday-actions">
+    ${quickFollowupLink(task,true)}
+    ${workflowForm('followup','complete',task,'','완료','button')}
+    ${item.canMove?`<button type="button" class="button" data-workday-edit-due="${escapeHtml(item.id)}">기한 변경</button>`:''}
+  </div>`:'';
   const reassign = item.canMove && hasTeamEdit() ? `<button type="button" class="workday-row-action" data-workday-edit-owner="${escapeHtml(item.id)}">담당자 변경</button>` : '';
   const timing = workdayCompleted ? `<span>${item.completedAt ? `완료 ${escapeHtml(fullDate(item.completedAt))}` : '완료일 미기록'}</span>
-    <span class="row-sub">기한 ${escapeHtml(fullDate(item.due))}</span>` : `${titleDate(item.due)}${changeDue}`;
+    <span class="row-sub">기한 ${escapeHtml(fullDate(item.due))}</span>` : titleDate(item.due);
   const state = workdayCompleted ? `<div class="workday-completed-actions">${status}
     ${canEdit(item) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
     : status;
   return `<li class="workday-row">
     <div class="workday-record">${record}${item.stage ? badge(item.stage) : ''}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
-      ${item.kind === 'followup' ? followupHistory(item) : ''}</div>
+      ${actions || (item.kind==='followup' ? followupHistory(item) : '')}</div>
     <span class="workday-type">${workdayTypes[item.kind]}</span>
     <span class="workday-owner">${ownerLabel} ${escapeHtml(ownerName(item.owner))}${reassign}</span>
     <span class="workday-date${workdayCompleted ? ' workday-completed-date' : ''}">${timing}</span>
@@ -153,6 +160,29 @@ function workdayCompletedList(items) {
   </section>`;
 }
 
+function workdayDealGroups(items) {
+  if(!items.length)return workdayRows(items,'선택한 조건에 해당하는 업무가 없습니다.');
+  const tasks=new Map(data.followups.map(t=>[t.id,t]));
+  const deals=new Map(data.deals.map(d=>[d.id,d]));
+  const groups=Map.groupBy(items,item=>{
+    if(item.kind==='deal')return item.id;
+    if(item.kind==='quote')return data.quotes.find(q=>q.id===item.id)?.dealId||'';
+    if(item.kind==='pack-visit')return packVisitById(item.id)?.dealId||'';
+    if(item.kind==='followup'){
+      const t=tasks.get(item.id);
+      return t?.targetKind==='deal'?t.targetId:quickVisitForTask(item.id)?.dealId||'';
+    }
+    return '';
+  });
+  return [...groups].map(([id,items])=>{
+    const deal=deals.get(id);
+    const title=deal?customer(deal.accountId)+' · '+deal.name:'기타 일정';
+    return `<details open class="workday-deal-group"><summary>${escapeHtml(title)}
+      ${deal?badge(deal.stage):''}<small>${items.length}건</small></summary>
+      ${workdayRows(deal?items.map(t=>({...t,context:''})):items,'')}</details>`;
+  }).join('');
+}
+
 function workdayList(items) {
   const periods = Object.keys(workdayPeriods);
   const grouped = Map.groupBy(items, item => item.period);
@@ -169,8 +199,8 @@ function workdayList(items) {
     <section class="panel workday-panel" aria-labelledby="workday-list-title">
       <div class="view-top workday-list-top"><div><h2 id="workday-list-title">${listTitle} <span class="muted">${matches.length}건</span></h2>
       ${workdayOwner === 'mine' && hasTeamEdit() && (!workdayType || workdayType === 'quote') ? '<p class="panel-caption">승인 대기 견적은 팀 전체에서 표시합니다.</p>' : ''}</div>
-      <button type="button" class="button" data-workday-period="all"${activeClass(workdayPeriod === 'all')}>전체 일정</button></div>
-      ${workdayRows(matches, '선택한 조건에 해당하는 업무가 없습니다.')}
+      <div class="workday-list-switch"><button type="button" class="button" data-group-deal${activeClass(groupWorkByDeal)}>거래별 보기</button><button type="button" class="button" data-workday-period="all"${activeClass(workdayPeriod === 'all')}>전체 일정</button></div></div>
+      ${groupWorkByDeal?workdayDealGroups(matches):workdayRows(matches, '선택한 조건에 해당하는 업무가 없습니다.')}
     </section>`;
 }
 
@@ -266,7 +296,7 @@ function workdayPage() {
       <button type="button" class="button" data-workday-status="completed"${activeClass(workdayCompleted)}>완료한 후속 업무</button>
     </div>${select('workdayOwner', scope, workdayOwner, 'data-workday-filter aria-label="업무 범위"')}
     ${workdayCompleted ? '' : select('workdayType', types, workdayType, 'data-workday-filter aria-label="업무 유형"', '모든 유형')}`;
-  return heading('오늘 할 일', '연락, 승인, 갱신과 첫 응대를 한곳에서 확인하고 기록을 열어 처리하세요.', '', `${shortDate(day())} · 한국 시간`) +
+  return heading('오늘 할 일', '기한이 지난 업무와 오늘 할 연락부터 확인하고 상담·완료·기한 변경을 바로 처리하세요.', '', `${shortDate(day())} · 한국 시간`) +
     `<div class="view-controls" role="group" aria-label="업무 목록 보기 및 필터">${controls}</div><div data-live-followups>${workdayContent()}</div>`;
 }
 
@@ -448,7 +478,7 @@ document.addEventListener('click', event => {
 }, true);
 
 document.addEventListener('click', event => {
-  const control = event.target.closest('[data-workday-period], [data-workday-view], [data-workday-status], [data-workday-span], [data-workday-day], [data-workday-calendar-nav], [data-workday-add], [data-workday-edit-due], [data-workday-edit-owner]');
+  const control = event.target.closest('[data-group-deal], [data-workday-period], [data-workday-view], [data-workday-status], [data-workday-span], [data-workday-day], [data-workday-calendar-nav], [data-workday-add], [data-workday-edit-due], [data-workday-edit-owner]');
   if (!control) return;
   if (control.dataset.workdayAdd) {
     followupEditor('', null, control.dataset.workdayAdd);
@@ -465,7 +495,10 @@ document.addEventListener('click', event => {
   const { workdayPeriod: period, workdayView: view, workdayStatus: status, workdaySpan: span,
     workdayDay: date, workdayCalendarNav: move } = control.dataset;
   let focus;
-  if (period) {
+  if (control.hasAttribute('data-group-deal')) {
+    groupWorkByDeal=!groupWorkByDeal;
+    focus='[data-group-deal]';
+  } else if (period) {
     workdayPeriod = workdayPeriod === period ? '' : period;
     focus = `[data-workday-period="${period}"]`;
   } else if (view) {

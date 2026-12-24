@@ -86,9 +86,17 @@ assert.equal(delays.find(h=>h.followupId===shifted.id).times,2);
 assert.equal(delays.find(h=>h.followupId===shifted.id).reason,'개발 일정 조정');
 assert.deepEqual((await request('/api/workspace',null,200,'staff')).postponed,[]);
 const backup=await request('/api/admin/backup');
-for(const version of [31,30]) {
+assert.equal(backup.format,'salesinfo-portable-v32');
+for(const version of [32,31,30]) {
   const db=openLocalSqlite();
   try {
+    if(version===31){
+      backup.format='salesinfo-portable-v31';
+      for(const row of backup.tables.quick_entries){
+        delete row.sourceTaskId;delete row.taskAction;delete row.stageChange;
+      }
+      backup.sha256=createHash('sha256').update(JSON.stringify(backup.tables)).digest('hex');
+    }
     if(version===30){
       backup.format='salesinfo-portable-v30';
       for(const row of backup.tables.activities){delete row.occurredAt;delete row.replyDeliveryId;}
@@ -99,6 +107,9 @@ for(const version of [31,30]) {
     restoreIntoEmptyDatabase(db,backup);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM quick_entries').get().n,4);
+    const link=db.prepare('SELECT sourceTaskId,stageChange FROM quick_entries WHERE id=?').get(next.id);
+    assert.equal(link.sourceTaskId,version===32?first.followupId:null);
+    assert.equal(link.stageChange,version===32?'발굴 → 제안':'');
   } finally {db.close();}
 }
 // Exercise the seller's own deal as a member, separate from the manager's review.
@@ -139,4 +150,28 @@ assert.equal((await getDeal()).closedAt,null);
 await call({schedule:false,stage:'수주'});
 assert.equal((await getDeal()).closedAt.slice(0,10),today);
 assert.deepEqual(reviewed.followups.filter(t=>t.targetId===ownDeal.id&&t.status==='대기').map(t=>t.id),[follow.followupId]);
-console.log('활동·후속 업무 권한, 일정 충돌과 일괄 저장 취소, 반복 연기, v30·v31 복구, 영업담당자 부재중·상담·업무·단계 변경 통과');
+// Recording the last call does not require a new task. Keep the link and its original date.
+const keep=await call({note:'수신처 확인',schedule:false,contextTaskId:follow.followupId,taskVersion:1});
+const link=(await seller()).quickEntries.find(e=>e.id===keep.id);
+assert.equal(link.sourceTaskId,follow.followupId);
+assert.equal(link.due,savedCall.due);
+assert.equal(keep.followupId,null);
+const update=await payload({targetId:ownDeal.id,version:(await getDeal()).version,taskId:follow.followupId,
+  taskVersion:1,title:savedCall.title,plan:'change',due:day(3),reason:'고객 일정 변경'});
+await request(quick,{...update,taskOwner:'owner'},403,'staff');
+await request(quick,update,200,'staff');
+assert.equal((await seller()).quickEntries.find(e=>e.id===keep.id).dueReason,'고객 일정 변경');
+const done=await payload({targetId:ownDeal.id,version:(await getDeal()).version,taskId:follow.followupId,
+  taskVersion:2,plan:'complete',note:'수신 확인 완료'});
+delete done.title;delete done.due;
+await request(quick,{...done,confirmChange:false},422,'staff');
+await request(quick,{...done,taskVersion:1},409,'staff');
+await request(quick,{...done,taskId:extra.followupId},409,'staff');
+const receipt=await request(quick,done,200,'staff');
+assert.deepEqual(await request(quick,done,200,'staff'),receipt);
+const final=await seller();
+assert.equal(receipt.followupId,follow.followupId);
+assert.equal(final.activities.filter(a=>a.id===receipt.id).length,1);
+assert.deepEqual(final.followups.filter(t=>t.targetId===ownDeal.id).map(t=>t.status),['완료']);
+assert.equal((await getDeal()).next,'');
+console.log('상담·업무 권한, 일정 충돌과 원복, v30·31·32 복구, 영업담당자 상담 연결·기한 변경·완료만·단계 변경 통과');

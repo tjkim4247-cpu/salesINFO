@@ -227,7 +227,7 @@ function quoteEditor(quote, dealId = '', due = '') {
     field('부가세율 (%)', input('taxRate', quote?.taxRate ?? 10, 'type="number" min="0" max="100" step="1" required')),
   ].join('')}</div>${quoteCatalogPicker()}<div class="quote-lines" data-quote-lines>${(quote?.items || [{}]).map(quoteLine).join('')}</div>
   <div class="quote-line-actions">${action('add-line', '+ 품목 추가')}<output aria-live="polite" data-quote-total></output></div><div class="form-grid">${memo('견적 조건', 'note', quote?.note)}</div>`;
-  openDialog(quote ? '견적 수정' : '견적 생성', quote?.customerName || '', operationForm('quote-editor', fields, '초안 저장', `data-id="${quote?.id || ''}" data-version="${quote?.version || ''}"`));
+  openDialog(quote ? '견적 수정' : '견적 생성', quote?.customerName || '', operationForm('quote-editor', fields, '초안 저장', `data-id="${quote?.id || ''}" data-version="${quote?.version || ''}"`),quote?.dealOwner||source?.owner);
   refreshQuoteMath();
 }
 
@@ -506,7 +506,7 @@ function showQuote(id) {
     return `<div class="quote-delivery-actions">${entry.hasMessage ? action('show-quote-email', '발송 내용 보기', 'text', entry.deliveryId) : ''}
       ${entry.hasPdf ? quotePdfLink(quote, '첨부 PDF 보기', entry.deliveryId) : ''}</div>`;
   });
-  openDialog(quote.title, `${quote.customerName} · ${shortId(quote.id)}`, `${visit?.quoteId === id ? packFlowHeader(visit) : badge(quote.status)}<section class="section-stack">${links}${details}</section><section class="section-stack"><h3 class="subhead">수신 담당자</h3>${quoteRecipientDetails(savedQuoteRecipient(quote))}</section><section class="section-stack">${items}</section>${quote.note ? `<p class="note">${escapeHtml(quote.note)}</p>` : ''}<div class="form-end">${print}${edit}${submit}${approval}${handoff}${send}</div>${attachmentPanel('quote',id,'견적·고객 수락 자료',editable)}<section class="section-stack"><h3 class="subhead">견적 이력</h3>${history}</section>`);
+  openDialog(quote.title, `${quote.customerName} · ${shortId(quote.id)}`, `${visit?.quoteId === id ? packFlowHeader(visit) : badge(quote.status)}<section class="section-stack">${links}${details}</section><section class="section-stack"><h3 class="subhead">수신 담당자</h3>${quoteRecipientDetails(savedQuoteRecipient(quote))}</section><section class="section-stack">${items}</section>${quote.note ? `<p class="note">${escapeHtml(quote.note)}</p>` : ''}<div class="form-end">${print}${edit}${submit}${approval}${handoff}${send}</div>${attachmentPanel('quote',id,'견적·고객 수락 자료',editable)}<section class="section-stack"><h3 class="subhead">견적 이력</h3>${history}</section>`,quote.dealOwner,quote.status==='승인 대기');
 }
 
 function recordQuoteAcceptance(id) {
