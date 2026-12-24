@@ -35,9 +35,17 @@ async function readAsset(path) {
 }
 
 const page = await readAsset('/');
+const banner = `<div class="screen-preview-banner">
+          <div class="demo-notice"><strong>고객 제안용 시안</strong><span>샘플·테스트 입력은 이 브라우저에 저장됩니다.</span></div>
+          <span id="demo-permissions"></span>
+          <label for="demo-account">계정 전환</label>
+          <select class="select" id="demo-account" aria-describedby="demo-permissions" disabled>
+            <option>계정 확인 중…</option>
+          </select>
+        </div>`;
 const html = page.replace('<script src="app.js" defer></script>', '<script src="screen-preview.js" defer></script>')
   .replace('<meta name="theme-color"', '<meta name="robots" content="noindex, nofollow">\n  <meta name="salesinfo-mode" content="proposal">\n  <meta name="theme-color"')
-  .replace('<header class="workspace-header">', '<header class="workspace-header">\n        <div class="screen-preview-banner"><strong>고객 제안용 시안</strong><span>샘플·테스트 입력은 이 브라우저에 저장됩니다.</span></div>')
+  .replace('<header class="workspace-header">', `<header class="workspace-header">\n        ${banner}`)
   .replaceAll('서버에서 새로고침', '시안 새로고침');
 assert.match(html, /screen-preview\.js/);
 assert.match(html, /screen-preview-banner/);
@@ -54,7 +62,7 @@ await copyFile(new URL('node_modules/sql.js/LICENSE', root), new URL('sql-js-LIC
 for (const filename of assets.filter(filename => filename !== 'screen-preview.js')) {
   let contents = await readAsset(`/${filename}`);
   if (filename === 'style.css') {
-    contents += '\n.screen-preview-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 5px clamp(12px, 3vw, 36px); background: #e9f1ff; color: #223f72; font-size: .8rem; }\n.profile-signout, main .operation-panel:has([data-action="intake-key"], a[href="#enrollment"]) { display: none; }\n';
+    contents += '\n' + await readFile(new URL('cloudflare/screen-preview.css', root), 'utf8');
   }
   await writeFile(new URL(filename, output), contents);
 }
@@ -72,6 +80,7 @@ await build({
 });
 
 const serviceVersion = createHash('sha256').update(await readFile(new URL('screen-demo-service.js', output)))
+  .update(await readFile(new URL('screen-preview.js', output)))
   .update(sampleBytes).digest('hex').slice(0, 16);
 await writeFile(new URL('index.html', output), html.replace('src="screen-preview.js"', `src="screen-preview.js?v=${serviceVersion}" data-worker="/screen-demo-service.js?v=${serviceVersion}"`));
 

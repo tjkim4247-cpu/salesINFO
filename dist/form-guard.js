@@ -51,7 +51,10 @@ function afterDraftCheck(container, proceed) {
 }
 
 discardDialog.querySelector('[data-keep-editing]').addEventListener('click', () => discardDialog.close());
-discardDialog.addEventListener('close', () => { discardDialog.querySelector('[data-discard]').onclick = null; });
+discardDialog.addEventListener('close', () => {
+  // A queued close event can arrive after another navigation has reopened the dialog.
+  if (!discardDialog.open) discardDialog.querySelector('[data-discard]').onclick = null;
+});
 
 document.addEventListener('focusin', event => {
   const form = event.target.form || event.target.closest('form');

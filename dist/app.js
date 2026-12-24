@@ -252,7 +252,8 @@ function crmRole(owner='',approval=false) {
   if(!data.user)return '';
   const person=owner && owner!==data.user.id?data.members.find(m=>m.id===owner):data.user;
   const manager=approval||['admin','manager'].includes(person?.role);
-  const role=manager?'영업매니저(관리자)':person?'영업담당':'역할 미확인';
+  const role=isProposal && person && !approval ? demoRoles[person.role][0]
+    : manager?'영업매니저(관리자)':person?'영업담당':'역할 미확인';
   const name=approval?'승인 담당':person?.name||ownerName(owner);
   const context=approval?'승인 담당':owner?'업무 담당자':'현재 사용자';
   return `<span class="crm-role${manager?' crm-manager':''}" title="${escapeHtml(context+' · '+role+' · '+name)}">
@@ -613,6 +614,7 @@ function render() {
   }
   if (isProposal) {
     for (const entry of sidebar.querySelectorAll('a[href="#staff"], a[href="#enrollment"]')) entry.hidden = true;
+    if (workspaceState !== 'loading') renderDemoAccounts(ready ? data.user : null, data.members);
   }
   renderWorkspaceMenuTabs(route, !loginView && workspaceState === 'ready' ? data.user : null);
   if (loginView) {
@@ -644,7 +646,9 @@ function render() {
   const { user } = data;
   const signOut = user.auth === 'email' ? '<button class="profile-signout" type="button" data-action="email-signout" aria-label="로그아웃" title="로그아웃">로그아웃</button>'
     : '<a class="profile-signout" target="_top" href="/signout-with-chatgpt?return_to=/" aria-label="로그아웃" title="로그아웃">로그아웃</a>';
-  profile.innerHTML = `<span class="initial" aria-hidden="true" title="${escapeHtml(user.name)}">${escapeHtml([...user.name][0])}</span><div><strong>${escapeHtml(user.name)}</strong><small>${isProposal ? '고객 제안용 시안' : staffRoleLabels[user.role]}</small>${isProposal ? '' : signOut}</div>`;
+  const displayName = isProposal ? demoName(user.name) : user.name;
+  const roleLabel = isProposal ? demoRoles[user.role][0] : staffRoleLabels[user.role];
+  profile.innerHTML = `<span class="initial" aria-hidden="true" title="${escapeHtml(user.name)}">${escapeHtml([...displayName][0])}</span><div><strong>${escapeHtml(displayName)}</strong><small>${roleLabel}</small>${isProposal ? '' : signOut}</div>`;
   const histories = route === renderedRoute ? openedFollowupHistories(main) : new Map();
   main.innerHTML = views[route]();
   rememberForms(main);

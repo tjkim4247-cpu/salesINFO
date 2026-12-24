@@ -177,7 +177,7 @@ function exportCatalogHistory(id, item, filters, actorLabel, rows) {
       rows: rows.map(row => [...(item ? [] : [row.code, row.name]), xlsxDate(row.changedAt), row.actor, row.source, row.label,
         value(row.key, row.before), value(row.key, row.after)]) },
   ]);
-  downloadXlsx(file, `salesinfo-item-history-${id || 'all'}.xlsx`);
+  downloadFile(file, `salesinfo-item-history-${id || 'all'}.xlsx`);
 }
 
 function renderCatalogHistory(view, id, item, history) {
@@ -401,12 +401,7 @@ function renderImportPreview(view, result) {
 function downloadCsvTemplate() {
   const kind = document.querySelector('#admin-import-form').elements.kind.value;
   const blob = new Blob(['\uFEFF', csvTemplates[kind]], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `salesinfo-${kind}-template.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadFile(blob, `salesinfo-${kind}-template.csv`);
 }
 
 async function applyAdminPreview() {

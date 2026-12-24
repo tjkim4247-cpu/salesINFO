@@ -305,6 +305,8 @@ function broadcastFollowupChange() {
 }
 
 async function syncFollowupViews(fromAnotherTab = false) {
+  // The public demo loads app.js only after its browser storage is ready.
+  if (typeof currentRoute !== 'function') return;
   const route = currentRoute();
   const content = main.querySelector('[data-live-followups]');
   if (!content || content.querySelector('.sales-followup-editor[open]') || workspaceState !== 'ready' ||

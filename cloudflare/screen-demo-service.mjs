@@ -1,10 +1,7 @@
 import initSqlJs from 'sql.js';
-import crm from '../dist/server/index.js';
-import { applyDemoMigrations, browserD1 } from './screen-demo-db.mjs';
+import { applyDemoMigrations } from './screen-demo-db.mjs';
+import { demoRequest } from './screen-demo-request.mjs';
 
-const owner = 'local-owner';
-const ownerName = '시연 운영 관리자';
-const ownerEmail = 'demo-admin@salesinfo.example';
 const store = 'workspace';
 // The proposal has its own baseline while older browser demo records remain in IndexedDB.
 const key = 'proposal-workspace';
@@ -69,19 +66,34 @@ function sampleData() {
   return samples;
 }
 
-async function runDemoRequest(request, url, clientId) {
+// Ask the originating document, including after the worker has been suspended.
+// A shared "current user" would let switching tabs change the author of a save.
+async function tabAccount(clientId, request, url) {
+  // Preview windows have no originating client. They only need reader access.
+  if (!clientId && request.method === 'GET' && (url.pathname.startsWith('/quotes/') ||
+      /^\/api\/attachments\/F-[0-9A-F]{32}\/preview$/.test(url.pathname))) return null;
+  const client = clientId && await self.clients.get(clientId);
+  if (!client || new URL(client.url).origin !== url.origin) return undefined;
   if (request.method === 'POST') {
-    const client = await self.clients.get(clientId);
     const requestOrigin = request.headers.get('Origin');
-    if (!client || new URL(client.url).origin !== url.origin || request.mode === 'navigate' ||
-        (requestOrigin && requestOrigin !== url.origin)) {
-      return errorResponse('체험 시안 화면에서 요청을 다시 실행해 주세요.', 403);
-    }
+    if (request.mode === 'navigate' || (requestOrigin && requestOrigin !== url.origin)) return undefined;
   }
-  if ((url.pathname.startsWith('/api/auth/') && url.pathname !== '/api/auth/mode') ||
-      ['/api/intake-key', '/api/admin/staff', '/api/admin/enrollment'].includes(url.pathname) || url.pathname.startsWith('/api/jobs/')) {
-    return errorResponse('시안에서는 외부 연동과 실제 로그인 설정을 사용하지 않습니다.', 403);
+  const { port1, port2 } = new MessageChannel();
+  let timeout;
+  try {
+    return await new Promise(resolve => {
+      timeout = setTimeout(resolve, 3000);
+      port1.onmessage = event => resolve(event.data);
+      client.postMessage('salesinfo:demo-account', [port2]);
+    });
+  } finally {
+    clearTimeout(timeout);
+    port1.close();
   }
+}
+
+async function runDemoRequest(request, account) {
+  if (account === undefined) return errorResponse('시안 계정을 확인하지 못했습니다. 화면을 새로고침해 주세요.', 403);
   sqlite ??= initSqlJs({ locateFile: filename => new URL(filename, scope).href }).catch(error => {
     sqlite = undefined;
     throw error;
@@ -92,17 +104,7 @@ async function runDemoRequest(request, url, clientId) {
   try {
     const migrated = applyDemoMigrations(database, DEMO_MIGRATIONS);
     const before = database.exec('SELECT total_changes()')[0].values[0][0];
-    const headers = new Headers(request.headers);
-    headers.delete('Cookie');
-    // Fetch can omit Origin for same-origin browser requests; the client is checked above.
-    if (request.method === 'POST') headers.set('Origin', url.origin);
-    headers.set('oai-authenticated-user-id', owner);
-    headers.set('oai-authenticated-user-email', ownerEmail);
-    headers.set('oai-authenticated-user-full-name', encodeURIComponent(ownerName));
-    headers.set('oai-authenticated-user-full-name-encoding', 'percent-encoded-utf-8');
-    const response = await crm.fetch({ url: request.url, method: request.method, headers, body: request.body }, {
-      DB: browserD1(database), SALESINFO_OWNER_ID: owner, SALESINFO_LOCAL_QUOTE_MAIL: true,
-    });
+    const response = await demoRequest(database, request, account);
     const changed = database.exec('SELECT total_changes()')[0].values[0][0] !== before;
     if (response.ok && (migrated || changed)) {
       if (!await saveSnapshot(storageDb, snapshot?.revision ?? 0, database.export())) {
@@ -119,7 +121,8 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin ||
       !(url.pathname.startsWith('/api/') || /^\/quotes\/Q-[A-F0-9]{32}\/(print|pdf)$/.test(url.pathname))) return;
-  const result = work.then(() => runDemoRequest(event.request, url, event.clientId)).catch(() =>
+  const account = tabAccount(event.clientId, event.request, url);
+  const result = work.then(async () => runDemoRequest(event.request, await account)).catch(() =>
     errorResponse('이 브라우저의 시안 저장소를 열거나 저장하지 못했습니다. 사이트 저장을 허용한 뒤 다시 시도해 주세요.', 503));
   work = result.then(() => undefined);
   event.respondWith(result);

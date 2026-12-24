@@ -145,7 +145,7 @@ function historyActorOptions(events) {
     .map(([value, name]) => ({ value, label: byName.get(name).length > 1 ? `${name} (${value})` : name }));
 }
 
-function downloadXlsx(file, filename) {
+function downloadFile(file, filename) {
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
@@ -197,7 +197,7 @@ function downloadFollowupHistory(section, filters, entries) {
       widths: [28, 27, 15, 28, 28, 40], rows,
     },
   ]);
-  downloadXlsx(file, `salesinfo-followup-history-${id}.xlsx`);
+  downloadFile(file, `salesinfo-followup-history-${id}.xlsx`);
 }
 
 function renderFollowupHistory(section, events) {
