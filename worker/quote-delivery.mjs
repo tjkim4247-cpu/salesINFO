@@ -99,7 +99,7 @@ async function createQuoteEmailTemplate(db, user, values) {
   return { id, name };
 }
 
-async function quoteEmailDetails(db, env, user, id, deliveryId, templateId) {
+async function quoteEmailDetails(db, env, user, id, deliveryId, templateId, resendOf) {
   const quote = await findQuote(db, id);
   const deal = await record(db, 'deal', quote.dealId);
   if (deliveryId !== null) {
@@ -114,19 +114,20 @@ async function quoteEmailDetails(db, env, user, id, deliveryId, templateId) {
   if (quote.status !== '승인') fail(409, '승인된 견적서만 발송할 수 있습니다.');
   const mode = quoteMailMode(env);
   if (mode === 'unconfigured') fail(503, '견적서 발송에 필요한 Resend 설정을 확인해 주세요.');
-  const last = await statement(db, `SELECT id, subject, message, status, templateSnapshot FROM quote_deliveries WHERE quoteId = ? AND mode = ?
+  const last = await statement(db, `SELECT id, subject, message, status, templateSnapshot, resendOf,recipient FROM quote_deliveries WHERE quoteId = ? AND mode = ?
     ORDER BY (status <> 'failed') DESC, rowid DESC LIMIT 1`, [id, mode]).first();
-  if (['accepted', 'simulated'].includes(last?.status)) fail(409, '이미 발송한 견적서입니다. 견적 이력을 확인해 주세요.');
+  if (['accepted', 'simulated'].includes(last?.status) && resendOf!==last.id) fail(409, '이미 발송한 견적서입니다. 견적 이력을 확인해 주세요.');
   const locked = ['sending', 'uncertain'].includes(last?.status);
   const legacy = locked && !last.subject;
   const draft = last?.subject ? { subject: last.subject, message: last.message } : defaultQuoteMail(quote);
-  if (last?.templateSnapshot) draft.template = { ...quoteEmailTemplateSummary(JSON.parse(last.templateSnapshot)), deliveryId: last.id };
+  if (last?.templateSnapshot && !resendOf) draft.template = { ...quoteEmailTemplateSummary(JSON.parse(last.templateSnapshot)), deliveryId: last.id };
   if (templateId !== null) {
     if (locked) fail(409, '기존 발송의 결과를 확인 중입니다.');
     const template = await availableQuoteEmailTemplate(db, user, templateId);
     return { ...renderQuoteEmailTemplate(template, quote), template: quoteEmailTemplateSummary(template) };
   }
-  if (locked) return { ...draft, locked, legacy };
+  if (locked) return {...draft,locked,legacy,...(last.resendOf?{resendOf:last.resendOf}:{}),
+    ...(last.recipient!==quote.recipientEmail?{sendTo:last.recipient}:{})};
   const [personal, shared, defaultResult] = await db.batch([
     statement(db, 'SELECT id, name FROM quote_email_templates WHERE owner = ? ORDER BY nameKey, id', [user.id]),
     db.prepare('SELECT id, name FROM shared_quote_email_templates WHERE active = 1 ORDER BY nameKey, id'),
@@ -155,8 +156,13 @@ function quoteMailContent(quote, address, from, delivery) {
   };
 }
 
-async function claimQuoteDelivery(db, quote, user, address, mode, draft, template) {
-  const active = await statement(db, `SELECT * FROM quote_deliveries WHERE quoteId = ? AND mode = ? AND status <> 'failed'`, [quote.id, mode]).first();
+async function claimQuoteDelivery(db, quote, user, address, mode, draft, template, plan, resendOf) {
+  const active=await statement(db,"SELECT * FROM quote_deliveries WHERE quoteId=? AND mode=? AND resendOf=? AND status<>'failed'",[quote.id,mode,resendOf]).first();
+  if (active && active.recipient!==address) fail(409,'기존 발송 수신자를 확인해 주세요.');
+  if (resendOf && !active) {
+    const last=await statement(db,"SELECT id FROM quote_deliveries WHERE quoteId=? AND mode=? AND status<>'failed' ORDER BY rowid DESC LIMIT 1",[quote.id,mode]).first();
+    if (last?.id!==resendOf) fail(409,'최신 이메일 이력에서 재전달해 주세요.');
+  }
   if (!active) {
     const id = idFor('QM');
     const templateSnapshot = await captureQuoteEmailTemplate(db, user, quote.id, mode, template);
@@ -164,9 +170,9 @@ async function claimQuoteDelivery(db, quote, user, address, mode, draft, templat
     const stamp = time();
     const mail = draft ?? defaultQuoteMail(quote);
     const result = await statement(db, `INSERT INTO quote_deliveries
-      (id, quoteId, actor, recipient, mode, status, createdAt, updatedAt, attachmentPdf, subject, message, templateSnapshot)
-      VALUES (?, ?, ?, ?, ?, 'sending', ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-    [id, quote.id, user.id, address, mode, stamp, stamp, attachmentPdf, mail.subject, mail.message, templateSnapshot]).run();
+      (id, quoteId, actor, recipient, mode, status, createdAt, updatedAt, attachmentPdf, subject, message, templateSnapshot,replyDue,replyOwner,deliveryNote,resendOf)
+      SELECT ?, ?, ?, ?, ?, 'sending', ?, ?, ?, ?, ?, ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM quotes WHERE id=? AND version=? AND acceptedOn='') AND NOT EXISTS (SELECT 1 FROM quotes WHERE previousId=?) ON CONFLICT DO NOTHING`,
+    [id, quote.id, user.id, address, mode, stamp, stamp, attachmentPdf, mail.subject, mail.message, templateSnapshot,plan.due,plan.owner,plan.memo,resendOf,quote.id,quote.version,quote.id]).run();
     if (result.meta.changes !== 1) fail(409, '다른 발송 요청을 처리 중입니다. 잠시 뒤 견적 이력을 확인해 주세요.');
     return { id, status: 'sending', updatedAt: stamp, attachmentPdf, ...mail };
   }
@@ -208,18 +214,30 @@ async function sendQuoteMail(env, id, content) {
   } catch { return uncertain; }
 }
 
-async function deliverQuote(db, env, user, { id, version, confirmed, subject, message, template }) {
+async function deliverQuote(db, env, user, values) {
+  const {id,version,confirmed,subject,message,template}=values;
   if (confirmed !== true) fail(422, '수신자, 이메일 내용과 견적서를 확인해 주세요.');
   const quote = await findQuote(db, id);
-  checkEditor(user, await record(db, 'deal', quote.dealId));
+  const deal=await record(db,'deal',quote.dealId);
+  checkEditor(user,deal);
   requireVersion(quote, version);
+  await requireCurrentQuote(db,quote);
   if (quote.status !== '승인') fail(409, '승인된 견적서만 발송할 수 있습니다.');
-  const address = quoteMailAddress(quote.recipientEmail);
+  if (quote.acceptedOn) fail(409,'이미 고객이 수락한 견적입니다.');
+  const resendOf=field(values,'resendOf','이전 이메일',35);
+  const plan=await deliveryPlan(db,user,deal,values,time());
+  let address=quoteMailAddress(quote.recipientEmail);
+  if (values.sendTo && values.sendTo!==address) {
+    address=quoteMailAddress(values.sendTo);
+    if (!await statement(db,`SELECT 1 FROM contacts WHERE accountId=? AND lower(email)=lower(?)
+      UNION ALL SELECT 1 FROM accounts WHERE id=? AND lower(email)=lower(?)`,[deal.accountId,address,deal.accountId,address]).first())
+      fail(422,'같은 고객사에 등록된 이메일을 선택해 주세요.');
+  }
   const mode = quoteMailMode(env);
   if (mode === 'unconfigured') fail(503, '견적서 발송에 필요한 Resend 설정을 확인해 주세요.');
   const draft = quoteMailDraft(subject, message);
   if (template !== undefined && !draft) fail(422, '적용한 템플릿의 제목과 본문을 확인해 주세요.');
-  const delivery = await claimQuoteDelivery(db, quote, user, address, mode, draft, template);
+  const delivery = await claimQuoteDelivery(db, quote, user, address, mode, draft, template,plan,resendOf);
   if (delivery.status !== 'sending') return { id: delivery.id, status: delivery.status, detail: delivery.detail };
   const content = quoteMailContent(quote, address, env.SALESINFO_MAIL_FROM, delivery);
   const attempt = mode === 'simulation' ? { status: 'simulated', detail: '로컬 모의 발송을 완료했습니다.' } : await sendQuoteMail(env, delivery.id, content);

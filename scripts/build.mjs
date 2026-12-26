@@ -43,6 +43,7 @@ ${catalogReader}
 ${catalogImport}` }]);
 const catalogTemplate = await readFile(new URL('worker/assets/catalog-import-template.xlsx', project));
 const worker = await readFile(new URL('worker/index.mjs', project), 'utf8');
+const quoteCycle = await readFile(new URL('worker/quote-cycle.mjs', project), 'utf8');
 const operations = await readFile(new URL('worker/operations.mjs', project), 'utf8');
 const quoteDelivery = await readFile(new URL('worker/quote-delivery.mjs', project), 'utf8');
 const quotePdf = await readFile(new URL('worker/quote-pdf.mjs', project), 'utf8');
@@ -78,4 +79,4 @@ await mkdir(output, { recursive: true });
 const catalogExportSchema = `const catalogChangeHeaders = ${JSON.stringify(catalogChangeHeaders)};
 const catalogChangeSheet = ${JSON.stringify(catalogChangeSheet)};
 const catalogStatusLabels = ${JSON.stringify(catalogStatusLabels)};`;
-await writeFile(new URL('index.js', output), `${worker}\n${quickRules}\n${quickEntry}\n${attachments}\n${fieldSales}\n${ecoSamples}\n${packLifecycle}\n${operations}\n${quoteDelivery}\n${quotePdf}\n${quotePdfLibrary}\n${lifecycle}\n${admin}\n${meetings}\n${xlsx}\n${meetingExport}\n${staff}\n${emailAuth}\n${enrollment}\n${catalogExportSchema}\nconst catalogTemplateSource = '${catalogTemplate.toString('base64')}';\nconst staticAssets = new Map(${JSON.stringify(assets)});\n`);
+await writeFile(new URL('index.js', output), `${worker}\n${quickRules}\n${quickEntry}\n${attachments}\n${fieldSales}\n${ecoSamples}\n${packLifecycle}\n${operations}\n${quoteCycle}\n${quoteDelivery}\n${quotePdf}\n${quotePdfLibrary}\n${lifecycle}\n${admin}\n${meetings}\n${xlsx}\n${meetingExport}\n${staff}\n${emailAuth}\n${enrollment}\n${catalogExportSchema}\nconst catalogTemplateSource = '${catalogTemplate.toString('base64')}';\nconst staticAssets = new Map(${JSON.stringify(assets)});\n`);

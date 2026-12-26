@@ -24,7 +24,7 @@ const meetingEventsQuery = `WITH bounds(weekStart, priorStart, nextStart) AS (VA
     FROM leads WHERE date >= (SELECT priorStart FROM bounds) AND date < (SELECT nextStart FROM bounds)
     UNION ALL
     SELECT closedAt >= (SELECT weekStart FROM bounds), deals.id, CASE stage WHEN '수주' THEN 'won' ELSE 'lost' END, closedAt,
-      deals.name, accounts.name, deals.owner, stage, COALESCE((SELECT o.total / 10000.0 FROM field_orders o JOIN field_visits v ON v.id=o.visitId WHERE v.dealId=deals.id), (SELECT r.total / 10000.0 FROM pack_reorders r WHERE r.dealId=deals.id), (SELECT q.total / 10000.0 FROM quotes q JOIN field_visits v ON v.quoteId=q.id WHERE v.dealId=deals.id), amount), NULL, close, outcome
+      deals.name, accounts.name, deals.owner, stage, COALESCE(deals.wonAmount / 10000.0,(SELECT o.total / 10000.0 FROM field_orders o JOIN field_visits v ON v.id=o.visitId WHERE v.dealId=deals.id), (SELECT r.total / 10000.0 FROM pack_reorders r WHERE r.dealId=deals.id), (SELECT q.total / 10000.0 FROM quotes q JOIN field_visits v ON v.quoteId=q.id WHERE v.dealId=deals.id), amount), NULL, close, outcome
     FROM deals JOIN accounts ON accounts.id = deals.accountId
     WHERE closedAt >= (SELECT priorStart FROM bounds) AND closedAt < (SELECT nextStart FROM bounds)
       AND stage IN ('수주','실주')

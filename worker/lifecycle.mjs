@@ -120,15 +120,21 @@ async function handleContract(db, user, payload) {
   if (action === 'create') {
     const deal = await record(db, 'deal', values.dealId);
     checkEditor(user, deal);
-    if (deal.stage !== '수주') fail(422, '수주한 거래에서 계약을 등록할 수 있습니다.');
     const quote = values.quoteId ? await findQuote(db, values.quoteId) : null;
+    if (quote) await requireCurrentQuote(db,quote);
     if (quote && (quote.dealId !== deal.id || quote.status !== '승인')) fail(422, '같은 거래의 승인된 견적을 선택해 주세요.');
-    const fieldOrder = !quote && await statement(db,'SELECT o.total FROM field_orders o JOIN field_visits v ON v.id=o.visitId WHERE v.dealId=? UNION ALL SELECT total FROM pack_reorders WHERE dealId=?',[deal.id,deal.id]).first();
+    const project=deal.stage!=='수주' && deal.stage!=='실주' && quote?.acceptedOn && quote.winBasis==='계약 체결';
+    if (deal.stage!=='수주' && !project) fail(422,'수주한 거래 또는 고객이 수락한 프로젝트 견적을 선택해 주세요.');
+    if (project && fields.status!=='유효') fail(422,'계약이 체결되면 유효 상태로 등록해 주세요.');
+    const fieldOrder = await statement(db,'SELECT o.total FROM field_orders o JOIN field_visits v ON v.id=o.visitId WHERE v.dealId=? UNION ALL SELECT total FROM pack_reorders WHERE dealId=?',[deal.id,deal.id]).first();
     const item = {
-      ...fields, id: idFor('C'), dealId: deal.id, accountId: deal.accountId, quoteId: quote?.id || null, amount: quote?.total ?? fieldOrder?.total ?? deal.amount * 10000,
+      ...fields, id: idFor('C'), dealId: deal.id, accountId: deal.accountId, quoteId: quote?.id || null, amount: fieldOrder?.total ?? deal.wonAmount ?? quote?.total ?? deal.amount * 10000,
       owner: await ownerFor(db, user, values.owner || deal.owner), createdAt: time(),
     };
     await db.batch([
+      ...(project?[wonDealStatement(db,deal,item.amount,fields.title,item.createdAt),
+        statement(db,'UPDATE quotes SET version=CASE WHEN version=? THEN version+1 END WHERE id=?',[quote.version,quote.id]),
+        quoteEvent(db,user,quote.id,'계약 체결',fields.title),logEntry(db,user,deal,'deal','수주',item.amount+'원 · '+fields.title,item.createdAt)]:[]),
       insert(db, 'contracts', item),
       logEntry(db, user, item, 'contract', '계약 등록', `${item.title} 계약을 등록했습니다.`, item.createdAt),
     ]);

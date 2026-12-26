@@ -85,6 +85,80 @@ db.run('PRAGMA foreign_keys = ON');
   assert.equal(db.exec('PRAGMA foreign_key_check').length,0);
   console.log('검토자 지정·연결 업무 완료·반려·수정 재요청·승인·외부 전달·고객 회신 통과');
 }
+// Replay the customer cycle in a disposable copy. All data changes go through CRM permissions.
+{
+  const today=initial.date.slice(0,10);
+  const qid=draft.id;
+  const load=async id=>(await request(rep)).quotes.find(q=>q.id===id);
+  const act=async(id,action,values={},who=rep,status=200)=>request(who,'/api/quotes',{...transition(await load(id),action),values},status);
+  const delivery=async id=>(await request(rep)).quoteEvents.find(e=>e.quoteId===id && e.action==='고객 전달');
+  const reply=async(id,replyResult,fields={},status=200)=>act(id,'reply',{
+    deliveryId:(await delivery(id)).id,channel:'카카오톡',note:'합성 고객 협의',replyResult,replyDue:today,...fields
+  },rep,status);
+  const hand={channel:'카카오톡',recipient:'구매 담당',replyDue:today};
+  await act(qid,'deliver',{...hand,redeliverOf:(await delivery(qid)).id});
+  for (const result of ['부재중·연락 불가','내부 검토 중','구매 보류','구매 거절']) {
+    await reply(qid,result,{refusal:'재협의'});
+    const saved=await request(rep);
+    assert.equal(saved.activities[0].replyResult,result);
+    assert.equal(saved.activities[0].replyDue,today);
+    if(result.startsWith('부재중')) assert.equal(saved.quickEntries.find(e=>e.id===saved.activities[0].id).templateName,'부재중');
+  }
+  const v1=await load(qid);
+  const v2id=(await reply(qid,'단가·조건 변경 요청',{requestedBy:'구매팀',note:'몸체 단가 145원'})).id;
+  const v2=await load(v2id);
+  assert.deepEqual([v2.previousId,v2.revision,v2.requestedBy,v2.status],[qid,2,'구매팀','초안']);
+  assert.equal(v2.total,v1.total);
+  await act(qid,'deliver',hand,rep,409);
+  await request(rep,'/api/quotes/send',{id:qid,version:(await load(qid)).version,confirmed:true},409);
+  const visit=async()=>(await request(rep)).fieldVisits.find(v=>v.quoteId===v2id);
+  const edit={action:'quote',id:(await visit()).id,version:(await visit()).version,quoteVersion:v2.version,
+    title:v2.title,recipient:'saved',validUntil:v2.validUntil,taxRate:v2.taxRate,note:'운임 포함',resubmit:true,reviewer:manager,
+    lines:v2.items.map(i=>({sampleId:i.sampleId,boxes:i.quantity/i.boxQty,unitPrice:i.unitPrice===151?145:i.unitPrice,bundle:i.bundle}))};
+  await request(rep,'/api/field-sales',{...edit,reviewer:other},422);
+  await request(rep,'/api/field-sales',edit);
+  assert.equal((await load(v2id)).total,174240);
+  assert.equal((await load(qid)).total,179520);
+  await act(v2id,'approve',{},rep,403);
+  await act(v2id,'approve',{},manager);
+  await act(v2id,'deliver',hand);
+  const acceptance={acceptedOn:today,receipt:'수령',reference:'PO-REVISION-2',deliveryOn:today,poDue:today,placeOrder:true};
+  await reply(v2id,'견적 수락',{...acceptance,receipt:'미수령'},422);
+  assert.equal((await load(v2id)).acceptedOn,'');
+  await reply(v2id,'견적 수락',{...acceptance,file:{name:'발주.txt',encoded:Buffer.from('합성 발주서').toString('base64')}});
+  await reply(v2id,'견적 수락',acceptance,409);
+  const won=await request(manager);
+  const po=won.fieldOrders.find(o=>o.quoteId===v2id);
+  assert.equal(po.total,174240);
+  assert.equal(won.attachments.filter(f=>f.recordId===po.id).length,1);
+  assert.equal(won.deals.find(d=>d.id===v2.dealId).amount,17.424);
+  await request(rep,'/api/field-sales',{action:'delivery-confirm',id:po.visitId,version:(await visit()).version,
+    orderId:po.id,occurredOn:today,note:'수령 확인'});
+  assert.ok((await request(rep)).followups.some(t=>t.title==='고객 사용 결과 확인' && t.targetId===v2.dealId));
+  for(const winBasis of ['구매 확정','계약 체결']) {
+    const {id:dealId}=await request(rep,'/api/records',{action:'create',kind:'deal',values:{
+      accountId:(await visit()).accountId,name:'일반 '+winBasis,amount:18,close:today,owner:rep}},201);
+    const {id}=await request(rep,'/api/quotes',{action:'create',values:{dealId,title:'일반 견적',validUntil:today,taxRate:10,
+      items:[{name:'용기',quantity:800,unitPrice:145}]}},201);
+    await act(id,'submit',{reviewer:manager});
+    await act(id,'approve',{},manager);
+    const payload={id,version:(await load(id)).version,confirmed:true,replyDue:today};
+    const mail=await request(rep,'/api/quotes/send',payload);
+    const again=await request(rep,'/api/quotes/send',{...payload,resendOf:mail.id});
+    assert.notEqual(again.id,mail.id);
+    assert.equal((await request(rep,'/api/quotes/send',{...payload,resendOf:mail.id})).id,again.id);
+    await act(id,'reply',{deliveryId:again.id,channel:'이메일',note:'고객 구매 동의',replyResult:'견적 수락',acceptedOn:today,winBasis});
+    const getDeal=async()=>(await request(rep)).deals.find(d=>d.id===dealId);
+    assert.notEqual((await getDeal()).stage,'수주');
+    const confirm={dealVersion:(await getDeal()).version,outcome:'고객 확인'};
+    await act(id,'win',confirm,rep,winBasis==='구매 확정'?200:409);
+    await request(rep,'/api/contracts',{action:'create',values:{dealId,quoteId:id,title:'검증 계약',startsOn:today,status:'유효'}},201);
+    assert.deepEqual([(await getDeal()).stage,(await getDeal()).wonAmount],['수주',127600]);
+    assert.equal((await request(rep)).contracts.find(c=>c.dealId===dealId).amount,127600);
+  }
+  assert.equal(db.exec('PRAGMA foreign_key_check').length,0);
+  console.log('고객 회신·V2 재승인·이전본 보호·발주/수주·납품 후속·일반/프로젝트 원 단위 실적·메일 재전달 통과');
+}
 db.close();
 db=baseDb;
 await request(other, '/api/quotes', transition(draft, 'submit'), 403);

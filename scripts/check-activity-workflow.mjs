@@ -86,10 +86,16 @@ assert.equal(delays.find(h=>h.followupId===shifted.id).times,2);
 assert.equal(delays.find(h=>h.followupId===shifted.id).reason,'개발 일정 조정');
 assert.deepEqual((await request('/api/workspace',null,200,'staff')).postponed,[]);
 const backup=await request('/api/admin/backup');
-assert.equal(backup.format,'salesinfo-portable-v32');
-for(const version of [32,31,30]) {
+assert.equal(backup.format,'salesinfo-portable-v33');
+for(const version of [33,32,31,30]) {
   const db=openLocalSqlite();
   try {
+    if(version===32){
+      backup.format='salesinfo-portable-v32';
+      for(const row of backup.tables.activities){delete row.replyResult;delete row.replyDue;}
+      for(const row of backup.tables.deals) delete row.wonAmount;
+      backup.sha256=createHash('sha256').update(JSON.stringify(backup.tables)).digest('hex');
+    }
     if(version===31){
       backup.format='salesinfo-portable-v31';
       for(const row of backup.tables.quick_entries){
@@ -108,8 +114,8 @@ for(const version of [32,31,30]) {
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM quick_entries').get().n,4);
     const link=db.prepare('SELECT sourceTaskId,stageChange FROM quick_entries WHERE id=?').get(next.id);
-    assert.equal(link.sourceTaskId,version===32?first.followupId:null);
-    assert.equal(link.stageChange,version===32?'발굴 → 제안':'');
+    assert.equal(link.sourceTaskId,version>=32?first.followupId:null);
+    assert.equal(link.stageChange,version>=32?'발굴 → 제안':'');
   } finally {db.close();}
 }
 // Exercise the seller's own deal as a member, separate from the manager's review.
@@ -174,4 +180,4 @@ assert.equal(receipt.followupId,follow.followupId);
 assert.equal(final.activities.filter(a=>a.id===receipt.id).length,1);
 assert.deepEqual(final.followups.filter(t=>t.targetId===ownDeal.id).map(t=>t.status),['완료']);
 assert.equal((await getDeal()).next,'');
-console.log('상담·업무 권한, 일정 충돌과 원복, v30·31·32 복구, 영업담당자 상담 연결·기한 변경·완료만·단계 변경 통과');
+console.log('상담·업무 권한, 일정 충돌과 원복, v30~33 복구, 영업담당자 상담 연결·기한 변경·완료만·단계 변경 통과');

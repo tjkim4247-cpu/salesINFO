@@ -190,6 +190,12 @@ async function saveQuickEntry(db, user, values) {
       JOIN quotes q ON d.quoteId=q.id WHERE d.id=? AND d.status IN ('accepted','simulated')
       UNION ALL SELECT e.date,q.id,q.dealId FROM quote_events e JOIN quotes q ON q.id=e.quoteId
       WHERE e.id=? AND e.action='고객 전달'`,[replyDeliveryId,replyDeliveryId]).first();
+    if (delivery) {
+      const current=await findQuote(db,delivery.quoteId);
+      await requireCurrentQuote(db,current);
+      if (current.acceptedOn || (await latestDelivery(db,current.id))?.id!==replyDeliveryId)
+        fail(409,'최신 전달 기록에서 회신을 등록해 주세요.');
+    }
     if (!delivery || channel==='메모' || !['visit','deal'].includes(kind) ||
         (kind==='visit'?row.quoteId!==delivery.quoteId:row.id!==delivery.dealId) ||
         occurredAt.slice(0,16)<delivery.updatedAt.slice(0,16)) {
@@ -214,6 +220,7 @@ async function saveQuickEntry(db, user, values) {
     if (kind !== 'deal' || channel === '메모') fail(422,'일반 거래 상담에서만 단계를 변경할 수 있습니다.');
     const stage = choice(values,'stage','거래 단계',dealStages);
     if (stage !== row.stage) {
+      await checkDealWin(db,row,stage);
       const outcome = stage==='실주' ? values.outcome
         : stage==='수주' ? field(values,'outcome','종료 메모',1000) || row.outcome : row.outcome;
       transition = fieldsFor('deal',{...row,stage,outcome},row,stamp);
@@ -233,7 +240,7 @@ async function saveQuickEntry(db, user, values) {
         [template.version,template.id]));
     }
     if (transition) {
-      writes.push(statement(db,'UPDATE deals SET stage=?,outcome=?,closedAt=? WHERE id=?',
+      writes.push(statement(db,'UPDATE deals SET stage=?,outcome=?,closedAt=?,wonAmount=NULL WHERE id=?',
         [transition.stage,transition.outcome,transition.closedAt,row.id]),
         logEntry(db,user,row,'deal','상태 변경',row.stage+' → '+transition.stage,stamp));
     }
@@ -243,7 +250,8 @@ async function saveQuickEntry(db, user, values) {
       writes.push(insert(db, 'pack_contacts', {id:idFor('VC'),visitId:row.id,actor:user.id,occurredOn:occurredAt.slice(0,10),
         channel,note,nextAction:planned?task.title:'',due:planned?task.due:'',createdAt:stamp}));
     }
-    writes.push(insert(db,'activities',{id,accountId,recordId:kind==='visit'?accountId:row.id,type:channel,text:note,owner:user.id,date:stamp,occurredAt,replyDeliveryId}),
+    writes.push(insert(db,'activities',{id,accountId,recordId:kind==='visit'?accountId:row.id,type:channel,text:note,owner:user.id,date:stamp,occurredAt,replyDeliveryId,
+      replyResult:replyDeliveryId && (template?.name==='부재중'||templateId==='missed') ? missedReply : ''}),
       insert(db,'quick_entries',{id,actor:user.id,requestHash,targetKind:kind,targetId,templateId:templateId||null,
         sourceTaskId:task?.sourceTaskId||null,taskAction:task?.mode||'',stageChange:transition?row.stage+' → '+transition.stage:'',
         templateVersion:template?.version || null,templateName:template?.name || '',guide:template?.guide || '없음',

@@ -314,7 +314,7 @@ function dealNextStep(deal) {
   const visit = data.fieldVisits?.find(item => item.dealId === deal.id);
   if (visit) return packNextStep(visit);
   const { next, task, completed } = salesProgressFor(data, { deal, lead: data.leads.find(item => item.dealId === deal.id) }, day());
-  const quote = data.quotes.filter(item => item.dealId === deal.id).sort(byNewest('createdAt'))[0];
+  const quote = data.quotes.filter(item => item.dealId === deal.id && currentQuote(item)).sort(byNewest('createdAt'))[0];
   const context = { owner: deal.owner, due: deal.close, dealId: deal.id };
   if (deal.stage === '실주') return { title: '실주 처리 완료' };
   if (task) return { ...context, ...next, owner: task.owner, command: canEdit(task) ? 'finish-followup' : '', id: task.id };
@@ -821,7 +821,7 @@ function timeline(list, entryAction = () => '') {
   return `<ul class="timeline">${rows}</ul>`;
 }
 
-const contactTypes = new Set(['전화','전화 상담','현장 방문','방문','이메일','미팅','후속 상담','용기 상담','샘플실 전화']);
+const contactTypes = new Set(['카카오톡','기타','전화','전화 상담','현장 방문','방문','이메일','미팅','후속 상담','용기 상담','샘플실 전화']);
 const activityWhen = log => log.occurredAt || log.date;
 
 function activityRows(logs,expandFirst=true,showTasks=true) {
@@ -970,7 +970,7 @@ function dealEditForm(item, stage = item.stage) {
   return form('update-deal', item.id, [
     input('accountId', item.accountId, 'type="hidden"'), field('거래명', input('name', item.name, 'required maxlength="80"'), true),
     dealStagePicker(stage), ownerField(item.owner),
-    field('거래 금액 (만원)', input('amount', item.amount, 'required type="number" min="1" max="99999999" step="1"')),
+    field('거래 금액 (만원)',input('amount',item.amount,item.wonAmount?'type="number" readonly step="0.0001"':'required type="number" min="1" max="99999999" step="1"')),
     field('예상 마감일', input('close', item.close, 'required type="date"')), nextField,
     memo('종료 메모 (실주 시 필수)', 'outcome', item.outcome),
   ].join(''), '거래 저장');

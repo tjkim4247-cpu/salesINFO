@@ -6,6 +6,8 @@ function packOrderNextStep(order) {
   const context = { owner: visit.owner, dealId: order.dealId || visit.dealId };
   if (!delivery) return { ...context, title: '납품 완료 확인 및 기록', due: order.deliveryOn,
     command: canEdit(visit) ? 'pack-delivery-confirm' : '', id: order.id };
+  const usage=data.followups.find(t=>t.targetId===context.dealId && t.title==='고객 사용 결과 확인' && t.status==='대기');
+  if(usage) return {...context,title:usage.title,due:usage.due,command:'followup',id:usage.id};
   if (visit.disposition !== '진행') return { ...context, title: visit.disposition === '종료' ? '상담 종료' : '재연락 보류' };
   if (packPurchases(visit).at(-1)?.id !== order.id) return { ...context, title: '후속 발주 등록 완료' };
   if (quickScheduledVisit(visit,true) && visit.reorderDue===visit.due) {
@@ -111,6 +113,10 @@ function showPackPurchase(id) {
   else if (canEdit(visit) && visit.disposition === '진행') reorder = action('pack-reorder', '직전 발주로 재주문', 'primary', visit.id);
   const details = [...(order.quoteId ? [['고객 수락일', data.quotes.find(q=>q.id===order.quoteId)?.acceptedOn || '미기록']] : []), ['발주 접수일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference],
     ['실제 납품일', delivery?.occurredOn || '납품 미확인'], ['다음 업무', packOrderNextStep(order).title]];
+  if (order.varianceType) {
+    const q=data.quotes.find(q=>q.id===order.quoteId);
+    details.push(['발주 차이',order.varianceType+' · '+order.varianceNote],['승인 금액 대비',krw(order.total-q.total)]);
+  }
   if (delivery) details.push(['수령 확인 근거', delivery.note]);
   openDialog(order.quoteId ? '초도 발주 상세' : '재주문 상세', `${customer(visit.accountId)} · ${visit.purpose}`,
     `${id===latest.id ? packFlowHeader(visit) : ''}<div class="pack-tools">${badge(delivery ? '납품 완료' : '납품 대기')}${source}${recordLink('pack-visit', visit.id, '상담·샘플 이력')}${dealId ? recordLink('deal', dealId, '수주 거래 보기') : ''}</div>
@@ -227,7 +233,7 @@ function packExtraAction(cmd,id) {
  case 'pack-contact':packContactEditor(v);break;
  case 'pack-delivery-confirm':{
  const o=packAllPurchases().find(o=>o.id===id);
- openDialog('납품 완료 기록',o.reference,packForm('delivery-confirm',packVisitById(o.visitId),input('orderId',o.id,'type="hidden"')+field('실제 납품일',input('occurredOn',day(),'type="date" required'))+field('수령 확인 근거',input('note','','maxlength="1000" required')),'납품 확인'));break;
+ openDialog('납품 완료 기록',o.reference,packForm('delivery-confirm',packVisitById(o.visitId),input('orderId',o.id,'type="hidden"')+field('실제 납품일',input('occurredOn',day(),'type="date" required'))+field('사용 결과 확인일',input('useDue',shiftCalendarDate(day(),7),'type="date" required'))+field('수령 확인 근거',input('note','','maxlength="1000" required')),'납품 확인'));break;
  }
  case 'pack-ticket':newTicket(packAllPurchases().find(o=>o.id===id));break;
  case 'pack-disposition':
@@ -250,7 +256,6 @@ function packExtraWork() {
   if(e && !['양산 준비','중단'].includes(e.stage)) task(v,'맞춤 개발 · '+e.title+' · '+e.stage,e.due,e.assignee);
   if(v.reorderDue && !(quickScheduledVisit(v) && v.reorderDue===v.due)) task(v,'재주문 연락',v.reorderDue);
  }
- for(const o of packAllPurchases()) if(!data.packContacts.some(c=>c.orderId===o.id)) task(packVisitById(o.visitId),'납품 확인 · '+o.reference,o.deliveryOn);
  for(const c of packCycles()) if(c.due && !c.visit.reorderDue) task(c.visit,'재주문 예상 · '+c.item.name,c.due);
  return result;
 }

@@ -171,6 +171,9 @@ const review = async (action, user = 'rep', status = 200) => request('/api/quote
 await review('submit');
 await review('approve', 'rep', 403);
 await review('approve', 'owner');
+const markDelivered=async id=>request('/api/quotes',{action:'deliver',id,version:(await snapshot()).quotes.find(q=>q.id===id).version,values:{channel:'방문',recipient:'검증용 담당자'}},200,(await snapshot()).quotes.find(q=>q.id===id).dealOwner);
+await change('accept',{quoteId:qid,acceptedOn:today},409);
+await markDelivered(qid);
 await change('accept',{quoteId:qid,acceptedOn:today});
 const previous = qid;
 await change('revise');
@@ -191,12 +194,13 @@ assert.match(await print.text(),/400개\/박스 · 30박스/);
 const pdf = await crm.fetch(new Request(origin+'/quotes/'+qid+'/pdf',{headers:documentHeaders}),env);
 assert.equal(pdf.headers.get('content-type'),'application/pdf');
 assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
+await markDelivered(qid);
 // Model a quote approved last week and accepted on its final valid day.
 const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
 const approvedDay = new Date(Date.parse(today)-3*86400000).toISOString().slice(0,10);
 await db.batch([db.prepare('UPDATE field_visits SET visitedOn=? WHERE id=?').bind(approvedDay,id),
   db.prepare('UPDATE quotes SET validUntil=?,createdAt=? WHERE id=?').bind(yesterday,approvedDay,qid),
-  db.prepare("UPDATE quote_events SET date=? WHERE quoteId=? AND action='승인'").bind(approvedDay,qid)]);
+  db.prepare("UPDATE quote_events SET date=? WHERE quoteId=? AND action IN ('승인','고객 전달')").bind(approvedDay,qid)]);
 await change('order',{quoteId:qid},409);
 await change('accept',{quoteId:qid,acceptedOn:today},422);
 await change('accept',{quoteId:previous,acceptedOn:yesterday},409);
@@ -231,6 +235,7 @@ const orderForm = {
   quoteId: qid,
   orderedOn: today,
   deliveryOn: due,
+  varianceType:'부분 발주',varianceNote:'합성 부분 발주 검증',
   reference: '고객 발주서 T-01',
   file: {name:'발주서.txt',encoded:Buffer.from('고객 발주서 T-01').toString('base64')},
   lines: [{
@@ -241,6 +246,11 @@ const orderForm = {
     boxes: 2
   }]
 };
+await change('order',orderForm,422);
+const policy={action:'order-policy',values:{percent:0,minimum:0}};
+await request('/api/quotes',policy,403);
+await request('/api/quotes',policy,200,'owner');
+await change('order',{...orderForm,varianceNote:''},422);
 const results = await Promise.all([0, 1].map(async () => {
   const headers = {
     'oai-authenticated-user-id': 'rep',
@@ -483,6 +493,7 @@ for (const action of ['submit','approve']) {
   const {version}=(await snapshot()).quotes.find(q=>q.id===adoptedQuote);
   await request('/api/quotes',{action,id:adoptedQuote,version,values:{}},200,'owner');
 }
+await markDelivered(adoptedQuote);
 await ecoAction(intakeVisit.id,'accept',{quoteId:adoptedQuote,acceptedOn:today});
 await ecoAction(intakeVisit.id,'order',{...orderForm,quoteId:adoptedQuote,reference:'합성 초도 발주',lines:[{sampleId:deliveredId,boxes:1}]});
 const firstOrder=(await snapshot()).fieldOrders.find(o=>o.visitId===intakeVisit.id);

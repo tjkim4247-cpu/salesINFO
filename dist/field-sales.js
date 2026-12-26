@@ -77,7 +77,7 @@ function packAccountActions(client) {
     ${action('pack-start-samples', '용기 샘플 전달', '', client.id)}</div>${visits.length ? packVisitList(visits) : ''}${packCycleTable(client.id)}</section>`;
 }
 function packForm(kind, visit, fields, button, extra = '') {
-  const fileLabel = {order:'발주서',reorder:'발주서',accept:'수락 메일·확인서',design:'개발 시안·도면'}[kind];
+  const fileLabel = {receipt:'발주서',order:'발주서',reorder:'발주서',accept:'수락 메일·확인서',design:'개발 시안·도면'}[kind];
   const upload = fileLabel ? field(fileLabel + ' 첨부 (선택)', '<input type="file" name="evidenceFile" data-form-file accept=".pdf,.png,.jpg,.jpeg,.txt,.xlsx,.docx,.eml"><small>파일 1개 · 최대 5 MB</small>') : '';
   const synced = visit && ['contact','visit-edit','next','cadence','disposition'].includes(kind)
     && quickScheduledVisit(visit,true) && (kind!=='cadence' || visit.reorderDue===visit.due);
@@ -177,16 +177,6 @@ function showSampleHistory(samples, renderRow) {
   });
   draw();
 }
-function packAcceptanceEditor(visit) {
-  const quote = data.quotes.find(q => q.id === visit.quoteId);
-  const approval = data.quoteEvents.find(e => e.quoteId === quote.id && e.action === '승인');
-  const start = (approval?.date || quote.createdAt).slice(0,10);
-  const end = quote.validUntil < day() ? quote.validUntil : day();
-  const fields = `<p>${escapeHtml(quote.title)} · 유효일 ${escapeHtml(quote.validUntil)}</p>
-    ${field('고객 수락일',input('acceptedOn', day() <= end ? day() : '', `type="date" required min="${start}" max="${end}"`))}
-    <p class="muted">고객이 이 견적에 동의한 실제 날짜를 입력하세요. 유효기간 안에 수락하면 이후에도 같은 견적으로 발주를 접수합니다.</p>`;
-  openDialog('고객 수락 기록', visit.purpose, packForm('accept',visit,fields,'수락일 저장',`data-quote-id="${quote.id}"`));
-}
 function packFlowHeader(visit) {
   const quote = data.quotes.find(q => q.id === visit.quoteId);
   const order = packOrderFor(visit.id);
@@ -235,7 +225,7 @@ function showPackVisit(id) {
     ${ecoDetail(visit,eco)}<div class="pack-tools">${sampling && eco?.status!=='접수' ? action('pack-samples', '샘플 전달 기록', 'primary', id) + action('pack-next', '다음 행동 수정', '', id) : ''}
     ${quote ? recordLink('quote', quote.id, quote.status + ' 견적 보기') : ''}
     ${sampling && !packDesignPending(visit) && samples.some(s => s.status === '채택') ? action('pack-quote', quote ? '채택 견적 수정' : '채택 조합 견적 작성', '', id) : ''}
-    ${editable && quote?.status === '승인' && !order ? action(quote.acceptedOn ? 'pack-order' : 'pack-accept', quote.acceptedOn ? '초도 발주 등록' : '고객 수락 기록', 'primary', id) + action('pack-revise', '변경 견적 작성', '', id) : ''}</div>
+    ${editable && quote?.status === '승인' && !order ? (quote.acceptedOn?action('pack-order','초도 발주 등록','primary',id)+action('pack-revise','변경 견적 작성','',id):action('quote',deliveryStep(quote).title,'primary',quote.id)) : ''}</div>
     <section class="section-stack" data-sample-history></section>${orderView}${packVisitExtras(visit)}${attachmentPanel('visit',id,'상담 자료',canEdit(visit))}`,visit.owner);
   if (isProposal) window.addDemoRecordPicker?.('visit', id);
   showSampleHistory(samples, renderSample);
@@ -290,7 +280,7 @@ function packPriceEditor(visit, order = false, due = '') {
       <output data-pack-subtotal></output></fieldset>`;
   }).join('');
   const today = day();
-  const extra = order ? field('발주 접수일', input('orderedOn', today, `type="date" min="${quote.acceptedOn}" max="${today}" required`)) + field('납품 요청일', input('deliveryOn', due && (due >= today ? due : today), 'type="date" required')) + field('발주 근거', input('reference', '', 'required maxlength="250" placeholder="발주서 번호 또는 고객 확인 내용"'), true) : field('견적 제목', input('title', quote?.title || defaultQuoteTitle(visit.purpose), 'required maxlength="80"'), true) + field('유효일', input('validUntil', quote?.validUntil || (due >= today ? due : shiftCalendarDate(today, 14)), 'type="date" required')) + field('부가세율 (%)', input('taxRate', quote?.taxRate ?? 10, 'type="number" min="0" max="100" required')) + field('견적 수신자', select('recipient', [...(quote ? [{
+  const extra = order ? field('발주 접수일', input('orderedOn', today, `type="date" min="${quote.acceptedOn}" max="${today}" required`)) + field('납품 요청일', input('deliveryOn', quote.poDeliveryOn || (due && (due >= today ? due : today)), 'type="date" required')) + field('발주 근거', input('reference', quote.poReference, 'required maxlength="250" placeholder="발주서 번호 또는 고객 확인 내용"'), true) : field('견적 제목', input('title', quote?.title || defaultQuoteTitle(visit.purpose), 'required maxlength="80"'), true) + field('유효일', input('validUntil', quote?.validUntil || (due >= today ? due : shiftCalendarDate(today, 14)), 'type="date" required')) + field('부가세율 (%)', input('taxRate', quote?.taxRate ?? 10, 'type="number" min="0" max="100" required')) + field('견적 수신자', select('recipient', [...(quote ? [{
     value: 'saved',
     label: '저장된 수신자 · ' + quote.customerContact
   }] : []), {
@@ -300,21 +290,31 @@ function packPriceEditor(visit, order = false, due = '') {
     value: 'extra:' + c.contactKey,
     label: c.name
   }))], quote ? 'saved' : 'primary')) + memo('견적 조건', 'note', quote?.note);
-  openDialog(order ? '초도 발주 등록' : '채택 조합 견적', visit.purpose, packForm(order ? 'order' : 'quote', visit, `${order?'':revisionEditor(quote)}<div class="form-grid">${extra}</div>${rows}<output class="pack-total" data-pack-total></output>`, order ? '발주 확정' : '견적 초안 저장', `data-quote-id="${quote?.id || ''}" data-quote-version="${quote?.version || 0}" data-tax="${quote?.taxRate ?? 10}"`));
+  openDialog(order ? '초도 발주 등록' : quote?.previousId?'변경 견적 작성 · V'+quote.revision:'채택 조합 견적', visit.purpose, packForm(order ? 'order' : 'quote', visit, `${order?'':revisionEditor(quote)}<div class="form-grid">${extra}</div>${rows}<output class="pack-total" data-pack-total></output>${order?orderComparisonFields(visit):''}`, order ? '발주 확정' : '견적 초안 저장', `data-quote-id="${quote?.id || ''}" data-quote-version="${quote?.version || 0}" data-tax="${quote?.taxRate ?? 10}"`));
   if(!order) addResubmit(quote);
   packMath(dialog.querySelector('form'));
 }
 function packMath(form) {
   let net = 0;
+  const lines=[];
   for (const row of form.querySelectorAll('[data-price-line]')) {
     const included = row.querySelector('[name="included"]').checked;
     for (const control of row.querySelectorAll('input:not([name="included"])')) control.disabled = !included;
     const qty = Number(row.querySelector('[name="boxes"]').value) * Number(row.dataset.boxQty);
     const subtotal = qty * Number(row.querySelector('[name="unitPrice"]').value);
     row.querySelector('output').textContent = included ? `${number.format(qty)}개 · 공급가 ${krw(subtotal)}` : '제외';
-    if (included) net += subtotal;
+    if (included) { net+=subtotal; lines.push({sampleId:row.dataset.sampleId,quantity:qty}); }
   }
   const tax = Math.round(net * Number(form.elements.taxRate?.value ?? form.dataset.tax) / 100);
+  if (form.dataset.packForm==='order') {
+    const q=data.quotes.find(q=>q.id===form.dataset.quoteId);
+    const diff=compareFirstOrder(q,lines,net+tax,data.orderPolicy);
+    form.querySelector('[data-comparison]').innerHTML=orderComparison(q,diff);
+    const reasons=form.querySelector('[data-variance]');
+    reasons.disabled=reasons.hidden=!diff.changed || diff.requiresReview;
+    form.querySelector('[type=submit]').disabled=diff.requiresReview;
+  }
+  updateRevisionTotal(form,net+tax);
   form.querySelector('[data-pack-total]').textContent = `공급가 ${krw(net)} · 세액 ${krw(tax)} · 합계 ${krw(net + tax)}`;
 }
 function packWorkItems() {
@@ -415,14 +415,16 @@ function handlePackClick(cmd, id, control) {
     case 'pack-quote':
       packPriceEditor(visit);
       break;
-    case 'pack-accept':
-      packAcceptanceEditor(visit);
+    case 'pack-receipt':
+      openDialog('발주서 수령 기록',visit.purpose,packForm('receipt',visit,
+        field('발주번호',input('reference','','maxlength="250" required'))+
+        field('납품 요청일',input('deliveryOn','','type="date" required')),'수령 저장',`data-quote-id="${visit.quoteId}"`));
       break;
     case 'pack-order':
       packPriceEditor(visit, true);
       break;
     case 'pack-revise':
-      openDialog('변경 견적 작성', visit.purpose, packForm('revise', visit, '<p>기존 승인본을 보관하고 새 초안을 만듭니다. 변경 견적으로 발주하려면 변경본 승인과 고객 수락을 다시 기록하세요.</p>', '초안 만들기'));
+      afterDraftCheck(dialog,()=>reviseDialog(data.quotes.find(q=>q.id===visit.quoteId)));
       break;
     case 'pack-add-line':
       dialog.querySelector('[data-pack-lines]').insertAdjacentHTML('beforeend', packSampleRow(null, dialog.querySelector('form').dataset.packForm === 'web'));
@@ -484,7 +486,7 @@ document.addEventListener('submit', async event => {
   };
   if(button.hasAttribute('data-resubmit')) v.resubmit=true;
   delete v.evidenceFile;
-  if (['order','accept'].includes(kind)) v.quoteId = f.dataset.quoteId;
+  if (['order','receipt'].includes(kind)) v.quoteId = f.dataset.quoteId;
   if (kind === 'visit') v.requestId = f.dataset.requestId;
   if (kind === 'part') v.id = f.elements.id.value;
   if (['deliver', 'evaluate', 'unavailable'].includes(kind)) v.sampleId = f.dataset.sampleId;
@@ -543,7 +545,7 @@ document.addEventListener('submit', async event => {
     if (!refreshed) return;
     if (kind === 'part') {
       dialog.close();
-    } else if (kind === 'quote') {
+    } else if (kind === 'quote' || kind==='receipt') {
       showQuote(packVisitById(result.id).quoteId);
     } else if (kind === 'order' || kind === 'reorder') {
       showPackPurchase(packPurchases(packVisitById(result.id)).at(-1).id);
@@ -561,3 +563,17 @@ document.addEventListener('submit', async event => {
     finish();
   }
 });
+
+function orderComparisonFields(v) {
+  return `<section class="section-stack"><div data-comparison aria-live="polite"></div>
+    <fieldset class="form-grid" data-variance>
+      ${field('차이 처리',select('varianceType',orderVarianceTypes,'','required','처리 방법 선택'))}
+      ${field('차이 사유',input('varianceNote','','required maxlength="300"'))}
+    </fieldset>${action('pack-revise','변경 견적 작성 및 재승인','',v.id)}</section>`;
+}
+function orderComparison(q,diff) {
+  const rows=diff.differences.map(i=>[escapeHtml(i.name),number.format(i.quantity),number.format(i.actual),i.delta?number.format(i.delta):'동일']);
+  rows.push(['총액',krw(q.total),krw(q.total+diff.delta),krw(diff.delta)+' ('+diff.rate.toFixed(1)+'%)']);
+  return '<h3>승인 견적과 발주 비교</h3>'+table(['품목','승인','발주','차이'],rows)+
+    (diff.changed?'<p class="quote-feedback returned">'+(diff.requiresReview?'재승인 필요 · 기준을 벗어났습니다. 변경 견적을 작성해 주세요.':'수량이 변경되었습니다. 처리 방법과 사유를 입력하세요.')+'</p>':'');
+}

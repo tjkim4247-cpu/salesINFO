@@ -125,9 +125,13 @@ async function packLifecycleChange(db,user,visit,values) {
     if (occurredOn>time().slice(0,10) || occurredOn<visit.visitedOn) fail(422,'상담일 이후의 실제 일자를 입력해 주세요.');
     const note=field(values,'note','처리 내용',1000,true), orderId=delivered?field(values,'orderId','발주',40,true):null;
     if (delivered) {
-      const o=await statement(db,'SELECT orderedOn FROM field_orders WHERE id=? AND visitId=? UNION ALL SELECT orderedOn FROM pack_reorders WHERE id=? AND visitId=?',[orderId,visit.id,orderId,visit.id]).first();
+      const o=await statement(db,'SELECT orderedOn,reference,? AS dealId FROM field_orders WHERE id=? AND visitId=? UNION ALL SELECT orderedOn,reference,dealId FROM pack_reorders WHERE id=? AND visitId=?',[visit.dealId,orderId,visit.id,orderId,visit.id]).first();
       if (!o||occurredOn<o.orderedOn) fail(422,'같은 상담의 발주와 납품일을 확인해 주세요.');
       if (await statement(db,'SELECT id FROM pack_contacts WHERE orderId=?',[orderId]).first()) fail(409,'이미 납품을 확인했습니다.');
+      const due=calendarDate(values,'useDue','사용 결과 확인일') || dayOffset(occurredOn,7);
+      if (due<occurredOn) fail(422,'납품일 이후에 사용 결과를 확인해 주세요.');
+      writes.push(insertPendingTask(db,{id:idFor('W'),targetKind:'deal',targetId:o.dealId,accountId:visit.accountId,
+        title:'고객 사용 결과 확인',due,owner:visit.owner,note:o.reference,status:'대기',createdAt:time()}));
     }
     const nextAction=field(values,'nextAction','다음 행동',140,!delivered);
     const due=calendarDate(values,'due','다음 연락일',!delivered);

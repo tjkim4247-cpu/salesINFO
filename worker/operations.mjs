@@ -185,10 +185,16 @@ function revisionSummary(old, next) {
 }
 async function resubmitQuote(db,user,old,fields,values) {
   if (!values.resubmit) return [];
-  if (!await statement(db,"SELECT 1 FROM quote_events WHERE quoteId=? AND action='반려'",[old.id]).first()) fail(409,'반려된 견적을 다시 선택해 주세요.');
+  if (!old.previousId && !await statement(db,"SELECT 1 FROM quote_events WHERE quoteId=? AND action='반려'",[old.id]).first()) fail(409,'반려된 견적을 다시 선택해 주세요.');
   if (fields.validUntil<time().slice(0,10)) fail(422,'유효일을 확인해 주세요.');
   fields.status='승인 대기';
-  return [quoteEvent(db,user,old.id,'승인 요청',field(values,'requestNote','요청 의견',1000),true)];
+  const writes=[quoteEvent(db,user,old.id,'승인 요청',field(values,'requestNote','요청 의견',1000),true)];
+  if (values.reviewer!==undefined) {
+    const reviewer=field(values,'reviewer','검토 담당',256);
+    if (reviewer && !await statement(db,eligibleReviewer+' AND m.id=?',[reviewer]).first()) fail(422,'검토 담당을 다시 선택해 주세요.');
+    writes.push(quoteEvent(db,user,old.id,'검토 지정',reviewer,true));
+  }
+  return writes;
 }
 
 const eligibleReviewer = `SELECT m.id FROM members m LEFT JOIN staff_access s
@@ -198,6 +204,7 @@ const eligibleReviewer = `SELECT m.id FROM members m LEFT JOIN staff_access s
 async function changeQuote(db, user, payload) {
   const { action, id, version, values } = payload;
   if (!values || typeof values !== 'object' || Array.isArray(values)) fail(422, '견적 정보를 확인해 주세요.');
+  if (action==='order-policy') return setOrderPolicy(db,user,values);
   if (action === 'create') {
     const deal = await record(db, 'deal', values.dealId);
     checkEditor(user, deal);
@@ -214,10 +221,21 @@ async function changeQuote(db, user, payload) {
   checkEditor(user, deal);
   requireVersion(quote, version);
   const visit = await statement(db,'SELECT * FROM field_visits WHERE dealId=?',[deal.id]).first();
+  await requireCurrentQuote(db,quote);
   if (visit && visit.quoteId !== id) fail(409,'현장 상담의 최신 견적을 열어 주세요.');
+  if (action==='revise') {
+    if (['수주','실주'].includes(deal.stage) || visit && visit.disposition!=='진행') fail(409,'진행 중인 거래에서 변경해 주세요.');
+    const copy=await revisionWrites(db,user,quote,visit,field(values,'changeReason','변경 사유',1000,true),
+      field(values,'requestedBy','요청자',100,true));
+    await db.batch([statement(db,'UPDATE quotes SET version=CASE WHEN version=? THEN version+1 END WHERE id=?',[quote.version,id]),
+      ...(visit?[visitGuard(db,visit)]:[]),...copy.writes]);
+    return copy.id;
+  }
+  if (action==='win' && !visit) return confirmPurchase(db,user,quote,deal,values);
+  if (action==='reply') return saveQuoteReply(db,user,quote,deal,visit,values);
   const { status } = quote;
   let changes;
-  let label;
+  let label,deliveryEvent;
   let resubmission=[];
   let note = '';
   if (action === 'edit' && ['초안', '반려'].includes(status)) {
@@ -240,11 +258,19 @@ async function changeQuote(db, user, payload) {
     if (!['전화','카카오톡','방문','외부 메일','기타'].includes(channel)) fail(422,'전달 방법을 선택해 주세요.');
     if (quote.acceptedOn || quote.validUntil<time().slice(0,10) || ['수주','실주'].includes(deal.stage) || visit && visit.disposition!=='진행')
       fail(409,'전달할 수 있는 견적을 확인해 주세요.');
-    if(await statement(db,`SELECT 1 FROM quote_events WHERE quoteId=? AND action='고객 전달'
-      UNION ALL SELECT 1 FROM quote_deliveries WHERE quoteId=? AND status IN ('accepted','simulated','sending','uncertain')`,[id,id]).first())
+    const last=await latestDelivery(db,id);
+    if (last && last.id!==values.redeliverOf || await statement(db,"SELECT 1 FROM quote_deliveries WHERE quoteId=? AND status IN ('sending','uncertain')",[id]).first())
       fail(409,'기존 전달 이력을 먼저 확인해 주세요.');
+    const approval=await statement(db,"SELECT date FROM quote_events WHERE quoteId=? AND action='승인' ORDER BY rowid DESC LIMIT 1",[id]).first();
+    const now=time();
+    const at=values.occurredAt===now.slice(0,16)?now:activityTime(values,now);
+    if (at.slice(0,16)<(last?.updatedAt||approval?.date||quote.createdAt).slice(0,16)) fail(422,'승인 또는 직전 전달 이후 시각을 입력해 주세요.');
+    const plan=await deliveryPlan(db,user,deal,values,at);
+    const recipient=field(values,'recipient','수신자',250,true);
     label='고객 전달';
-    note=[channel,field(values,'recipient','수신자',100,true),field(values,'deliveryNote','전달 메모',300)].filter(Boolean).join(' · ');
+    note=[channel,recipient,plan.memo,'회신 예정 '+plan.due].filter(Boolean).join(' · ');
+    deliveryEvent=statement(db,`INSERT INTO quote_events (id,quoteId,action,note,actor,date,deliveryChannel,replyDue,replyOwner)
+      SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`,[idFor('QE'),id,label,note,user.id,at,channel,plan.due,plan.owner]);
     changes={status};
   } else if (['approve', 'reject'].includes(action) && status === '승인 대기') {
     if (!teamEditor(user)) fail(403, '견적 승인에는 영업관리자 권한이 필요합니다.');
@@ -289,7 +315,7 @@ async function changeQuote(db, user, payload) {
   const results = await db.batch([
     ...(visit ? [visitGuard(db,visit)] : []),
     statement(db, `UPDATE quotes SET ${Object.keys(changes).map(name => `${name} = ?`).join(', ')}, version = version + 1 WHERE id = ? AND version = ?${guard}`, [...Object.values(changes), id, version,...params]),
-    quoteEvent(db, user, id, label, note, true), ...resubmission, ...completion,
+    deliveryEvent || quoteEvent(db, user, id, label, note, true), ...resubmission, ...completion,
   ]);
   if (results[visit ? 1 : 0].meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 견적을 다시 열어 주세요.');
   return id;
@@ -321,12 +347,13 @@ async function operationsSnapshot(db, user, env) {
     db.prepare('SELECT topic, owner FROM inquiry_routes ORDER BY topic'),
     db.prepare("SELECT 1 AS configured FROM operation_settings WHERE key = 'intakeKey'"),
     db.prepare("SELECT value FROM operation_settings WHERE key = 'ticketAlertsLastRun'"),
-    db.prepare(`SELECT id, quoteId, actor, recipient, mode, status, providerId, detail, createdAt, updatedAt,
+    db.prepare(`SELECT id, quoteId, actor, recipient, mode, status, providerId, detail, createdAt, updatedAt, replyDue,replyOwner,deliveryNote,resendOf,
       (attachmentPdf <> '') AS hasPdf, (subject <> '') AS hasMessage,
       COALESCE(json_extract(NULLIF(templateSnapshot, ''), '$.name'), '') AS templateName
       FROM quote_deliveries ORDER BY updatedAt DESC, rowid DESC`),
   ]);
   return {
+    orderPolicy:await orderPolicy(db),
     quotes: quotes.results.map(({ itemsJson, ...item }) => ({ ...item, items: JSON.parse(itemsJson) })),
     quoteEvents: quoteEvents.results, quoteDeliveries: quoteDeliveries.results, quoteMailMode: quoteMailMode(env),
     inquiryRoutes: routes.results, intakeKeyConfigured: configured.results.length > 0,
@@ -363,14 +390,16 @@ async function operationsApi(request, url, env) {
   }
   const { user } = await authenticatedActor(request, env);
   if (path === '/api/quotes/email' && request.method === 'GET') {
-    return json(await quoteEmailDetails(db, env, user, url.searchParams.get('quote'), url.searchParams.get('delivery'), url.searchParams.get('template')));
+    return json(await quoteEmailDetails(db, env, user, url.searchParams.get('quote'), url.searchParams.get('delivery'), url.searchParams.get('template'),url.searchParams.get('resendOf')));
   }
   if (path === '/api/alerts' && request.method === 'GET') {
     await scanTicketAlerts(db);
     return json({ alerts: await alertsFor(db, user) });
   }
   if (request.method !== 'POST') fail(405, '요청 방식을 확인해 주세요.');
-  const body = await readRequest(request, url.origin);
+  const withFile=path==='/api/quotes' && url.searchParams.get('withFile')==='1';
+  const body = await readRequest(request,url.origin,true,withFile?Math.ceil(attachmentMaxSize/3)*4+maxBodyBytes:maxBodyBytes);
+  if (withFile && (body.action!=='reply' || body.values?.replyResult!=='견적 수락')) fail(422,'수락 증빙만 첨부할 수 있습니다.');
   switch (path) {
     case '/api/inquiry-routes': await saveInquiryRoutes(db, user, body.mapping); return json({ ok: true });
     case '/api/intake-key': return json({ key: await rotateIntakeKey(db, user) }, 201);
@@ -408,7 +437,7 @@ function renderQuoteDocument(quote, printHelp = true) {
     .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${text(value)}</dd></div>`).join('');
   return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${text(quote.title)} | salesINFO 견적서</title>
     <style>body{max-width:800px;margin:40px auto;padding:0 20px;font:16px/1.6 'Segoe UI','Malgun Gothic',sans-serif;color:#172641}header{border-bottom:3px solid #2452c1;margin-bottom:22px}h1{font-size:32px;margin:.25em 0;overflow-wrap:anywhere}.recipient{padding:14px 16px;border:1px solid #dce3ef;border-radius:9px}.recipient h2{margin:0 0 6px;font-size:17px}.recipient dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:8px 18px;margin:0}.recipient dt{font-size:13px;color:#54657c}.recipient dd{margin:0;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;margin:24px 0}td,th{padding:8px;border-bottom:1px solid #dce3ef;text-align:right}td:first-child,th:first-child{text-align:left}.total{text-align:right;font-size:20px}.note{white-space:pre-wrap}.status{font-weight:bold;color:#2452c1}@media print{body{margin:0;padding:0}.print-help{display:none}.recipient{break-inside:avoid}}</style>
-    <body><header><strong>salesINFO 견적서</strong><h1>${text(quote.title)}</h1><p class="status">${text(quote.status)} · ${text(quote.id.slice(0, 14))}</p></header>
+    <body><header><strong>salesINFO 견적서</strong><h1>${text(quote.title)}</h1><p class="status">${text(quote.status)} · ${text((quote.rootId||quote.id).slice(0, 14))} · V${quote.revision}</p></header>
     <section class="recipient" aria-labelledby="recipient-heading"><h2 id="recipient-heading">수신 정보</h2><dl>${recipient}</dl></section>
     <p>견적 유효일 ${text(quote.validUntil)}</p>
     <table><thead><tr><th>품목</th><th>수량</th><th>단가</th><th>공급 금액</th></tr></thead><tbody>${lines}</tbody></table>

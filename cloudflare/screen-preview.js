@@ -169,7 +169,7 @@ async function startScreenPreview() {
     app.src = '/app.js' + uiVersion;
     document.head.append(app);
   } catch {
-    status.textContent = '브라우저 저장소를 연결하지 못했습니다. 브라우저의 사이트 저장을 허용한 뒤 새로고침해 주세요.';
+    status.textContent = '시안은 이 브라우저에 데이터를 저장합니다. 일반 창에서 사이트 데이터 저장을 허용한 뒤 새로고침해 주세요. 저장이 제한된 임시 창에서는 열리지 않을 수 있습니다.';
   }
 }
 

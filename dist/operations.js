@@ -56,11 +56,12 @@ function quotesPage() {
   }
   const scopes=hasTeamEdit()?['내 검토함','재승인 요청','24시간 이상 대기']:['전달 필요','회신 대기'];
   const master = data.user.role === 'admin' ? '<a class="button" href="#catalog-items">품목 마스터</a>' : '';
-  return heading('견적·승인', '담당자와 상태로 견적을 찾고 다음 업무를 처리하세요.', master + action('new-quote', '일반 견적 생성') + action('pack-quote-start', '채택 조합 견적 작성', 'primary')) +
+  return heading('견적·승인', '담당자와 상태로 견적을 찾고 다음 업무를 처리하세요.', master + (hasTeamEdit()?action('order-policy','발주 재승인 기준'):'') + action('new-quote', '일반 견적 생성') + action('pack-quote-start', '채택 조합 견적 작성', 'primary')) +
     `<section class="panel"><div class="view-top"><span class="muted" data-quote-count role="status"></span><div class="filters">${input('quoteQuery', quoteQuery, 'class="filter-search" type="search" data-quote-query aria-label="견적 검색" placeholder="견적 제목, 고객사 또는 번호"')}${select('quoteOwner', owners(), quoteOwner, 'data-quote-filter aria-label="견적 담당자"', '전체 담당자')}${select('quoteFilter', [...scopes,...quoteStates, packAcceptanceStage], activeQuoteFilter, 'data-quote-filter aria-label="견적 상태"', '모든 상태')}</div></div><div data-quote-results></div></section>`;
 }
 
 function quoteNextStep(quote) {
+  if (!currentQuote(quote)) return {title:'이전 승인본 · 조회 및 출력'};
   const order = data.fieldOrders?.find(item => item.quoteId === quote.id);
   if (order) return packOrderNextStep(order);
   const deal = getRecord('deal', quote.dealId);
@@ -77,6 +78,8 @@ function quoteNextStep(quote) {
     if (currentContract) return contractNextStep(currentContract);
     return { ...base, title: '계약 등록', command: edit ? 'new-contract' : '', id: deal.id, due: deal.close };
   }
+  const accepted=acceptedWork(quote);
+  if (accepted) return {...base,title:accepted.title,due:accepted.due,command:'quote'};
   const revise = { ...base, title: '견적 조건과 유효일 수정', command: edit ? visit ? 'pack-quote' : 'edit-quote' : '', id: visit?.id || quote.id };
   if (quote.status==='승인 대기') {
     const info=approvalInfo(quote);
@@ -91,20 +94,12 @@ function quoteNextStep(quote) {
   }
   if (quote.status==='반려') return {...revise,title:'반려 · 수정 및 재요청'};
   if (quote.status === '초안' && quote.validUntil < day()) return revise;
-  if (quote.status === '초안') return { ...base, title: quoteLog(quote,'반려').length?'재승인 요청':'견적 확인 후 승인 요청', command:'quote' };
+  if (quote.status === '초안') return { ...base, title: quote.previousId||quoteLog(quote,'반려').length?'재승인 요청':'견적 확인 후 승인 요청', command:'quote' };
   if (quote.status==='승인' && liveQuote(quote)) {
     const step=deliveryStep(quote);
     return {...base,title:step.title,command:'quote',due:step.date?.slice(0,10)||day()};
   }
-  if (visit && quote.status === '승인') {
-    return { ...base, title: quote.acceptedOn ? '발주서 확인 후 초도 발주 등록' : '고객 수락일 확인·기록',
-      command: edit ? quote.acceptedOn ? 'pack-order' : 'pack-accept' : '', id: visit.id, due: visit.due };
-  }
-  if (quote.validUntil < day()) {
-    return { ...base, title: '유효일이 지난 견적의 변경안 준비', command: edit ? visit ? 'pack-revise' : 'new-quote' : '',
-      id: visit?.id || deal.id, due: day() };
-  }
-  return { ...base, title: '고객 수락 확인 후 수주 기록', command: edit ? 'quote-win' : '' };
+  return {...base,title:'견적 확인',command:'quote'};
 }
 
 function quoteListStage(quote) {
@@ -117,7 +112,7 @@ function drawQuoteResults() {
   if (!host) return;
   const term = normalizeSearch(quoteQuery.trim());
   const inbox=['내 검토함','재승인 요청','24시간 이상 대기'].includes(activeQuoteFilter);
-  const source=inbox?reviewQueue():data.quotes;
+  const source=inbox?reviewQueue():data.quotes.filter(currentQuote);
   const matches = source.filter(quote => matchesQuoteFilter(quote,activeQuoteFilter) &&
     (!quoteOwner || quote.dealOwner === quoteOwner) &&
     (!term || [quote.title, quote.customerName, quote.dealName, quote.id].some(value => normalizeSearch(value).includes(term))));
@@ -127,7 +122,7 @@ function drawQuoteResults() {
   }
   main.querySelector('[data-quote-count]').textContent = `견적 ${number.format(matches.length)}건`;
   host.innerHTML = table(['견적 제목', '고객사', '담당자', '상태', '총액', '최근 요청일', '유효일', '다음 업무'], matches.map(quote => [
-      `${recordLink('quote', quote.id, quoteDisplayName(quote))}${quoteRowNote(quote)}`,
+      `${recordLink('quote', quote.id, quoteDisplayName(quote))} ${badge('V'+quote.revision+' 최신')}${quoteRowNote(quote)}${quoteVersions(quote)}`,
       escapeHtml(quote.customerName), escapeHtml(ownerName(quote.dealOwner)), badge(quoteListStage(quote)), krw(quote.total), titleDate(requested.get(quote.id)),
       escapeHtml(fullDate(quote.validUntil)), nextStepCell(quoteNextStep(quote), 'quote', quote.id, false),
     ]), '조건에 맞는 견적이 없습니다.', ['총액']);
@@ -248,7 +243,7 @@ function quoteEditor(quote, dealId = '', due = '') {
     field('부가세율 (%)', input('taxRate', quote?.taxRate ?? 10, 'type="number" min="0" max="100" step="1" required')),
   ].join('')}</div>${quoteCatalogPicker()}<div class="quote-lines" data-quote-lines>${(quote?.items || [{}]).map(quoteLine).join('')}</div>
   <div class="quote-line-actions">${action('add-line', '+ 품목 추가')}<output aria-live="polite" data-quote-total></output></div><div class="form-grid">${memo('견적 조건', 'note', quote?.note)}</div>`;
-  openDialog(quote ? '견적 수정' : '견적 생성', quote?.customerName || '', operationForm('quote-editor', revisionEditor(quote)+fields, '초안 저장', `data-id="${quote?.id || ''}" data-version="${quote?.version || ''}"`),quote?.dealOwner||source?.owner);
+  openDialog(quote?.previousId?'변경 견적 작성 · V'+quote.revision:quote ? '견적 수정' : '견적 생성', quote?.customerName || '', operationForm('quote-editor', revisionEditor(quote)+fields, '초안 저장', `data-id="${quote?.id || ''}" data-version="${quote?.version || ''}"`),quote?.dealOwner||source?.owner);
   addResubmit(quote);
   refreshQuoteMath();
 }
@@ -259,6 +254,7 @@ function refreshQuoteMath() {
   const rows = [...editor.querySelectorAll('[data-quote-line]')];
   const net = rows.reduce((sum, line) => sum + Number(line.querySelector('[name="quantity"]').value) * Number(line.querySelector('[name="unitPrice"]').value), 0);
   const tax = Math.round(net * Number(editor.elements.taxRate.value) / 100);
+  updateRevisionTotal(editor,net+tax);
   editor.querySelector('[data-quote-total]').textContent = `공급가 ${krw(net)} · 세액 ${krw(tax)} · 합계 ${krw(net + tax)}`;
   rows.forEach(row => { row.querySelector('[data-action="remove-line"]').disabled = rows.length === 1; });
   editor.querySelector('[data-action="add-line"]').disabled = rows.length >= 20;
@@ -280,13 +276,17 @@ function quoteDeliveryAction(quote) {
   if (!quote.recipientEmail) return '<p class="panel-caption">견적서에 저장된 수신 이메일이 없습니다.</p>';
   if (data.quoteMailMode === 'unconfigured') return '<p class="panel-caption">이메일 발송을 사용하려면 Resend 설정이 필요합니다.</p>';
   const delivery = data.quoteDeliveries.find(item => item.quoteId === quote.id && item.mode === data.quoteMailMode);
-  if (['accepted', 'simulated'].includes(delivery?.status)) return '';
+  if (['accepted', 'simulated'].includes(delivery?.status)) return action('confirm-quote-email','이메일 재전달','',quote.id);
   return action('confirm-quote-email', delivery ? '이메일 발송 다시 확인' : '이메일 발송', 'primary', quote.id);
 }
 
 function quoteEmailPath(id, deliveryId = '') {
   const params = new URLSearchParams({ quote: id });
   if (deliveryId) params.set('delivery', deliveryId);
+  else {
+    const last=data.quoteDeliveries.find(d=>d.quoteId===id && d.mode===data.quoteMailMode && d.status!=='failed');
+    if (last && ['accepted','simulated'].includes(last.status)) params.set('resendOf',last.id);
+  }
   return `/api/quotes/email?${params}`;
 }
 
@@ -416,7 +416,9 @@ async function confirmQuoteEmail(id, control) {
   const simulated = data.quoteMailMode === 'simulation';
   const finish = beginPendingAction(control, '불러오는 중…');
   try {
-    const draft = await api(quoteEmailPath(id));
+    const path=quoteEmailPath(id);
+    const draft = await api(path);
+    const resendOf=draft.resendOf||new URL(path,location.href).searchParams.get('resendOf')||'';
     if (!control.isConnected || !dialog.open) return;
     const readonly = draft.locked ? ' readonly' : '';
     const fields = field('이메일 제목', input('subject', draft.subject, `maxlength="180" required${readonly}`), true)
@@ -428,7 +430,7 @@ async function confirmQuoteEmail(id, control) {
       ${draft.locked ? '' : quoteEmailTemplateFields(draft.templates, draft.sharedTemplates, draft.defaultTemplateId)}
       <p class="panel-caption" data-applied-quote-template aria-live="polite" hidden></p>
       ${draft.defaultTemplateUnavailable ? '<p class="panel-caption">이 견적에 기본 템플릿을 적용할 수 없어 표준 안내 문구를 사용했습니다.</p>' : ''}
-      <div class="form-grid section-stack">${fields}</div>
+      <div class="form-grid section-stack">${input('resendOf',resendOf,'type="hidden"')}${draft.locked?input('sendTo',draft.sendTo||quote.recipientEmail,'type="hidden"'):scheduleDelivery(quote,true)}${fields}</div>
       ${draft.locked && !draft.legacy ? '<p class="panel-caption">이전 요청에 저장된 제목과 본문으로 발송 결과를 확인합니다.</p>' : ''}
       <div class="section-stack">${quotePdfLink(quote, '발송할 PDF 미리보기')}</div>
       <label class="check-field"><input type="checkbox" name="confirmed" value="yes" required> 수신자, 이메일 내용과 PDF 견적서를 확인했습니다.</label>`,
@@ -492,9 +494,9 @@ function showQuote(id) {
   if (!quote) return;
   const deal = getRecord('deal', quote.dealId);
   const visit = data.fieldVisits.find(v => v.dealId === quote.dealId);
-  const editable = deal && canEdit(deal) && (!visit || visit.quoteId===quote.id && visit.disposition==='진행');
+  const editable = currentQuote(quote) && deal && canEdit(deal) && (!visit || visit.quoteId===quote.id && visit.disposition==='진행');
   const edit = editable && ['초안', '반려'].includes(quote.status) ? action(visit ? 'pack-quote' : 'edit-quote', '견적 수정', '', visit?.id || id) : '';
-  const submit = editable && quote.status === '초안' ? action('review-quote',quoteLog(quote,'반려').length?'재승인 요청':'승인 요청','primary',id) : '';
+  const submit = editable && quote.status === '초안' ? action('review-quote',quote.previousId||quoteLog(quote,'반려').length?'재승인 요청':'승인 요청','primary',id) : '';
   const approval = canReviewQuote(quote) && liveQuote(quote) && (!visit || visit.quoteId===quote.id && visit.disposition==='진행') && quote.status === '승인 대기' ? `${action('reject-quote','반려','',id)}${quote.validUntil>=day()?action('approve-quote','승인','primary',id):''}` : '';
   const contracts = data.contracts.filter(contract => contract.quoteId === id);
   let handoff = '';
@@ -503,11 +505,11 @@ function showQuote(id) {
     handoff = action('pack-visit', '상담·샘플 이력', '', visit.id);
     if (order?.quoteId === id) handoff += action('pack-purchase', '초도 발주 보기', '', order.id);
     else if (!order && editable && quote.status === '승인' && deal.stage !== '수주') {
-      handoff += action(quote.acceptedOn ? 'pack-order' : 'pack-accept', quote.acceptedOn ? '초도 발주 등록' : '고객 수락 기록', 'primary', visit.id);
+      if (quote.acceptedOn) handoff += (quote.poReference?'':action('pack-receipt','발주서 수령 기록','',visit.id))+action('pack-order','초도 발주 등록','primary',visit.id)+action('quote-revise','변경 견적 작성','',id);
     }
   } else if (editable && quote.status === '승인' && !contracts.length) {
     if (deal.stage === '수주') handoff = action('contract-from-quote', '이 견적으로 계약 등록', 'primary', id);
-    else if (openDeals([deal]).length) handoff = action('quote-win', '고객 수락 기록', 'primary', id);
+    else if (quote.acceptedOn && openDeals([deal]).length) handoff = quote.winBasis==='계약 체결'?action('contract-from-quote','계약 체결 및 수주','primary',id):action('quote-win','수주 등록','primary',id);
   }
   const print = quoteDocumentLink(quote, '견적서 보기');
   const send = editable && quote.status === '승인' ? deliveryActions(quote,visit) : '';
@@ -515,13 +517,13 @@ function showQuote(id) {
   const review = data.quoteEvents.filter(event => event.quoteId === id && !['요청 업무 연결','검토 지정'].includes(event.action)).map(event => ({ ...event, type: event.action, owner: event.actor, text: event.note || event.action }));
   const deliveries = data.quoteDeliveries.filter(item => item.quoteId === id).map(item => ({ date: item.updatedAt, owner: item.actor,
     deliveryId: item.id, hasPdf: item.hasPdf, hasMessage: item.hasMessage,
-    type: quoteDeliveryLabels[item.status], text: [item.recipient, item.templateName ? `템플릿 ${item.templateName}` : '',
+    type: quoteDeliveryLabels[item.status], text: [item.recipient,item.replyDue&&'회신 예정 '+item.replyDue,item.deliveryNote, item.templateName ? `템플릿 ${item.templateName}` : '',
       ['failed', 'uncertain'].includes(item.status) ? item.detail : '',
       item.providerId ? `접수 번호 ${item.providerId}` : ''].filter(Boolean).join(' · '),
   }));
   const links = `${approval?'':visit && visit.quoteId===quote.id ? quickLink('visit', visit) : ordinaryDeal(deal)?quickLink('deal',deal):''}${recordLink('deal', quote.dealId, '연결 거래 보기')}${contracts.map(item => ` · ${recordLink('contract', item.id, item.title)}`).join('')}`;
-  const details = facts([['연결 거래', quote.dealName], ['담당자', ownerName(quote.dealOwner)], ['유효일', fullDate(quote.validUntil)],
-    ...(visit ? [['고객 수락일', quote.acceptedOn || '미기록']] : []), ['다음 업무', quoteNextStep(quote).title], ['공급가액', krw(quote.net)], ['부가세 및 총액', `${krw(quote.tax)} · ${krw(quote.total)}`]]);
+  const details = facts([['원본 견적번호',quote.rootId||id],['연결 거래', quote.dealName], ['담당자', ownerName(quote.dealOwner)], ['유효일', fullDate(quote.validUntil)],
+    ['고객 수락일',quote.acceptedOn||'미기록'],['수주 기준',visit?'초도 발주 확정':quote.winBasis||'구매 확정 또는 계약 체결'], ['다음 업무', quoteNextStep(quote).title], ['공급가액', krw(quote.net)], ['부가세 및 총액', `${krw(quote.tax)} · ${krw(quote.total)}`]]);
   const history = timeline([...deliveries, ...review], entry => {
     if (!entry.hasMessage && !entry.hasPdf) return '';
     return `<div class="quote-delivery-actions">${entry.hasMessage ? action('show-quote-email', '발송 내용 보기', 'text', entry.deliveryId) : ''}
@@ -529,13 +531,15 @@ function showQuote(id) {
   });
   const related=visit?action('pack-visit','상담·샘플 이력','',visit.id):'';
   const controls=handoff.replace(related,'');
-  const deliveryFirst=send && ['전달 필요','회신 대기'].includes(deliveryStep(quote).state);
-  const email=deliveryFirst && deliveryStep(quote).state==='전달 필요' ? quoteDeliveryAction(quote):'';
-  const next=deliveryFirst?email+send:controls;
-  const secondary=deliveryFirst?controls:send;
-  openDialog(quoteDisplayName(quote), `${quote.customerName} · ${shortId(quote.id)}`, `
+  const deliveryFirst=send && deliveryStep(quote).state==='전달 필요';
+  const waiting=send && !deliveryFirst && deliveryStep(quote).state!=='재검토';
+  const email=send && deliveryStep(quote).state!=='재검토'?quoteDeliveryAction(quote):'';
+  const next=deliveryFirst?email+send:waiting?send:controls;
+  const secondary=deliveryFirst?controls:waiting?
+    action('quote-revise','변경 견적 작성','',id)+action('hand-delivery','외부 재전달 기록','',id)+email:send;
+  openDialog(quoteDisplayName(quote), `${quote.customerName} · ${shortId(quote.rootId||quote.id)} V${quote.revision}`, `
     <div class="quote-review" data-quote-view="${escapeHtml(quote.id)}">
-      ${quoteHeading(quote)}${quoteFeedback(quote)}${quoteContact(quote)}
+      ${quoteHeading(quote)}${quoteVersions(quote)}${revisionComparison(quote)}${quoteFeedback(quote)}${quoteContact(quote)}
       <section class="section-stack">${items}
         <strong>공급가 ${krw(quote.net)} · 부가세 ${krw(quote.tax)}</strong>
         <p class="note">${escapeHtml(quote.note||'별도 조건 없음')}</p>
@@ -554,18 +558,23 @@ function recordQuoteAcceptance(id) {
   const quote = data.quotes.find(item => item.id === id);
   const deal = quote && getRecord('deal', quote.dealId);
   if (quote?.status !== '승인' || !deal || !canEdit(deal) || !openDeals([deal]).length) return;
-  const fields = `<p class="panel-caption">고객 수락을 확인한 뒤 거래를 수주 처리합니다. 연결된 승인 견적 ${krw(quote.total)}을 계약에 적용할 수 있습니다.</p><div class="form-grid">${field('수주 실적 금액 (만원)', input('amount', deal.amount, 'required type="number" min="1" max="99999999" step="1"'))}${field('고객 수락 메모', '<textarea name="outcome" required maxlength="1000"></textarea>', true)}</div>`;
-  openDialog('고객 수락 기록', deal.name, operationForm('quote-win', fields, '수주 저장 후 계약 작성', `data-id="${id}" data-version="${deal.version}"`));
+  if (!quote.acceptedOn) return;
+  const expected=Math.round(deal.amount*10000);
+  const note=quoteLog(quote,'고객 회신')[0]?.note||'';
+  const fields=facts([['기존 예상금액',krw(expected)],['수주 실적 금액',krw(quote.total)],['예상 대비',deltaLabel(quote.total-expected)]])+
+    memo('구매 확정 근거','outcome',note.slice(0,1000));
+  openDialog('구매 확정 · 수주 등록',deal.name,operationForm('quote-win',fields,'수주 저장 후 계약 작성',`data-id="${id}" data-version="${quote.version}" data-deal-version="${deal.version}"`));
+
 }
 
 function reviewQuote(id, step) {
   const quote = data.quotes.find(item => item.id === id);
   if (!quote) return;
-  const label = { submit: quoteLog(quote,'반려').length?'재승인 요청':'승인 요청', approve: '견적 승인', reject: '견적 반려' }[step];
+  const label = { submit: quote.previousId||quoteLog(quote,'반려').length?'재승인 요청':'승인 요청', approve: '견적 승인', reject: '견적 반려' }[step];
   if (!label || step!=='submit' && !canReviewQuote(quote)) return;
   const text = step === 'submit' ? requestControls(quote)
     : field(step==='reject'?'반려 사유 (필수)':'검토 의견',input('reviewNote','',`maxlength="300"${step==='reject'?' required':''}`),true);
-  openDialog(label, quote.title, operationForm('quote-transition', quoteHeading(quote)+text, label, `data-id="${id}" data-version="${quote.version}" data-step="${step}"`));
+  openDialog(label, quote.title, operationForm('quote-transition', quoteHeading(quote)+revisionComparison(quote)+text, label, `data-id="${id}" data-version="${quote.version}" data-step="${step}"`));
 }
 
 function activeAlert(item) { return !item.readAt && !item.firstResponseAt && item.ticketStatus !== '해결'; }
@@ -595,7 +604,15 @@ function alertsPage() {
 async function handleOperationClick(command, id, control) {
   switch (command) {
     case 'new-quote': quoteEditor(null, id); break;
-    case 'quote': showQuote(id); break;
+    case 'quote': afterDraftCheck(dialog,()=>showQuote(id)); break;
+    case 'order-policy': {
+      const fields=field('품목 수량 또는 총액 변동률 (%)',input('percent',data.orderPolicy.percent,'type="number" min="0" max="100" required'))+
+        field('품목당 최소 주문수량 (개)',input('minimum',data.orderPolicy.minimum,'type="number" min="0" max="100000000" required'));
+      openDialog('발주 재승인 기준','초도 발주 · 전체 담당자 공통',operationForm('order-policy',
+        '<p>승인 수량과 다르면 품목별 수량 또는 총액 변동률이 기준 이상이거나 최소 수량 미만일 때 변경 견적을 승인받습니다. 0은 해당 조건을 끕니다. 단가 변경은 항상 재승인이 필요합니다.</p><div class="form-grid">'+fields+'</div>','기준 저장'));
+      break;
+    }
+    case 'quote-revise': reviseDialog(data.quotes.find(q=>q.id===id)); break;
     case 'hand-delivery': handDelivery(id); break;
     case 'edit-quote': quoteEditor(data.quotes.find(item => item.id === id)); break;
     case 'review-quote': reviewQuote(id, 'submit'); break;
@@ -645,7 +662,7 @@ document.addEventListener('input', event => {
     if (name === 'catalogSearch') refreshQuoteCatalogPicker(form);
     refreshQuoteMath();
   }
-  if (event.target.form?.dataset.operation === 'quote-email' && ['subject', 'message'].includes(event.target.name)) {
+  if (event.target.form?.dataset.operation === 'quote-email' && ['subject','message','sendTo'].includes(event.target.name)) {
     event.target.form.elements.confirmed.checked = false;
   }
   if (event.target.hasAttribute('data-quote-query')) {
@@ -712,18 +729,37 @@ document.addEventListener('submit', async event => {
     } else if (operation === 'quote-email') {
       const draft = form.hasAttribute('data-legacy-mail') ? {} : { subject: fields.subject, message: fields.message };
       const template = appliedQuoteEmailTemplates.get(form);
-      const result = await api('/api/quotes/send', { id, version, confirmed: fields.confirmed === 'yes', ...draft, template });
+      const result = await api('/api/quotes/send', { ...fields,id, version, confirmed: fields.confirmed === 'yes', ...draft, template });
       const refreshed = await refreshWorkspace();
       const showResult = refreshed && form.isConnected && dialog.open;
       if (showResult) showQuote(id);
       const output = showResult ? dialog.querySelector('[data-dialog-feedback]') : feedback;
       notify(result.detail, ['accepted', 'simulated'].includes(result.status) ? 'success' : 'error', output);
+    } else if(operation==='quote-revision') {
+      const result=await api('/api/quotes',{id,version,action:'revise',values:fields});
+      showDialogSave(form,await refreshWorkspace(),()=>editRevision(data.quotes.find(q=>q.id===result.id)),'변경 견적을 만들었습니다.');
+    } else if(operation==='order-policy') {
+      await api('/api/quotes',{action:'order-policy',values:fields});
+      showDialogSave(form,await refreshWorkspace(),()=>dialog.close(),'발주 기준을 저장했습니다.');
+    } else if (operation==='quote-reply') {
+      const file=form.elements.evidenceFile?.files[0];
+      delete fields.evidenceFile;
+      if (file) {
+        if (!file.size || file.size>5*1024*1024) throw new Error('첨부 파일은 1바이트부터 5 MB까지 저장할 수 있습니다.');
+        fields.file={name:file.name,encoded:await fileBase64(file)};
+      }
+      fields.placeOrder=submit.hasAttribute('data-place-order');
+      const result=await api('/api/quotes'+(file?'?withFile=1':''),{id,version,action:'reply',values:fields});
+      showDialogSave(form,await refreshWorkspace(),()=>{
+        if (result.id!==id) editRevision(data.quotes.find(q=>q.id===result.id));
+        else if(fields.placeOrder) showPackPurchase(data.fieldOrders.find(o=>o.quoteId===id).id);
+        else showQuote(id);
+      },fields.placeOrder?'수락과 발주를 등록하고 수주를 확정했습니다.':fields.replyResult===missedReply?'연락 시도와 재연락 일정을 저장했습니다.':'회신 결과와 다음 업무를 저장했습니다.');
     } else if (operation === 'quote-win') {
       const quote = data.quotes.find(item => item.id === id);
       const deal = quote && getRecord('deal', quote.dealId);
       if (!deal) throw new Error('연결 거래를 다시 열어 주세요.');
-      await api('/api/records', { action: 'update', kind: 'deal', id: deal.id, version,
-        values: { ...deal, ...fields, stage: '수주', next: '' } });
+      await api('/api/quotes',{id,version,action:'win',values:{...fields,dealVersion:Number(form.dataset.dealVersion)}});
       showDialogSave(form, await refreshWorkspace(), () => contractEditor(null, deal.id, id), '고객 수락을 기록하고 거래를 수주 처리했습니다.');
     } else {
       const items = [...form.querySelectorAll('[data-quote-line]')].map(line => {

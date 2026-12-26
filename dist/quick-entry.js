@@ -167,7 +167,7 @@ function quickEntryTrail(activity) {
   const entry = data.quickEntries?.find(e=>e.id===activity.id);
   if (!entry) return '';
   const sample = entry.sampleId && data.fieldSamples.find(s=>s.id===entry.sampleId);
-  const label = [activity.replyDeliveryId&&'견적 회신',entry.templateName, sample && quickSampleName(sample)].filter(Boolean);
+  const label = [activity.replyResult || (activity.replyDeliveryId&&'견적 회신'),entry.templateName, sample && quickSampleName(sample)].filter(Boolean);
   const visit = entry.targetKind==='visit' && packVisitById(entry.targetId);
   return `${label.length?`<span class="row-sub">${escapeHtml(label.join(' · '))}</span>`:'' }
     ${visit ? recordLink('pack-visit',visit.id,visit.purpose) : ''}
@@ -691,12 +691,8 @@ function quickResult(id,previous) {
 function quickClick(command,id,control) {
   switch (command) {
     case 'quick-reply': {
-      const [kind,recordId,deliveryId]=id.split('|');
-      afterDraftCheck(dialog,()=>{
-        quickEditor(kind+'|'+recordId);
-        const reply=dialog.querySelector('[name=replyDeliveryId]');
-        if(reply){reply.value=deliveryId;dialog.querySelector('[name=note]').focus();}
-      });
+      const delivery=successfulDeliveries().find(d=>d.id===id.split('|').at(-1));
+      if (delivery) afterDraftCheck(dialog,()=>quoteReplyEditor(data.quotes.find(q=>q.id===delivery.quoteId),delivery));
       break;
     }
     case 'quick-open':

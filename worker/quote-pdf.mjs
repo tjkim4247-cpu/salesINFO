@@ -46,7 +46,7 @@ function drawQuotePdf(doc, quote) {
   text('salesINFO', margin, margin, 12, blue);
   text('견적서', margin, doc.y + 9, 26, ink);
   text(quote.title, margin, doc.y + 3, 15, ink, { width });
-  text(`견적 번호 ${quote.id}    ·    유효일 ${quote.validUntil}`, margin, doc.y + 6, 9, muted);
+  text(`견적 번호 ${quote.rootId||quote.id} · V${quote.revision}    ·    유효일 ${quote.validUntil}`, margin, doc.y + 6, 9, muted);
   doc.moveTo(margin, doc.y + 10).lineTo(right, doc.y + 10).lineWidth(1.5).stroke(blue);
   doc.y += 23;
 

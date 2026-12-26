@@ -258,9 +258,10 @@ async function fieldQuoteWrites(db, user, visit, values) {
     createdAt: stamp
   }), quoteEvent(db, user, quoteId, '초안 생성', '채택 샘플에서 생성'), ...(visit.leadId ? [statement(db, "UPDATE leads SET accountId=?,dealId=?,status='전환 완료',version=version+1 WHERE id=?", [visit.accountId, dealId, visit.leadId])] : []), statement(db, 'UPDATE field_visits SET dealId=?,quoteId=? WHERE id=?', [dealId, quoteId, visit.id])];
 }
-async function firstOrderWrites(db, user, visit, values) {
+async function firstOrderWrites(db, user, visit, values, accepted=null) {
   if (!visit.quoteId) fail(409, '승인된 견적이 필요합니다.');
-  const quote = await findQuote(db, visit.quoteId);
+  const quote = accepted || await findQuote(db, visit.quoteId);
+  await requireCurrentQuote(db,quote);
   if (quote.status !== '승인') fail(409, '승인된 견적에서 초도 발주를 등록해 주세요.');
   if (!quote.acceptedOn || quote.acceptedOn > quote.validUntil) fail(409, '견적 유효기간 내의 고객 수락일을 먼저 기록해 주세요.');
   if (values.quoteId !== quote.id) fail(409, '현재 견적을 다시 확인해 주세요.');
@@ -269,6 +270,7 @@ async function firstOrderWrites(db, user, visit, values) {
   const items = values.lines.map(line => {
     const source = quoted.get(line?.sampleId);
     if (!source) fail(422, '같은 견적의 품목을 중복 없이 선택해 주세요.');
+    if (line.unitPrice!=null && Number(line.unitPrice)!==source.unitPrice) fail(422,'단가 변경은 변경 견적 승인이 필요합니다.');
     quoted.delete(line.sampleId);
     const boxes = integer(line, 'boxes', '발주 박스 수', 1, 1000000);
     return {
@@ -282,7 +284,11 @@ async function firstOrderWrites(db, user, visit, values) {
   const reference = field(values, 'reference', '발주 근거', 250, true),
     amounts = quoteAmounts(items, quote.taxRate);
   if (amounts.total < 1 || amounts.total > 99999999 * 10000) fail(422, '발주 총액을 확인해 주세요.');
+  const diff=compareFirstOrder({...quote,items:JSON.parse(quote.itemsJson)},items,amounts.total,await orderPolicy(db));
+  if (diff.requiresReview) fail(422,'변동률 또는 최소 수량 기준을 벗어났습니다. 변경 견적으로 재승인을 요청해 주세요.');
   const order = {
+    varianceType:diff.changed?choice(values,'varianceType','발주 차이 처리',orderVarianceTypes):'',
+    varianceNote:diff.changed?field(values,'varianceNote','차이 사유',300,true):'',
     id: idFor('PO'),
     visitId: visit.id,
     quoteId: quote.id,
@@ -293,7 +299,7 @@ async function firstOrderWrites(db, user, visit, values) {
     itemsJson: JSON.stringify(items),
     ...amounts
   };
-  return [insert(db, 'field_orders', order), ...(values.file ? attachmentWrites(db,user,'order',order.id,values.file).writes : []), statement(db, "UPDATE deals SET stage='수주', amount=?, closedAt=?, outcome=?, next=?, version=version+1 WHERE id=?", [Math.max(1, Math.round(order.total / 10000)), orderedOn + 'T' + time().slice(11), reference, '초도 납품 확인', visit.dealId]), logEntry(db, user, {
+  return [insert(db, 'field_orders', order),quoteEvent(db,user,quote.id,'발주 확정',[reference,order.total+'원',order.varianceType,order.varianceNote].filter(Boolean).join(' · ')), ...(values.file ? attachmentWrites(db,user,'order',order.id,values.file).writes : []), statement(db, "UPDATE deals SET stage='수주', amount=?, closedAt=?, outcome=?, next=?, version=version+1 WHERE id=?", [Math.max(1, Math.round(order.total / 10000)), orderedOn + 'T' + time().slice(11), reference, '초도 납품 확인', visit.dealId]), logEntry(db, user, {
     id: visit.dealId,
     accountId: visit.accountId
   }, 'deal', '초도 발주', reference, time())];
@@ -316,26 +322,30 @@ async function fieldChange(db, user, values) {
   const writes = [visitGuard(db, visit)];
   if (values.action === 'revise') {
     const old = await findQuote(db, visit.quoteId);
-    if (old.status !== '승인') fail(409, '승인 견적만 새 판본을 만들 수 있습니다.');
-    const id = idFor('Q');
-    writes.push(insert(db, 'quotes', {
-      ...old,
-      acceptedOn: '',
-      id,
-      status: '초안',
-      createdAt: time(),
-      version: 1
-    }), quoteEvent(db, user, id, '초안 생성', '이전 승인 견적 ' + old.id), statement(db, 'UPDATE field_visits SET quoteId=? WHERE id=?', [id, visit.id]));
+    const copy=await revisionWrites(db,user,old,visit,field(values,'changeReason','변경 사유',1000)||'조건 재협의',
+      field(values,'requestedBy','요청자',100)||old.customerContact);
+    writes.push(...copy.writes);
   } else if (values.action === 'accept') {
     const quote = await findQuote(db, visit.quoteId);
     if (values.quoteId !== quote.id || quote.status !== '승인' || quote.acceptedOn) fail(409, '현재 승인 견적의 수락 상태를 다시 확인해 주세요.');
+    const delivered=await latestDelivery(db,quote.id);
+    if (!delivered) fail(409,'고객에게 전달한 견적만 수락할 수 있습니다.');
     const approval = await statement(db, "SELECT MAX(date) AS stamp FROM quote_events WHERE quoteId=? AND action='승인'", [quote.id]).first();
     const acceptedOn = calendarDate(values, 'acceptedOn', '고객 수락일', true);
-    if (acceptedOn < (approval.stamp || quote.createdAt).slice(0,10) || acceptedOn > quote.validUntil || acceptedOn > time().slice(0,10)) {
+    if (acceptedOn < delivered.updatedAt.slice(0,10) || acceptedOn < (approval.stamp || quote.createdAt).slice(0,10) || acceptedOn > quote.validUntil || acceptedOn > time().slice(0,10)) {
       fail(422, '고객 수락일은 견적 승인 이후, 유효기간 이내의 실제 날짜로 입력해 주세요.');
     }
     writes.push(statement(db, 'UPDATE quotes SET acceptedOn=?,version=CASE WHEN version=? THEN version+1 END WHERE id=?', [acceptedOn, quote.version, quote.id]),
       quoteEvent(db, user, quote.id, '고객 수락', acceptedOn), ...(values.file ? attachmentWrites(db,user,'quote',quote.id,values.file).writes : []));
+  } else if (values.action==='receipt') {
+    const quote=await findQuote(db,visit.quoteId);
+    if (!quote.acceptedOn || quote.poReference || quote.id!==values.quoteId) fail(409,'수락한 견적과 발주서 수령 상태를 확인해 주세요.');
+    const reference=field(values,'reference','발주번호',250,true);
+    const deliveryOn=calendarDate(values,'deliveryOn','납품 요청일',true);
+    if (deliveryOn<quote.acceptedOn) fail(422,'수락일 이후의 납품 요청일을 입력해 주세요.');
+    writes.push(statement(db,'UPDATE quotes SET poReference=?,poDeliveryOn=?,poDue=?,version=CASE WHEN version=? THEN version+1 END WHERE id=?',
+      [reference,deliveryOn,time().slice(0,10),quote.version,quote.id]),quoteEvent(db,user,quote.id,'발주서 수령',reference+' · '+deliveryOn),
+      ...(values.file?attachmentWrites(db,user,'quote',quote.id,values.file).writes:[]));
   } else if (values.action === 'quote') {
     writes.push(...await fieldQuoteWrites(db, user, visit, values));
   } else if (values.action === 'order') {
@@ -407,7 +417,7 @@ async function fieldSalesApi(request, url, env) {
   if (request.method !== 'POST') fail(405, 'POST 요청이 필요합니다.');
   const withFile = url.searchParams.get('withFile') === '1';
   const values = await readRequest(request, url.origin, true, withFile ? Math.ceil(attachmentMaxSize/3)*4 + maxBodyBytes : maxBodyBytes);
-  if (withFile && !['order','reorder','design','accept'].includes(values.action)) fail(422,'파일 첨부 대상을 확인해 주세요.');
+  if (withFile && !['order','reorder','design','accept','receipt'].includes(values.action)) fail(422,'파일 첨부 대상을 확인해 주세요.');
   try {
     const result = values.action === 'lead-visit' ? await startPackLeadVisit(env.DB,user,values) : values.action === 'part' ? await savePackPart(env.DB, user, values) : values.action === 'visit' ? await addFieldVisit(env.DB, user, values) : await fieldChange(env.DB, user, values);
     return json(result);

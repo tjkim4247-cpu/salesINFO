@@ -31,7 +31,7 @@ function salesProgressFor(workspace, { deal, lead }, today) {
   const won = deal?.stage === '수주';
   const lost = deal?.stage === '실주';
   const contract = won ? workspace.contracts.filter(item => item.dealId === deal.id).sort(byNewest('createdAt'))[0] : null;
-  const quotes = deal ? workspace.quotes.filter(item => item.dealId === deal.id).sort(byNewest('createdAt')) : [];
+  const quotes = deal ? workspace.quotes.filter(item => item.dealId === deal.id && (item.id===contract?.quoteId || !workspace.quotes.some(n=>n.previousId===item.id))).sort(byNewest('createdAt')) : [];
   const quote = quotes.find(item => item.id === contract?.quoteId) || quotes[0];
   const expired = Boolean(quote?.validUntil && quote.validUntil < today && !won && !lost);
   const approved = quote?.status === '승인' && !expired;
@@ -283,12 +283,13 @@ function salesStepProgress(item) {
 
 // Follow the latest successful send per quote. Other contacts are not proof of a reply.
 function successfulDeliveries() {
-  const outside=data.quoteEvents.filter(e=>e.action==='고객 전달').map(e=>({id:e.id,quoteId:e.quoteId,updatedAt:e.date,status:'manual'}));
-  return [...data.quoteDeliveries.filter(d=>['accepted','simulated'].includes(d.status)),...outside].sort(byNewest('updatedAt'));
+  const outside=data.quoteEvents.filter(e=>e.action==='고객 전달').map(e=>({...e,deliveryChannel:e.deliveryChannel||e.note.split(' · ')[0],updatedAt:e.date,status:'manual'}));
+  return [...data.quoteDeliveries.filter(d=>['accepted','simulated'].includes(d.status)),...outside].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
 }
 
 function unansweredDeliveries() {
-  const replied=new Set(data.activities.map(a=>a.replyDeliveryId).filter(Boolean));
+  const replies=new Map();
+  for(const a of data.activities) if(a.replyDeliveryId && !replies.has(a.replyDeliveryId)) replies.set(a.replyDeliveryId,a);
   const current=new Map();
   for(const item of successfulDeliveries()) {
     if(current.has(item.quoteId)) continue;
@@ -298,7 +299,8 @@ function unansweredDeliveries() {
   const visits=new Map(data.fieldVisits.filter(v=>v.dealId).map(v=>[v.dealId,v]));
   return data.quotes.flatMap(quote=>{
     const delivery=current.get(quote.id),visit=visits.get(quote.dealId);
-    if(!delivery || replied.has(delivery.id) || !open.has(quote.dealId) || quote.acceptedOn ||
+    const reply=replies.get(delivery?.id);
+    if(!delivery || !currentQuote(quote) || (reply && !reply.replyDue && reply.replyResult!==missedReply) || !open.has(quote.dealId) || quote.acceptedOn ||
        visit && (visit.disposition!=='진행'||visit.quoteId!==quote.id))return [];
     return [{quote,delivery,visit}];
   });
@@ -324,7 +326,7 @@ function reviewContactDates() {
     if (!contactTypes.has(log.type)) continue;
     const entry = entries.get(log.id);
     const visitId = entry?.targetKind==='visit' && entry.targetId;
-    if (log.type==='전화 상담' && entry?.templateName==='부재중') {
+    if (entry?.templateName==='부재중') {
       if (visitId) {
         const pair = key(visitId,log.owner,log.date,log.text);
         missedVisits.set(pair,(missedVisits.get(pair)||0)+1);
@@ -335,7 +337,7 @@ function reviewContactDates() {
   }
   for (const c of data.packContacts) {
     if (!contactTypes.has(c.channel)) continue;
-    if (c.channel==='전화 상담' && missedVisits.size) {
+    if (missedVisits.size) {
       const pair = key(c.visitId,c.actor,c.createdAt,c.note);
       if (missedVisits.get(pair)) {
         missedVisits.set(pair,missedVisits.get(pair)-1);
@@ -358,6 +360,7 @@ function salesReviewRows(owner,today,days) {
   const pending=data.followups.filter(t=>t.status==='대기' && t.targetKind!=='meeting');
   const visitByTask=new Map(data.quickEntries.filter(e=>e.targetKind==='visit' && e.followupId).map(e=>[e.followupId,e.targetId]));
   const visits=new Map(data.fieldVisits.filter(v=>v.dealId).map(v=>[v.dealId,v]));
+  const plannedQuotes=new Map(quoteFollowups().filter(t=>t.kind==='quote').map(t=>[t.targetId,t]));
   const scheduled=new Map();
   for (const t of pending) {
     const target=visitByTask.get(t.id)||visits.get(t.targetId)?.id||t.targetId;
@@ -375,10 +378,11 @@ function salesReviewRows(owner,today,days) {
     if(!inScope(item))return;
     const date=last.get(item.id);
     const tasks=scheduled.get(item.id)||[];
-    const due=plannedDate>=today ? plannedDate : '';
+    const planned=plannedQuotes.get(item.dealId||item.id);
+    const due=planned?.due || (plannedDate>=today ? plannedDate : '');
     const entry={name,company,owner:item.owner,kind:kind==='visit'?'pack-visit':kind,id:item.id,
       stage:quickDisplayStage(kind,item),when:date||start,contacted:Boolean(date),
-      task:tasks[0],otherTasks:Math.max(0,tasks.length-1),due,next:item.nextAction,
+      task:tasks[0],otherTasks:Math.max(0,tasks.length-1),due,next:planned?.title||item.nextAction,
       action:action('quick-open','빠른 입력','',kind+'|'+item.id)};
     if(date && !tasks.length && !due)lists.unscheduled.push(entry);
     if(entry.when && entry.when.slice(0,10)<=cutoff)lists.inactive.push(entry);
@@ -393,10 +397,15 @@ function salesReviewRows(owner,today,days) {
     inspect('visit',v,customer(v.accountId),v.purpose,v.visitedOn,v.due);
   }
   for(const {quote,delivery,visit} of unansweredDeliveries()) {
-    if(owner&&quote.dealOwner!==owner)continue;
-    lists.waiting.push({kind:'quote',id:quote.id,company:quote.customerName,name:quote.title,owner:quote.dealOwner,
-      stage:'회신 대기',when:delivery.updatedAt,note:delivery.status==='manual'?'외부 전달':delivery.status==='simulated'?'모의 발송':'발송 접수',
-      action:action('quick-reply','회신 기록','',[(visit?'visit':'deal'),visit?.id||quote.dealId,delivery.id].join('|'))});
+    const assigned=delivery.replyOwner||quote.dealOwner;
+    if(owner&&assigned!==owner && quote.dealOwner!==owner)continue;
+    const step=deliveryStep(quote);
+    const due=step.date?.slice(0,10)||delivery.replyDue||quote.validUntil;
+    const row={kind:'quote',id:quote.id,company:quote.customerName,name:quote.title+' · V'+quote.revision,owner:assigned,
+      stage:due<today?'회신 기한 경과':step.state,when:delivery.updatedAt,note:step.title+' · 예정 '+due,
+      action:canEdit(getRecord('deal',quote.dealId))?action('quick-reply','회신 기록','',[(visit?'visit':'deal'),visit?.id||quote.dealId,delivery.id].join('|')):recordLink('quote',quote.id,'견적 보기')};
+    lists.waiting.push(row);
+    if(due<today) lists.late.push({...row,when:due,detail:row.note});
   }
   const delays=new Map((data.postponed||[]).map(row=>[row.followupId,row]));
   const same=new Map();
@@ -453,13 +462,18 @@ function reviewTable(entries,today) {
 }
 
 function salesReview(owner) {
-  if(!hasTeamEdit())return '';
+  if(!hasTeamEdit()) owner=data.user.id;
   const today=day();
   const lists=salesReviewRows(owner,today,Number(reviewDays));
+  if (!hasTeamEdit()) {
+    const waiting=lists.waiting;
+    return `<section class="panel operation-body review-panel"><h2>영업 점검 · 견적 회신 ${waiting.length}건</h2>
+      ${waiting.map(r=>`<p>${badge(r.stage)} ${recordLink('quote',r.id,r.name)} · ${escapeHtml(r.note)} ${r.action}</p>`).join('')||'<p>회신 대기 중인 견적이 없습니다.</p>'}</section>`;
+  }
   const entries=lists[reviewTopic]||[];
   const labels={unscheduled:'상담 후 대기 업무나 다음 연락일이 없는 진행 건',
     inactive:`마지막 연락 후 ${reviewDays}일 이상 · 첫 연락 전은 등록일 기준 · 메모와 부재중 제외`,
-    waiting:'최근 발송 후 회신이나 수락 기록이 없는 견적 · 모의 발송 포함',
+    waiting:'최근 전달 후 회신 대기, 검토 중, 재연락 예정 견적 · 모의 발송 포함',
     duplicate:'고객·담당자·업무명·기한이 같은 대기 업무를 묶었습니다.',
     postponed:'기한을 두 번 이상 연기한 대기 업무 · 최근 변경 사유 표시',
     late:'오늘 이전에 기한이 지난 대기 업무'};

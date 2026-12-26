@@ -9,6 +9,7 @@ function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v32',backupTables],
     ['salesinfo-portable-v31', backupTables],
     ['salesinfo-portable-v30', backupTables],
     ['salesinfo-portable-v29', deliveryBackupTables],
@@ -49,6 +50,17 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version<33) {
+    const defaults={
+      deals:{wonAmount:null},
+      activities:{replyResult:'',replyDue:''},
+      field_orders:{varianceType:'',varianceNote:''},
+      quotes:{previousId:'',rootId:'',revision:1,requestedBy:'',changeReason:'',poReference:'',poDeliveryOn:'',poDue:'',winBasis:''},
+      quote_events:{deliveryChannel:'',replyDue:'',replyOwner:''},
+      quote_deliveries:{replyDue:'',replyOwner:'',deliveryNote:'',resendOf:''}
+    };
+    for(const [name,fields] of Object.entries(defaults)) normalized[name]=normalized[name].map(row=>withDefaults(row,fields));
+  }
   if (version < 32) normalized.quick_entries = normalized.quick_entries.map(row=>
     withDefaults(row,{sourceTaskId:null,taskAction:'',stageChange:''}));
   if (version < 31) {
@@ -132,6 +144,10 @@ export function restoreIntoEmptyDatabase(database, backup) {
       }
       counts[table] = Number(database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count);
       if (counts[table] !== tables[table].length) throw new Error(`${table}의 복구 개수가 백업과 일치하지 않습니다.`);
+    }
+    if (version<33) {
+      database.exec(readFileSync(new URL('../drizzle/0041_quote_history.sql',import.meta.url),'utf8'));
+      database.exec("UPDATE activities SET replyResult='부재중·연락 불가' WHERE replyDeliveryId<>'' AND id IN (SELECT id FROM quick_entries WHERE templateName='부재중' OR templateId='missed')");
     }
     if (version === 25) database.exec("UPDATE leads SET phone=COALESCE(NULLIF(leads.phone,''), v.contactPhone),application=COALESCE(NULLIF(leads.application,''),v.purpose) FROM field_visits v WHERE v.leadId=leads.id");
     if (version < 11) {

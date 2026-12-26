@@ -294,14 +294,14 @@ function followupsContent() {
   const { owner, status } = lifecycleListSelection('followups');
   const today = day();
   const terms=normalizeSearch(followupQuery).trim().split(/\s+/);
-  const automatic=quoteFollowups().filter(t=>
-    (!owner || t.owner===owner) && (!status || status==='대기' || status===taskLabel(t,today) || status===dueByToday && t.due<=today));
+  const automatic=[...quoteFollowups(),...(!status||status==='완료'?completedQuoteWork():[])].filter(t=>
+    (!owner || t.owner===owner) && (!status || status===t.status || status===taskLabel(t,today) || status===dueByToday && t.due<=today));
   const tasks = [...matchingFollowups(owner, status, today),...automatic].filter(t=>{
     const text=normalizeSearch([t.title,followupTargetTitle(t),customer(t.accountId),ownerName(t.owner)].join(' '));
     return terms.every(term=>text.includes(term));
   }).sort((a,b)=>a.due.localeCompare(b.due));
   const columns = ['업무명', '연결 기록', '담당자', '기한', '상태'];
-  const rows = tasks.map(item => [recordLink(item.kind==='quote'?'quote':'followup', item.id, item.title),
+  const rows = tasks.map(item => [recordLink(item.kind||'followup', item.id, item.title),
     followupTargetLink(item), escapeHtml(ownerName(item.owner)), titleDate(item.due), badge(taskLabel(item, today))]);
   return `<div class="view-top"><span class="muted">후속 업무 ${number.format(tasks.length)}건</span><div class="filters">
     ${lifecycleListOwner('workOwner', owner, '업무 담당자')}
@@ -432,18 +432,20 @@ function relatedContracts(kind, item) {
 }
 
 function approvedQuotes(dealId) {
-  return data.quotes.filter(item => item.dealId === dealId && item.status === '승인').map(item => ({ value: item.id, label: `${item.title} · ${krw(item.total)}` }));
+  return data.quotes.filter(item => item.dealId === dealId && item.status === '승인' && currentQuote(item)).map(item => ({ value: item.id, label: `${item.title} · ${krw(item.total)}` }));
 }
 
 function refreshContractAmount(form) {
   const deal = getRecord('deal', form.elements.dealId.value);
   const quote = data.quotes.find(item => item.id === form.elements.quoteId.value);
-  form.querySelector('[data-contract-amount]').textContent = quote ? `계약 금액 ${krw(quote.total)} · 승인 견적 총액`
+  const actual=deal && (deal.wonAmount || data.fieldVisits.some(v=>v.dealId===deal.id) || data.packReorders.some(r=>r.dealId===deal.id));
+  form.querySelector('[data-contract-amount]').textContent = actual ? '계약 금액 '+krw(Math.round(deal.amount*10000))+' · 수주 확정액' : quote ? `계약 금액 ${krw(quote.total)} · 승인 견적 총액`
     : deal ? `계약 금액 ${krw(deal.amount * 10000)} · 거래 금액` : '수주 거래를 선택하면 계약 금액이 표시됩니다.';
 }
 
 function contractEditor(item = null, dealId = '', quoteId = '', due = '') {
-  const deals = data.deals.filter(deal => deal.stage === '수주' && canEdit(deal));
+  const project=quoteId && data.quotes.find(q=>q.id===quoteId && q.winBasis==='계약 체결' && q.acceptedOn && getRecord('deal',q.dealId).stage!=='수주');
+  const deals = data.deals.filter(deal => (project?deal.id===project.dealId:deal.stage==='수주') && canEdit(deal));
   if (!item && !deals.length) {
     openDialog('수주한 거래가 필요합니다', '', '<p class="panel-caption">파이프라인에서 거래를 수주 상태로 저장하면 계약을 등록할 수 있습니다.</p><div class="form-end"><a class="button primary" href="#pipeline">파이프라인 보기</a></div>');
     return;
@@ -459,7 +461,7 @@ function contractEditor(item = null, dealId = '', quoteId = '', due = '') {
     field('시작일', input('startsOn', item?.startsOn || (due >= day() ? due : day()), 'type="date" required')),
     field('종료일', input('endsOn', item?.endsOn, 'type="date"')),
     field('갱신 검토일', input('renewalOn', item?.renewalOn, 'type="date"')),
-    field('계약 상태', select('status', contractStates, item?.status || '준비')),
+    field('계약 상태', select('status', contractStates, item?.status || (project?'유효':'준비'))),
     ownerField(item?.owner || source?.owner), memo('계약 메모', 'note', item?.note),
   ].join('')}</div>`;
   openDialog(item ? '계약 수정' : '계약 등록', '종료일이 있고 갱신 검토일을 비워 두면 종료 30일 전이 설정됩니다.', workflowForm('contract', item ? 'update' : 'create', item, fields, '계약 저장'));

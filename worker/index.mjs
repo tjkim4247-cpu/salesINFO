@@ -86,6 +86,7 @@ async function dataSnapshot(db, user, env) {
   const exactAmounts = new Map(quoteData.quotes.map(q => [q.id, q.total]));
   for (const order of fieldSales.fieldOrders) exactAmounts.set(order.quoteId, order.total);
   const reorderAmounts = new Map(fieldSales.packReorders.map(o=>[o.dealId,o.total]));
+  for (const deal of deals) if (deal.stage==='수주' && deal.wonAmount) deal.amount=deal.wonAmount/10000;
   for (const deal of deals) if (reorderAmounts.has(deal.id)) deal.amount = reorderAmounts.get(deal.id)/10000;
   for (const deal of deals) if (fieldQuotesByDeal.has(deal.id)) deal.amount = exactAmounts.get(fieldQuotesByDeal.get(deal.id)) / 10000;
   const files = await db.prepare('SELECT * FROM record_attachments ORDER BY createdAt,id').run();
@@ -169,12 +170,12 @@ function fieldsFor(kind, values, old, stamp) {
     }
     case 'deal': {
       const stage = old ? choice(values, 'stage', '거래 단계', dealStages) : '발굴';
-      const amount = typeof values.amount === 'string' && /^\d+$/.test(values.amount) ? Number(values.amount) : values.amount;
+      const amount = old?.wonAmount && stage==='수주' ? old.amount : typeof values.amount === 'string' && /^\d+$/.test(values.amount) ? Number(values.amount) : values.amount;
       if (!Number.isSafeInteger(amount) || amount < 1 || amount > 99_999_999) fail(422, '금액은 만원 단위의 양의 정수로 입력해 주세요.');
       const closed = ['수주', '실주'].includes(stage);
       return {
         accountId: field(values, 'accountId', '고객사', 40, true), name: field(values, 'name', '거래명', 80, true),
-        stage, amount, close: calendarDate(values, 'close', '예상 마감일', true),
+        stage, amount, ...(old?.wonAmount && stage!=='수주'?{wonAmount:null}:{}), close: calendarDate(values, 'close', '예상 마감일', true),
         next: field(values, 'next', '다음 조치', 140), outcome: field(values, 'outcome', '종료 메모', 1000, stage === '실주'),
         closedAt: closed ? (old?.stage === stage ? old.closedAt : stamp) : null,
       };
@@ -347,6 +348,7 @@ async function updateRecord(db, user, kind, values, id, version) {
   if (kind === 'lead' && old.dealId) fail(409, '전환한 리드는 연결된 거래에서 관리해 주세요.');
   const stamp = time();
   const updates = { ...fieldsFor(kind, values, old, stamp), owner: await ownerFor(db, user, values.owner) };
+  if (kind==='deal') await checkDealWin(db,old,updates.stage);
   if (kind === 'account') Object.assign(updates, await primaryContactPosition(db, values, old));
   if (updates.accountId && updates.accountId !== old.accountId) await record(db, 'account', updates.accountId);
   if (kind === 'ticket') await checkPackTicket(db,updates);
@@ -533,6 +535,8 @@ export default {
       return new Response(request.method === 'HEAD' ? null : body, { headers: { ...baseHeaders, 'Content-Type': asset.type } });
     } catch (error) {
       if (/duplicate_pending_schedule|NOT NULL constraint failed: followups\.id/i.test(error.message)) return json({error:'동일 고객에 업무명·기한·담당자가 같은 대기 업무가 있습니다. 기존 업무를 확인해 주세요.'},409);
+      if (/NOT NULL constraint failed: (deals|quotes)\.version|UNIQUE constraint failed: (quotes\.previousId|field_orders\.)/i.test(error.message))
+        return json({error:'거래 또는 견적이 변경됐습니다. 최신 기록을 다시 열어 주세요.'},409);
       if (error instanceof ApiError) return json({ error: error.message }, error.status);
       if (/NOT NULL constraint failed: field_visits\.version/i.test(error.message)) return json({error:'상담이 먼저 변경되었습니다. 최신 기록을 다시 열어 주세요.'},409);
       console.error('salesINFO API failure', error.name);

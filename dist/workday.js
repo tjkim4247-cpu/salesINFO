@@ -1,7 +1,7 @@
 'use strict';
 
 const workdayTypes = {
-  'pack-visit': '방문·샘플',
+  'pack-visit': '방문·샘플', 'pack-purchase':'납품 일정',
   followup: '후속 업무', lead: '리드 연락', deal: '거래 마감', quote: '견적 승인·후속', contract: '계약 갱신', ticket: '첫 응대',
 };
 const workdayPeriods = {
@@ -129,7 +129,7 @@ function workdayRow(item, calendarActions) {
   const timing = workdayCompleted ? `<span>${item.completedAt ? `완료 ${escapeHtml(fullDate(item.completedAt))}` : '완료일 미기록'}</span>
     <span class="row-sub">기한 ${escapeHtml(fullDate(item.due))}</span>` : titleDate(item.due);
   const state = workdayCompleted ? `<div class="workday-completed-actions">${status}
-    ${canEdit(item) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
+    ${item.kind==='followup' && canEdit(item) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
     : status;
   return `<li class="workday-row">
     <div class="workday-record">${record}${item.stage ? badge(item.stage) : ''}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
@@ -166,6 +166,7 @@ function workdayDealGroups(items) {
   const deals=new Map(data.deals.map(d=>[d.id,d]));
   const groups=Map.groupBy(items,item=>{
     if(item.kind==='deal')return item.id;
+    if(item.kind==='pack-purchase')return item.targetId;
     if(item.kind==='quote')return data.quotes.find(q=>q.id===item.id)?.dealId||'';
     if(item.kind==='pack-visit')return packVisitById(item.id)?.dealId||'';
     if(item.kind==='followup'){
@@ -277,6 +278,7 @@ function workdayContent() {
   const owner = workdayOwner === 'mine' ? data.user.id : workdayOwner;
   if (workdayCompleted) {
     const completed = data.followups.filter(item => item.status === '완료' && (!owner || item.owner === owner)).map(workdayFollowup);
+    completed.push(...completedQuoteWork().filter(t=>!owner||t.owner===owner));
     return workdayView === 'calendar' ? workdayCalendar(completed, today) : workdayCompletedList(completed);
   }
   const items = workdayItems(today)

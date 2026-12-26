@@ -37,3 +37,30 @@ function matchesQuickTarget(kind,row,task,visitId) {
   if (kind==='visit') return task.targetKind==='deal' && row.dealId===task.targetId;
   return task.targetKind===kind && task.targetId===row.id;
 }
+
+const quoteReplyActions = {
+  '견적 수락':'고객 수락 기록',
+  '단가·조건 변경 요청':'변경 견적 작성',
+  '수량·품목 변경 요청':'변경 견적 작성',
+  '내부 검토 중':'검토 결과 확인',
+  '구매 보류':'구매 재개 확인',
+  '구매 거절':'재협의',
+  '부재중·연락 불가':'재연락'
+};
+const missedReply='부재중·연락 불가';
+
+const orderVarianceTypes=['부분 발주','고객 요청에 따른 수량 변경','잔여 수량 추후 발주'];
+function compareFirstOrder(approved,items,total,policy) {
+  const differences=approved.items.map(line=>{
+    const quantity=items.find(i=>i.sampleId===line.sampleId)?.quantity||0;
+    const delta=quantity-line.quantity;
+    return {...line,actual:quantity,delta,rate:Math.abs(delta)*100/line.quantity};
+  });
+  const delta=total-approved.total;
+  const rate=approved.total?delta*100/approved.total:0;
+  const changed=differences.some(i=>i.delta);
+  const belowMinimum=differences.some(i=>i.actual && i.actual<policy.minimum);
+  const requiresReview=changed && (belowMinimum || policy.percent>0 &&
+    (Math.abs(rate)>=policy.percent || differences.some(i=>i.rate>=policy.percent)));
+  return {differences,delta,rate,changed,requiresReview};
+}
