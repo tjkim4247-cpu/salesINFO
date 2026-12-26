@@ -1074,6 +1074,31 @@ dialog { scroll-padding-block: 85px 72px; }
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+.sample-choice { min-width:0; margin:0; padding:0; border:0; }
+.sample-preferences, .sample-summary { min-width:0; margin:14px 0; padding:14px; border:1px solid var(--line); border-radius:10px; }
+.sample-choice legend, .sample-preferences legend { padding:0; font-weight:710; font-size:.86rem; }
+.sample-preferences > legend { padding-inline:5px; font-size:.94rem; }
+.sample-modes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin:8px 0; }
+.sample-modes label, .sample-wanted label { display:flex; align-items:center; gap:6px; min-height:40px; font-size:.83rem; font-weight:650; cursor:pointer; }
+.sample-modes label { justify-content:center; text-align:center; word-break:keep-all; padding:6px; border:1px solid var(--control-line); border-radius:7px; }
+.sample-modes label:has(input:checked) { color:var(--accent-hover); background:var(--accent-soft); border-color:var(--accent); }
+.sample-modes input, .sample-wanted input { width:16px; height:16px; padding:0; margin:0; flex:none; accent-color:var(--accent); }
+.sample-wanted { display:flex; flex-wrap:wrap; gap:0 20px; }
+.sample-choice [data-sample-hint] { margin-bottom:14px; }
+.sample-summary { background:var(--surface); font-size:.88rem; overflow-wrap:anywhere; }
+.sample-summary h3 { font-size:1rem; }
+.sample-summary .facts { margin:10px 0; }
+.sample-summary dd { white-space:pre-line; }
+.sample-summary p { color:var(--muted); line-height:1.55; margin-top:8px; }
+.sample-selection { list-style:none; padding:0; margin:8px 0 14px; display:grid; gap:6px; }
+.sample-selection li { display:grid; gap:4px; background:var(--paper); border:1px solid var(--line); border-radius:7px; padding:10px; font-size:.86rem; overflow-wrap:anywhere; }
+.sample-selection span { color:var(--muted); }
+[data-pack-form] [hidden] { display:none !important; }
+@media(max-width:640px) {
+  .sample-modes { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sample-modes label, .sample-wanted label { min-height:44px; }
+  .sample-preferences, .sample-summary { padding:10px; }
+}
 .pack-tools, .pack-list-row, .pack-sample header { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
 .pack-tools { margin-block:12px; }
 .pack-list-row, .pack-sample header { justify-content:space-between; }

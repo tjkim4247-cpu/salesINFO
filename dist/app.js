@@ -514,7 +514,7 @@ function overview() {
 
 function leadPage() {
   const matches = byOwner(data.leads, filters.leadOwner).filter(item => !filters.leads || packLeadStatus(item) === filters.leads);
-  const controls = `${select('leadOwner', owners(), filters.leadOwner, 'data-filter aria-label="리드 담당자"', '전체 담당자')}${select('leads', [...leadStates, '상담 진행', '상담 보류', '상담 종료', '전환 완료'], filters.leads, 'data-filter aria-label="리드 상태"', '모든 상태')}`;
+  const controls = `${select('leadOwner', owners(), filters.leadOwner, 'data-filter aria-label="리드 담당자"', '전체 담당자')}${select('leads', [...leadStates, ...samplePlanStages, '상담 진행', '상담 보류', '상담 종료', '전환 완료'], filters.leads, 'data-filter aria-label="리드 상태"', '모든 상태')}`;
   return heading('리드', '포장할 음식과 관심 용기를 확인한 뒤 고객사 방문·샘플 상담을 시작하세요.', action('new-lead', '+ 리드 등록', 'primary')) +
     `<section class="panel"><div class="view-top"><span class="muted">리드 ${matches.length}건</span><div class="filters">${controls}</div></div>${table(['고객 / 회사', '포장 용도·관심 모델', '유입 경로', '상태', '담당자', '접수일', '다음 업무'], matches.map(item => {
       return [
@@ -1049,7 +1049,7 @@ function searchItems(term, selectedKind = '') {
   if (!query) return '<p class="empty">고객사명, 기록 제목, 이메일 또는 번호를 입력하세요.</p>';
   const words = query.split(/\s+/);
   const collections = {
-    'pack-visit':[data.fieldVisits.map(v=>({...v,title:v.purpose})),v=>[customer(v.accountId),v.modelInterest,...packSamplesFor(v.id).map(s=>s.spec.code+' '+s.spec.name),...packPurchases(v).map(o=>o.reference),...packDesignFor(v).map(e=>e.title+' '+e.documentRef)]],
+    'pack-visit':[data.fieldVisits.map(v=>({...v,title:v.purpose})),v=>[customer(v.accountId),v.modelInterest,...samplePlanSearch(v.samplePlan),...packSamplesFor(v.id).map(s=>s.spec.code+' '+s.spec.name),...packPurchases(v).map(o=>o.reference),...packDesignFor(v).map(e=>e.title+' '+e.documentRef)]],
     lead: [data.leads, item => [item.company, item.email,item.phone,item.application,item.modelInterest]],
     account: [data.accounts, accountSearchFields],
     deal: [data.deals, item => [customer(item.accountId)]],

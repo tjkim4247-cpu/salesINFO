@@ -1,4 +1,4 @@
-export const backupFormat = 'salesinfo-portable-v33';
+export const backupFormat = 'salesinfo-portable-v34';
 export const legacyBackupTables = ['members', 'accounts', 'contacts', 'deals', 'quotes', 'quote_events', 'contracts', 'leads', 'tickets', 'activities', 'ticket_alerts', 'web_submissions', 'inquiry_routes', 'followups', 'admin_events'];
 export const meetingBackupTables = [...legacyBackupTables, 'weekly_meeting_minutes', 'weekly_meeting_actions'];
 export const archiveBackupTables = [...meetingBackupTables, 'weekly_meeting_archives'];

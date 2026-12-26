@@ -41,11 +41,14 @@ async function saveInquiryRoutes(db, user, mapping) {
   await db.batch([...routes, adminEvent(db, user, '웹 문의 배정 규칙 수정', '')]);
 }
 
-async function registerWebInquiry(db, payload, env, retryAccount = true) {
+async function registerWebInquiry(db, payload, env, actor, retryAccount = true) {
   const eco = payload.ecoSample === undefined ? null : normalizeEcoRequest(payload.ecoSample);
   const submission = ecoSubmissionId(eco,payload);
   if (eco && (payload.topic !== '용기 샘플' || payload.sampleRequest)) fail(422,'에코두레 샘플 접수 유형을 확인해 주세요.');
   const topic = choice(payload, 'topic', '문의 유형', inquiryTopics);
+  const deferred = payload.sampleRequest?.mode != null && payload.sampleRequest.mode !== '지정';
+  if (deferred && topic !== '용기 샘플') fail(422,'용기 샘플 문의 유형을 확인해 주세요.');
+  if (payload.sampleRequest?.file && (!deferred || !actor)) fail(422,'내부 샘플 상담 신청에만 자료를 첨부할 수 있습니다.');
   const fields = fieldsFor('lead', { ...payload, source: eco?.channel==='showroom'?'전화':'웹 문의', followUp: '' }, null, time());
   if (eco) field(payload,'phone','연락처',60,true);
   else email({ email: field(payload, 'email', '이메일', 120, true) });
@@ -72,11 +75,11 @@ async function registerWebInquiry(db, payload, env, retryAccount = true) {
     await db.batch([
       insert(db, 'leads', lead),
       insert(db, 'web_submissions', { id: submission, digest: hash, leadId: lead.id }),
-      ...(eco || payload.sampleRequest ? await webSampleWrites(db,lead,eco ? {phone:lead.phone,purpose:lead.application} : payload.sampleRequest,stamp,eco) : [initialContactTask(db, lead)]),
+      ...(eco || payload.sampleRequest ? await webSampleWrites(db,lead,eco ? {phone:lead.phone,purpose:lead.application} : payload.sampleRequest,stamp,eco,actor) : [initialContactTask(db, lead)]),
       logEntry(db, { id: owner }, lead, 'lead', eco?.channel==='showroom'?'샘플실 전화':'웹 문의', `${topic} 문의가 접수되어 담당자가 자동 배정되었습니다.`, lead.date),
     ]);
   } catch (error) {
-    if ((eco || payload.sampleRequest) && retryAccount && /UNIQUE constraint failed: accounts\.nameKey/i.test(error.message)) return registerWebInquiry(db,payload,env,false);
+    if ((eco || payload.sampleRequest) && retryAccount && /UNIQUE constraint failed: accounts\.nameKey/i.test(error.message)) return registerWebInquiry(db,payload,env,actor,false);
     if (!/UNIQUE constraint failed: web_submissions\.id/i.test(error.message)) throw error;
     const repeated = await duplicate();
     if (!repeated) throw error;
@@ -370,8 +373,11 @@ async function operationsApi(request, url, env) {
   if (path === '/api/web-inquiries' && request.method === 'POST') {
     const integration = request.headers.has('X-Salesinfo-Intake-Key');
     if (integration) await requireIntakeKey(db, request);
-    else await authenticatedActor(request, env);
-    const result = await registerWebInquiry(db, await readRequest(request, url.origin, !integration), env);
+    const actor = integration ? null : (await authenticatedActor(request, env)).user;
+    const withFile = actor && url.searchParams.get('withFile') === '1';
+    const payload = await readRequest(request, url.origin, !integration, withFile ? Math.ceil(attachmentMaxSize/3)*4 + maxBodyBytes : maxBodyBytes);
+    if (withFile && !payload.sampleRequest?.file) fail(422,'샘플 상담 자료를 확인해 주세요.');
+    const result = await registerWebInquiry(db, payload, env, actor);
     return json(result, result.duplicate ? 200 : 201);
   }
   if (path === '/api/jobs/ticket-alerts' && request.method === 'POST') {

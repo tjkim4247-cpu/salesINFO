@@ -629,3 +629,96 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   } finally { recovered.close(); }
   console.log('빠른 입력 마스터 권한·변경 이력, 상담·샘플 연결, 재전송, 기한 동기화, 웹 첫 연락 재사용 및 복구 통과');
 }
+
+// Deferred web applications keep the original request, contact and confirmed parts on one visit.
+{
+  const intake = '/api/web-inquiries';
+  const requestBody = {
+    ...web,topic:'용기 샘플',submissionId:'sample-recommend-001',company:'[검증] 포장 추천',
+    note:'배달 중 쏠림 방지',monthlyQty:3000,phone:'000',application:'숙성회 2인 포장',
+    sampleRequest:{mode:'추천',purpose:'숙성회 2인 포장',phone:'000',wanted:['몸체','뚜껑'],color:'검정',size:'500g',
+      file:{name:'sample.txt',encoded:Buffer.from('synthetic file'.repeat(2000)).toString('base64')}}
+  };
+  const post = (payload,status)=>request(intake+'?withFile=1',payload,status);
+  const bad = values=>post({...requestBody,sampleRequest:{...requestBody.sampleRequest,...values}},422);
+  await bad({mode:'알 수 없음'});
+  await bad({mode:'미등록',requestedModel:'  '});
+  await bad({wanted:['unknown']});
+  await bad({file:{name:'bad.png',encoded:'YWJj'}});
+  await post({...requestBody,note:' '},422);
+  const receipt = await post(requestBody,201);
+  assert.equal((await post(requestBody,200)).id,receipt.id);
+  const byLead = async leadId=>(await snapshot()).fieldVisits.find(v=>v.leadId===leadId);
+  const first = await byLead(receipt.id);
+  const samplesFor = async id=>(await snapshot()).fieldSamples.filter(s=>s.visitId===id);
+  assert.equal(first.owner,'owner');
+  assert.equal(first.samplePlan.address,'');
+  assert.deepEqual(first.samplePlan.wanted,['몸체','뚜껑']);
+  assert.equal(first.monthlyQty,3000);
+  assert.equal((await samplesFor(first.id)).length,0);
+  assert.equal((await snapshot()).attachments.filter(file=>file.recordId===first.id).length,1);
+  const confirm = {action:'confirm-model',id:first.id,version:first.version,note:'통화 후 추천',occurredOn:today,channel:'전화 상담',due,lines};
+  const plan = {action:'plan-samples',id:first.id,version:first.version,delivery:'택배',plannedOn:today,reviewOn:due,address:'검증 전용 주소'};
+  const adminChange = (values,status)=>request(path,values,status,'owner');
+  await request(path,confirm,403);
+  await adminChange({...confirm,action:'samples',...delivery},409);
+  await adminChange(plan,409);
+  await adminChange({...confirm,lines:[]},422);
+  await adminChange({...confirm,note:''},422);
+  await adminChange({...confirm,lines:[{itemId:'미등록',quantity:1}]},422);
+  await adminChange({...confirm,lines:[{...lines[0],quantity:3}]},422);
+  await adminChange({...confirm,lines:[{...lines[0],quantity:2},{...lines[0],bundle:'추가'}]},422);
+  await adminChange(confirm,200);
+  await adminChange(confirm,409);
+  const ready = await byLead(receipt.id);
+  assert.deepEqual(ready.samplePlan.confirmed.map(p=>p.code),[body.code,lid.code]);
+  assert.equal(ready.samplePlan.confirmedBy,'owner');
+  assert.equal((await samplesFor(first.id)).length,0);
+  assert.equal((await snapshot()).packContacts.filter(c=>c.visitId===first.id).length,1);
+  plan.version=ready.version;
+  await adminChange({...plan,address:''},422);
+  await adminChange({...plan,action:'samples',...delivery},409);
+  await db.prepare('UPDATE pack_parts SET available=0 WHERE itemId=?').bind(lid.itemId).run();
+  await adminChange(plan,422);
+  await db.prepare('UPDATE pack_parts SET available=1,fitGroup=? WHERE itemId=?').bind('OTHER',lid.itemId).run();
+  await adminChange(plan,422);
+  await db.prepare('UPDATE pack_parts SET fitGroup=? WHERE itemId=?').bind(lid.fitGroup,lid.itemId).run();
+  await adminChange(plan,200);
+  const planned = await byLead(receipt.id);
+  await adminChange({...plan,version:planned.version},409);
+  const created = await samplesFor(first.id);
+  assert.deepEqual(created.map(s=>s.status),['전달 대기','전달 대기']);
+  assert.ok(created.every(s=>s.address===plan.address && s.bundle==='도시락' && !s.deliveredOn));
+  await adminChange({action:'deliver',id:first.id,version:planned.version,sampleId:created[0].id,deliveredOn:today,reviewOn:due},200);
+  assert.equal((await samplesFor(first.id))[0].status,'평가 대기');
+
+  await request('/api/inquiry-routes',{mapping:{'용기 샘플':'rep'}},200,'owner');
+  const missing = {...requestBody,submissionId:'sample-missing-001',sampleRequest:{mode:'미등록',requestedModel:'고객 요청 180',
+    phone:'000',purpose:'포장 상담',partText:'뚜껑 미정',lines:[lines[0]]}};
+  const pending = await byLead((await request(intake,missing,201)).id);
+  assert.equal(pending.owner,'rep');
+  assert.equal(pending.samplePlan.known[0].code,body.code);
+  assert.equal(pending.samplePlan.model,'고객 요청 180');
+  await request(path,{action:'contact',id:pending.id,version:pending.version,note:'고객이 대체품에 동의',channel:'전화 상담',occurredOn:today,nextAction:'파트 확정',due});
+  const contact = (await snapshot()).packContacts.find(c=>c.visitId===pending.id);
+  const confirmExisting = {action:'confirm-model',id:pending.id,version:pending.version+1,contactId:contact.id,due,lines};
+  await request(path,{...confirmExisting,contactId:ready.samplePlan.contactId},422);
+  await request(path,confirmExisting);
+  const changed = {...confirmExisting,version:pending.version+2,lines:[lines[0]]};
+  await request(path,changed);
+  const updated = await byLead(pending.leadId);
+  assert.equal(updated.samplePlan.confirmed.length,1);
+  assert.equal(updated.samplePlan.model,'고객 요청 180');
+  assert.equal(updated.samplePlan.contactId,contact.id);
+  assert.equal((await snapshot()).packContacts.filter(c=>c.visitId===pending.id).length,1);
+  await request(path,{...plan,id:pending.id,version:updated.version,delivery:'방문 예정',address:''});
+  assert.equal((await samplesFor(pending.id)).length,1);
+  const backup = await request('/api/admin/backup',null,200,'owner');
+  const restored = openLocalSqlite();
+  try {
+    restoreIntoEmptyDatabase(restored,backup);
+    const raw = restored.prepare('SELECT samplePlanJson FROM field_visits WHERE id=?').get(pending.id);
+    assert.deepEqual(JSON.parse(raw.samplePlanJson),(await byLead(pending.leadId)).samplePlan);
+  } finally {restored.close();}
+  console.log('미확정·미등록 샘플 접수, 담당자 권한, 상담 근거, 모델 변경, 발송 전 검증, 평가 연결과 복구 통과');
+}

@@ -24,6 +24,7 @@ const files = [
   ['/attachments.js', 'attachments.js', 'text/javascript; charset=utf-8'],
   ['/quick-rules.js', 'quick-rules.js', 'text/javascript; charset=utf-8'],
   ['/quick-entry.js', 'quick-entry.js', 'text/javascript; charset=utf-8'],
+  ['/sample-intake.js', 'sample-intake.js', 'text/javascript; charset=utf-8'],
   ['/field-sales.js', 'field-sales.js', 'text/javascript; charset=utf-8'],
   ['/form-guard.js', 'form-guard.js', 'text/javascript; charset=utf-8'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],

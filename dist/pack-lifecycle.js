@@ -46,7 +46,7 @@ function packDemandFields(v={}) {
 function packPipeline(owner){
  const leads=byOwner(data.leads,owner).filter(l=>!l.dealId&&!data.fieldVisits.some(v=>v.leadId===l.id));
  const visits=byOwner(data.fieldVisits,owner);
- const groups=[['방문 상담',['방문 상담']],['샘플 전달·평가',['샘플 협의','회신 대기']],['맞춤 개발',['맞춤 개발']],['채택·견적',['채택 후 미발주','견적 협의']],[packAcceptanceStage,[packAcceptanceStage]],['발주·재주문',['초도 발주','재주문']],['보류·종료',['보류','종료']]];
+ const groups=[['방문 상담',['방문 상담']],['샘플 선정·준비',samplePlanStages],['샘플 전달·평가',['샘플 협의','회신 대기']],['맞춤 개발',['맞춤 개발']],['채택·견적',['채택 후 미발주','견적 협의']],[packAcceptanceStage,[packAcceptanceStage]],['발주·재주문',['초도 발주','재주문']],['보류·종료',['보류','종료']]];
  const lanes=groups.map(([title,states])=>{
  const rows=visits.filter(v=>states.includes(packStage(v)));
  return `<details class="panel operation-body"><summary>${title} · ${rows.length}건</summary>${packVisitList(rows)}</details>`;
@@ -72,6 +72,7 @@ function packQuoteStart() {
 
 function packLeadStatus(l) {
  const v=data.fieldVisits.find(v=>v.leadId===l.id);
+ if (v?.disposition==='진행' && pendingSamplePlan(v)) return samplePlanStage(v.samplePlan);
  return l.dealId ? l.status : v ? '상담 '+v.disposition : l.status;
 }
 

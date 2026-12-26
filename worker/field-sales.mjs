@@ -10,7 +10,9 @@ async function fieldSnapshot(db) {
     packDesignEvents: designs.results,
     packReorders: reorders.results.map(({itemsJson,...row}) => ({...row,items:JSON.parse(itemsJson)})),
     packParts: parts.results,
-    fieldVisits: visits.results,
+    fieldVisits: visits.results.map(({samplePlanJson,...visit})=>({
+      ...visit, ...(samplePlanJson ? {samplePlan:JSON.parse(samplePlanJson)} : {})
+    })),
     fieldSamples: samples.results.map(({
       specJson,
       historyJson,
@@ -95,6 +97,7 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
   const address = field(values, 'address', '수령처', 300, delivery === '택배');
   const writes = [];
   const seen = new Set();
+  const webQuantities = new Map();
   for (const line of values.lines) {
     if (!line || typeof line !== 'object') fail(422, '샘플 품목을 확인해 주세요.');
     const spec = await statement(db, packSelect + ' WHERE p.itemId = ? AND i.active = 1', [field(line, 'itemId', '품목', 35, true)]).first();
@@ -103,6 +106,8 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
     const key = JSON.stringify([bundle, spec.itemId]);
     if (seen.has(key)) fail(422, '같은 조합의 중복 파트는 한 줄에 수량을 입력해 주세요.');
     seen.add(key);
+    const quantity = integer(line, 'quantity', '샘플 수량', 1, web ? 2 : 100000);
+    if (web) countWebSamples(webQuantities, spec.itemId, quantity);
     const replacesId = field(line, 'replacesId', '이전 샘플', 35) || null;
     if (replacesId && !(await statement(db, "SELECT id FROM field_samples WHERE id=? AND visitId=? AND status IN ('변경 요청','제공 불가')", [replacesId, visit.id]).first())) fail(422, '이 상담에서 변경을 요청한 샘플을 선택해 주세요.');
     const delivered = delivery === '현장 전달';
@@ -112,7 +117,7 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
       itemId: spec.itemId,
       specJson: JSON.stringify(spec),
       bundle,
-      quantity: integer(line, 'quantity', '샘플 수량', 1, web ? 2 : 100000),
+      quantity,
       delivery,
       address,
       plannedOn,
@@ -125,8 +130,54 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
   }
   return writes;
 }
-async function webSampleWrites(db, lead, request, stamp, eco = null) {
-  if (!eco && (!request || typeof request !== 'object' || !Array.isArray(request.lines) || !request.lines.length || request.lines.length > 40)) fail(422, '샘플 신청 품목을 확인해 주세요.');
+function countWebSamples(quantities,itemId,quantity) {
+  const total = (quantities.get(itemId)||0)+quantity;
+  if (total>2) fail(422,'웹 샘플은 품목당 최대 2개까지 신청할 수 있습니다.');
+  quantities.set(itemId,total);
+}
+
+// Store preferences and any known parts without creating delivery or evaluation records.
+async function webPartSelection(db, lines, confirming) {
+  if (!Array.isArray(lines) || lines.length > 40 || (confirming && !lines.length)) fail(422,'확정할 샘플 파트를 1~40줄 선택해 주세요.');
+  if (!lines.length) return [];
+  const ids = lines.map(line=>{
+    if (!line || typeof line !== 'object') fail(422,'샘플 파트를 확인해 주세요.');
+    return field(line,'itemId','품목',35,true);
+  });
+  const {results} = await statement(db,packSelect+' WHERE p.itemId IN (SELECT value FROM json_each(?)) AND i.active=1 AND p.available=1',[JSON.stringify(ids)]).run();
+  const parts = [], fits = new Map(), quantities = new Map();
+  for (const [index,line] of lines.entries()) {
+    const itemId = ids[index];
+    const spec = results.find(p=>p.itemId===itemId);
+    if (!spec) fail(422,'품목 마스터에서 샘플 제공이 가능한 파트를 선택해 주세요.');
+    const bundle = field(line,'bundle','후보 조합명',80) || spec.model;
+    const quantity = integer(line,'quantity','샘플 수량',1,2);
+    if (parts.some(p=>p.itemId===itemId && p.bundle===bundle)) fail(422,'같은 조합의 중복 파트는 한 줄에 수량을 입력해 주세요.');
+    if (fits.has(bundle) && fits.get(bundle)!==spec.fitGroup) fail(422,'같은 조합에는 호환 그룹이 같은 파트를 선택해 주세요.');
+    fits.set(bundle,spec.fitGroup);
+    countWebSamples(quantities,itemId,quantity);
+    const {model,part,code,name,fitGroup,material,dimensions,color} = spec;
+    parts.push({itemId,bundle,quantity,model,part,code,name,fitGroup,material,dimensions,color});
+  }
+  return parts;
+}
+
+async function webSamplePlan(db, request) {
+  const mode = choice(request,'mode','모델 선정 유형',['추천','미등록','개발']);
+  const wanted = request.wanted ?? [];
+  if (!Array.isArray(wanted) || wanted.some(part=>!partKinds.includes(part))) fail(422,'희망 파트를 확인해 주세요.');
+  return {
+    mode, wanted:[...new Set(wanted)], model:field(request,'requestedModel','요청 모델명',140,mode==='미등록'),
+    partText:field(request,'partText','희망 파트 상세',140),
+    size:field(request,'size','희망 규격',100), color:field(request,'color','희망 색상',50),
+    address:field(request,'address','수령처',300),
+    known:await webPartSelection(db,request.lines ?? [],false)
+  };
+}
+
+async function webSampleWrites(db, lead, request, stamp, eco = null, actor = null) {
+  const plan = !eco && request.mode != null && request.mode!=='지정' ? await webSamplePlan(db,request) : null;
+  if (!eco && !plan && (!Array.isArray(request.lines) || !request.lines.length || request.lines.length > 40)) fail(422, '샘플 신청 품목을 확인해 주세요.');
   const accountKey = keyFor(lead.company);
   const existing = await statement(db, 'SELECT id FROM accounts WHERE nameKey=?', [accountKey]).first();
   const accountId = existing?.id || idFor('A');
@@ -139,12 +190,17 @@ async function webSampleWrites(db, lead, request, stamp, eco = null) {
     ...packDemand(lead),
     channel: eco?.channel==='showroom' ? '샘플실 전화 예약' : '웹 신청',
     contact: lead.name,
-    contactPhone: field(request, 'phone', '연락처', 60),
-    purpose: field(request, 'purpose', '용도', 80) || (eco?.channel==='showroom'?'샘플실 방문 상담':'웹 용기 샘플 신청'),
+    contactPhone: field(request, 'phone', '연락처', 60, Boolean(plan)),
+    purpose: field(request, 'purpose', '용도', 80, Boolean(plan)) || (eco?.channel==='showroom'?'샘플실 방문 상담':'웹 용기 샘플 신청'),
     needs: lead.note,
     nextAction: eco ? (eco.channel==='board'?'신청 품목·재고 확인':'방문 일정 전화 확인') : '요청 샘플 발송 확인',
     due: nextWeekday(stamp.slice(0, 10))
   };
+  if (plan) {
+    visit.samplePlanJson = JSON.stringify(plan);
+    visit.nextAction = plan.mode==='미등록' ? '요청 모델 등록 여부 확인 및 고객 상담'
+      : plan.mode==='개발' ? '맞춤 개발 사양 상담' : plan.known.length ? '고객 상담 후 나머지 파트 선정' : '고객 상담 후 샘플 모델 선정';
+  }
   const writes = [];
   if (!existing) writes.push(insert(db, 'accounts', {
     id: accountId,
@@ -159,6 +215,10 @@ async function webSampleWrites(db, lead, request, stamp, eco = null) {
   }));
   writes.push(statement(db, "UPDATE leads SET accountId=?,phone=COALESCE(NULLIF(phone,''),?),application=COALESCE(NULLIF(application,''),?) WHERE id=?", [accountId, visit.contactPhone, visit.purpose, lead.id]), insert(db, 'field_visits', visit));
   if (eco) return [...writes,ecoReceiptWrite(db,visit,eco,stamp)];
+  if (plan) {
+    if (request.file) writes.push(...attachmentWrites(db,actor,'visit',visit.id,request.file).writes);
+    return writes;
+  }
   const lines = [];
   for (const line of request.lines) {
     if (!line || typeof line !== 'object') fail(422, '신청 품목을 확인해 주세요.');
@@ -167,6 +227,7 @@ async function webSampleWrites(db, lead, request, stamp, eco = null) {
     if (!item) fail(422, '등록된 용기 품목 코드를 확인해 주세요.');
     lines.push({
       itemId: item.id,
+      bundle: line.bundle,
       quantity: line.quantity
     });
   }
@@ -304,6 +365,49 @@ async function firstOrderWrites(db, user, visit, values, accepted=null) {
     accountId: visit.accountId
   }, 'deal', '초도 발주', reference, time())];
 }
+async function samplePlanWrites(db,user,visit,plan,values) {
+  if (!plan || plan.plannedAt) fail(409,'모델 선정 또는 전달 계획이 필요한 신청을 확인해 주세요.');
+  const stamp = time(), writes = [];
+  if (values.action==='confirm-model') {
+    const confirmed = await webPartSelection(db,values.lines,true);
+    const due = calendarDate(values,'due','샘플 준비 기한',true);
+    const nextAction = '확정 샘플 전달 계획 등록';
+    let contactId = field(values,'contactId','상담 기록',35);
+    if (contactId) {
+      const existing = await statement(db,'SELECT id FROM pack_contacts WHERE id=? AND visitId=? AND orderId IS NULL',[contactId,visit.id]).first();
+      if (!existing) fail(422,'해당 신청의 고객 상담 기록을 선택해 주세요.');
+    } else {
+      const note = field(values,'note','상담 결과',1000,true);
+      const channel = choice(values,'channel','상담 경로',['전화 상담','현장 방문','이메일']);
+      const occurredOn = calendarDate(values,'occurredOn','상담일',true);
+      if (occurredOn<visit.visitedOn || occurredOn>stamp.slice(0,10)) fail(422,'접수일부터 오늘까지의 상담일을 입력해 주세요.');
+      contactId = idFor('VC');
+      writes.push(insert(db,'pack_contacts',{id:contactId,visitId:visit.id,actor:user.id,channel,occurredOn,note,orderId:null,nextAction,due,createdAt:stamp}));
+    }
+    if (due<stamp.slice(0,10)) fail(422,'샘플 준비 기한은 오늘 이후로 선택해 주세요.');
+    const updated = {...plan,confirmed,confirmedAt:stamp,confirmedBy:user.id,contactId};
+    writes.push(...await syncQuickVisit(db,user,visit,{nextAction,due}),
+      statement(db,'UPDATE field_visits SET samplePlanJson=?,nextAction=?,due=? WHERE id=?',[JSON.stringify(updated),nextAction,due,visit.id]),
+      logEntry(db,user,{id:visit.accountId},'account',plan.confirmed?'샘플 모델 변경':'샘플 모델 확정',
+        confirmed.map(p=>p.code+' × '+p.quantity+'개').join(' · '),stamp));
+  } else {
+    if (!plan.confirmed) fail(409,'먼저 고객 상담 후 샘플 모델을 확정해 주세요.');
+    // Use only the approved items, and recheck the catalog in case it changed.
+    const lines = await webPartSelection(db,plan.confirmed,true);
+    if (lines.some((line,index)=>Object.keys(line).some(key=>line[key]!==plan.confirmed[index][key]))) {
+      fail(409,'품목 정보가 변경되었습니다. 모델을 다시 확정해 주세요.');
+    }
+    const delivery = choice(values,'delivery','전달 방법',['택배','방문 예정']);
+    const plannedOn = calendarDate(values,'plannedOn','전달 예정일',true);
+    if (plannedOn<stamp.slice(0,10)) fail(422,'전달 예정일은 오늘 이후로 선택해 주세요.');
+    writes.push(...await sampleLines(db,visit,{...values,lines}),
+      ...await syncQuickVisit(db,user,visit,{complete:true}),
+      statement(db,'UPDATE field_visits SET samplePlanJson=?,nextAction=?,due=? WHERE id=?',
+        [JSON.stringify({...plan,plannedAt:stamp}),delivery==='택배'?'샘플 발송 확인':'샘플 방문 전달 확인',plannedOn,visit.id]));
+  }
+  return writes;
+}
+
 async function fieldChange(db, user, values) {
   const visit = await statement(db, 'SELECT * FROM field_visits WHERE id=?', [field(values, 'id', '상담', 35, true)]).first();
   if (!visit) fail(404, '방문 상담을 찾을 수 없습니다.');
@@ -319,8 +423,12 @@ async function fieldChange(db, user, values) {
     return ecoChange(db,user,visit,eco,values);
   }
   if (eco?.status==='접수' && ['samples','quote','order'].includes(values.action)) fail(409,'신청 품목을 먼저 검토해 주세요.');
+  const plan = visit.samplePlanJson && JSON.parse(visit.samplePlanJson);
+  if (plan && !plan.plannedAt && ['samples','quote','order'].includes(values.action)) fail(409,'먼저 모델을 확정하고 확정 샘플 전달 계획을 등록해 주세요.');
   const writes = [visitGuard(db, visit)];
-  if (values.action === 'revise') {
+  if (['confirm-model','plan-samples'].includes(values.action)) {
+    writes.push(...await samplePlanWrites(db,user,visit,plan,values));
+  } else if (values.action === 'revise') {
     const old = await findQuote(db, visit.quoteId);
     const copy=await revisionWrites(db,user,old,visit,field(values,'changeReason','변경 사유',1000)||'조건 재협의',
       field(values,'requestedBy','요청자',100)||old.customerContact);

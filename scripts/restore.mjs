@@ -9,6 +9,7 @@ function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v33', backupTables],
     ['salesinfo-portable-v32',backupTables],
     ['salesinfo-portable-v31', backupTables],
     ['salesinfo-portable-v30', backupTables],
@@ -50,6 +51,7 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version < 34) normalized.field_visits = normalized.field_visits.map(row=>withDefaults(row,{samplePlanJson:''}));
   if (version<33) {
     const defaults={
       deals:{wonAmount:null},

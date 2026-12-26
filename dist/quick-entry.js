@@ -647,7 +647,8 @@ function quickGuideLink(entry,visit) {
   if (entry.guide==='샘플 평가' && entry.sampleId) return action('pack-evaluate','샘플 평가','primary',entry.sampleId);
   if (entry.guide==='샘플 전달') {
     if (ecoFor(visit.id)?.status==='접수') return action('pack-eco-review','신청 품목 검토','primary',visit.id);
-    return action('pack-samples','샘플 전달','primary',visit.id);
+    const plan = pendingSamplePlan(visit);
+    return action('pack-samples',plan ? samplePlanAction(plan) : '샘플 전달','primary',visit.id);
   }
   return '';
 }
