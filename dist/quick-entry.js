@@ -679,7 +679,6 @@ function quickEditor(key, restore=false) {
     };
     const previous={plan:payload.plan||'keep',task,oldDate,oldTitle,stage:row.stage};
     saveQuickForm(form,'/api/quick-entries',payload,result=>{
-      if (result.followupId || payload.contextTaskId) broadcastFollowupChange();
       quickResult(result.id,previous);
     });
   };

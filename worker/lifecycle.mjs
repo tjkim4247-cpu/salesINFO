@@ -61,6 +61,12 @@ const followupRevisionSql = `SELECT (SELECT COALESCE(MAX(rowid), 0) FROM followu
   (SELECT COALESCE(SUM(version), 0) FROM weekly_meeting_actions) || ':' ||
   ((SELECT COALESCE(SUM(version), 0) FROM field_visits) +
    (SELECT COALESCE(SUM(version), 0) FROM quotes) +
+   (SELECT COALESCE(SUM(version), 0) FROM tickets) +
+   (SELECT COALESCE(SUM(version), 0) FROM contracts) +
+   (SELECT COALESCE(SUM(version), 0) FROM deals) +
+   (SELECT COALESCE(SUM(version), 0) FROM leads) +
+   (SELECT COALESCE(MAX(rowid), 0) FROM quote_events) +
+   (SELECT COALESCE(MAX(rowid), 0) FROM activities) +
    (SELECT COALESCE(MAX(rowid), 0) FROM quick_entries) +
    (SELECT COALESCE(SUM(version), 0) FROM followups WHERE visitId IS NOT NULL OR id IN (SELECT followupId FROM quick_entries))) AS revision`;
 const isMeetingAction = id => typeof id === 'string' && /^MW-[0-9A-F]{32}$/.test(id);
@@ -296,6 +302,8 @@ async function handleFollowup(db, user, payload) {
   const stamp = time();
   const status = complete ? '완료' : cancel ? '취소' : '대기';
   if (!meeting) await targetRecord(db, item.targetKind, item.targetId);
+  if (reopen && processPhase(item.processRef)==='request') fail(409,'승인 요청을 마친 견적입니다. 새 업무를 등록해 주세요.');
+  if (complete && await linkedDraftRequest(db,item)) requireProcessResult('request');
   if (reopen && item.originKey && item.targetKind==='lead' && await statement(db,
     "SELECT 1 FROM leads l WHERE l.id=? AND (l.dealId IS NOT NULL OR EXISTS(SELECT 1 FROM field_visits WHERE leadId=l.id))",[item.targetId]).first())
     fail(409,'이미 전환된 리드입니다. 연결된 상담 또는 거래에 업무를 등록해 주세요.');

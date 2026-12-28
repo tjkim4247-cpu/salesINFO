@@ -295,22 +295,29 @@ async function changeQuote(db, user, payload) {
   let guard = '';
   const params = [];
   const appointment=action==='submit' && visit && await pendingProcessTask(db,visit,'quote');
-  if (action === 'submit' && (values.requestTask || appointment)) {
+  // Older quotes store the exact follow-up ID in the event log. A date edit
+  // changes its version, not the relationship. Never match by title.
+  const linked=appointment || (action==='submit' && await statement(db,`SELECT id,version FROM followups
+    WHERE targetKind='deal' AND targetId=? AND visitPlan=0 AND status='대기' AND id=(
+      SELECT note FROM quote_events WHERE quoteId=? AND action='요청 업무 연결' ORDER BY rowid DESC LIMIT 1)`,
+    [deal.id,id]).first());
+  if (action === 'submit' && (values.requestTask || linked)) {
     const [taskId, expected] = values.requestTask ? field(values, 'requestTask', '완료할 업무', 64).split('|')
-      : [appointment.id,appointment.version];
+      : [linked.id,linked.version];
     const task = await workflowRecord(db, 'followup', taskId);
     checkEditor(user, task);
     const eligible=appointment ? appointment.id===task.id && task.visitId===visit.id && task.visitPlan
       : task.targetKind==='deal' && task.targetId===deal.id && !task.visitPlan;
-    if (!eligible || task.status !== '대기' || task.version !== Number(expected))
+    if (!eligible || (linked && linked.id!==taskId) || task.status !== '대기' || task.version !== Number(expected))
       fail(409, '연결할 업무가 변경되었습니다. 견적을 다시 열어 주세요.');
     guard = " AND EXISTS (SELECT 1 FROM followups WHERE id=? AND version=? AND status='대기')";
     params.push(task.id,task.version);
     const where = 'id=? AND version=? AND changes()=1';
     const stamp = time();
+    const processRef=appointment?.processRef || (linked ? 'request|'+id : task.processRef);
     completion.push(
       followupHistoryEntry(db,user,stamp,where,params,{status:'완료',reason:'견적 승인 요청'}),
-      statement(db,`UPDATE followups SET status='완료',completedAt=?,processRef=?,version=version+1 WHERE ${where}`,[stamp,appointment?.processRef||task.processRef,...params]),
+      statement(db,`UPDATE followups SET status='완료',completedAt=?,processRef=?,version=version+1 WHERE ${where}`,[stamp,processRef,...params]),
       logEntry(db,user,deal,'deal','후속 업무',task.title+' · 견적 승인 요청으로 완료',stamp,true)
     );
     // Clear the visit's cached appointment only if it mirrors this completed task.
@@ -332,18 +339,31 @@ async function changeQuote(db, user, payload) {
 async function scanTicketAlerts(db, moment = new Date()) {
   const current = time(moment).slice(0, 16);
   const soon = time(new Date(moment.getTime() + 3600000)).slice(0, 16);
-  const result = await statement(db, `INSERT OR IGNORE INTO ticket_alerts (id, ticketId, owner, due, severity, createdAt)
+  // Promote the same alert at the deadline. Previously read warnings need
+  // attention again, but repeated scans must not undo a later acknowledgement.
+  const [promoted,result] = await db.batch([
+    statement(db,`UPDATE ticket_alerts AS a SET severity='overdue',readAt=NULL,createdAt=?
+      WHERE a.severity='due-soon' AND a.due<=?
+        AND EXISTS(SELECT 1 FROM tickets t WHERE t.id=a.ticketId AND t.owner=a.owner AND t.due=a.due
+          AND t.firstResponseAt IS NULL AND t.status<>'해결')
+        AND NOT EXISTS(SELECT 1 FROM ticket_alerts b WHERE b.ticketId=a.ticketId AND b.owner=a.owner
+          AND b.due=a.due AND b.severity='overdue')`,[time(moment),current]),
+    statement(db, `INSERT OR IGNORE INTO ticket_alerts (id, ticketId, owner, due, severity, createdAt)
     SELECT 'N-' || upper(hex(randomblob(16))), id, owner, due,
       CASE WHEN due <= ? THEN 'overdue' ELSE 'due-soon' END, ?
-    FROM tickets WHERE firstResponseAt IS NULL AND status <> '해결' AND due <= ?`, [current, time(moment), soon]).run();
-  return result.meta.changes;
+    FROM tickets WHERE firstResponseAt IS NULL AND status <> '해결' AND due <= ?`, [current, time(moment), soon])
+  ]);
+  return promoted.meta.changes + result.meta.changes;
 }
 
 async function alertsFor(db, user) {
   const result = await statement(db, `SELECT a.*, t.title, t.firstResponseAt, t.status AS ticketStatus
     FROM ticket_alerts a JOIN tickets t ON t.id = a.ticketId
     WHERE a.owner = ? AND a.owner = t.owner AND a.due = t.due
-    ORDER BY a.createdAt DESC, a.severity DESC LIMIT 100`, [user.id]).run();
+      AND (a.severity='overdue' OR NOT EXISTS (
+        SELECT 1 FROM ticket_alerts b WHERE b.ticketId=a.ticketId AND b.owner=a.owner
+          AND b.due=a.due AND b.severity='overdue'))
+    ORDER BY (t.firstResponseAt IS NOT NULL OR t.status='해결'), a.readAt IS NOT NULL, a.due, a.id`, [user.id]).run();
   return result.results || [];
 }
 

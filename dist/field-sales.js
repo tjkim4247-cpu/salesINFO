@@ -333,6 +333,8 @@ function scheduledSamples(visit,task=visitSchedule(visit,true)) {
 }
 
 function taskProcessRef(task) {
+  const draft=draftForRequest(task);
+  if (draft) return 'request|'+draft.id;
   if (!task?.visitPlan) return '';
   const visit=packVisitById(task.visitId);
   if (!visit) return task.processRef || '';
@@ -342,7 +344,8 @@ function taskProcessRef(task) {
 
 function sampleTaskStep(task) {
   const visit=task.visitPlan && task.status==='대기' && packVisitById(task.visitId);
-  const phaseKey=processPhase(taskProcessRef(task));
+  const ref=taskProcessRef(task),phaseKey=processPhase(ref);
+  if (phaseKey==='request') return {command:'quote',label:'견적 열기',id:ref.split('|')[1]};
   if (!visit || !phaseKey) return null;
   const detail={command:'pack-visit',label:'상담에서 확인',id:visit.id};
   if (!canEdit(visit) || visit.disposition!=='진행') return detail;

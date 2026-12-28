@@ -106,7 +106,7 @@ async function quickTaskWrites(db, user, kind, row, ordered, samples, values, no
     requireVersion(previous,values.taskVersion);
   }
   const linked=previous?.visitPlan && await appointmentContext(db,previous,row);
-  if (completing) requireProcessResult(linked?.ref);
+  if (completing) requireProcessResult(linked?.ref || await linkedDraftRequest(db,previous));
   if(mode==='keep') {
     // Fail the whole batch if the task was reassigned or completed after the lookup.
     const guard=statement(db,`UPDATE followups SET version=CASE
@@ -328,6 +328,14 @@ function appointmentDateWrites(db,visit,targets,due) {
 
 function checkAppointmentOwner(visit,owner) {
   if (owner!==visit.owner) fail(409,'상담 일정은 방문·샘플 영업의 상담 정보 수정에서 담당자를 함께 변경해 주세요.');
+}
+
+async function linkedDraftRequest(db,task) {
+  if (!task || task.targetKind!=='deal' || task.visitPlan) return null;
+  return statement(db,`SELECT q.id FROM quotes q WHERE q.dealId=? AND q.status IN ('초안','반려')
+    AND NOT EXISTS(SELECT 1 FROM quotes n WHERE n.previousId=q.id)
+    AND ?=(SELECT note FROM quote_events WHERE quoteId=q.id AND action='요청 업무 연결' ORDER BY rowid DESC LIMIT 1)`,
+    [task.targetId,task.id]).first();
 }
 
 function requireProcessResult(ref) {

@@ -1536,9 +1536,9 @@ dialog { scroll-padding-block: 85px 72px; }
 }
 
 /* Quote review and role-specific work queues */
-.quote-inbox { padding:16px 18px; margin:14px 0; min-width:0; }
-.quote-inbox h2 { font-size:1.04rem; }
-.quote-inbox .view-top { gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+.quote-inbox, .ticket-inbox { padding:16px 18px; margin:14px 0; min-width:0; }
+.quote-inbox h2, .ticket-inbox h2 { font-size:1.04rem; }
+.quote-inbox .view-top, .ticket-inbox .view-top { gap:10px; flex-wrap:wrap; margin-bottom:10px; }
 .quote-inbox a { font-size:.86rem; color:#234eb3; }
 .quote-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:6px 0 10px; }
 .quote-stats span,.quote-alert { padding:9px 12px; border-radius:7px; background:#eff4ff; font-size:.86rem; overflow-wrap:anywhere; }
@@ -1562,7 +1562,7 @@ dialog { scroll-padding-block: 85px 72px; }
 #record-dialog:has(.quote-review) .dialog-body { padding-bottom:0; }
 #record-dialog:has(.quote-review) { scroll-padding-block:110px 90px; }
 @media(max-width:740px){
-  .quote-inbox { padding:12px; }
+  .quote-inbox, .ticket-inbox { padding:12px; }
   .quote-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .quote-stats span { padding:8px; font-size:.8rem; }
   .quote-actions .button,.quote-send .button { flex:1 1 auto; min-height:42px; }

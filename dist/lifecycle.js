@@ -395,7 +395,7 @@ function taskContacts(id) {
 }
 
 function canReopenTask(item) {
-  if (!item || item.status==='대기') return false;
+  if (!item || item.status==='대기' || processPhase(item.processRef)==='request') return false;
   if (item.visitPlan) {
     const visit=packVisitById(item.visitId);
     return !item.processRef && visit && visit.disposition!=='종료' && !visitSchedule(visit,true);

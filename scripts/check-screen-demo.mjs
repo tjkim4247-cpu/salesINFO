@@ -161,8 +161,24 @@ db.run('PRAGMA foreign_keys = ON');
 }
 db.close();
 db=baseDb;
+// A legacy draft links the task by ID. Rescheduling must keep that link and
+// submitting the draft must retire exactly that task, even without form data.
+const link=initial.quoteEvents.find(e=>e.quoteId===draft.id && e.action==='요청 업무 연결');
+const linked=initial.followups.find(t=>t.id===link.note);
+const due=new Date(Date.parse(linked.due)+86400000).toISOString().slice(0,10);
+const change=(t,action,values={})=>({id:t.id,version:t.version,action,values});
+await request(rep,'/api/followups',change(linked,'reschedule',{due,reason:'일정 조정'}));
+const moved=(await request(rep)).followups.find(t=>t.id===linked.id);
+assert.equal(moved.due,due);
+await request(rep,'/api/followups',change(moved,'complete'),409);
+await request(rep,'/api/quotes',{...transition(draft,'submit'),values:{requestTask:linked.id+'|'+linked.version}},409);
 await request(other, '/api/quotes', transition(draft, 'submit'), 403);
+const separate=await request(rep,'/api/followups',{action:'create',values:{
+  targetKind:'deal',targetId:draft.dealId,owner:rep,title:'별도 확인',due}},201);
 await request(rep, '/api/quotes', transition(draft, 'submit'));
+const finished=(await request(rep)).followups.find(t=>t.id===linked.id);
+assert.equal(finished.status,'완료');
+await request(rep,'/api/followups',change(finished,'reopen'),409);
 const waiting = (await request(manager)).quotes.find(q => q.id === draft.id);
 assert.equal(waiting.status, '승인 대기');
 await request(rep, '/api/quotes', transition(waiting, 'approve'), 403);
@@ -183,7 +199,8 @@ const fromManager = await request(manager);
 assert.equal(fromManager.activities.find(a => a.id === saved.id).owner, rep);
 assert.equal(fromManager.quickEntries.find(e => e.id === saved.id).targetId, visit.id);
 
-const task = initial.followups.find(t => t.owner === rep);
+const task = (await request(rep)).followups.find(t=>t.id===separate.id);
+assert.equal(task.status,'대기');
 const assign = { id: task.id, version: task.version, action: 'reassign', values: { owner: other } };
 await request(rep, '/api/followups', assign, 403);
 await request(manager, '/api/followups', assign);
@@ -195,6 +212,27 @@ await request(other, '/api/followups', finish);
 const history = await request(manager, '/api/followups/history?id=' + task.id);
 assert.deepEqual(history.events.map(e => e.actorId), [other, manager]);
 
+// Simulate a previously read warning reaching its deadline and older databases
+// where both severities were saved. Read acknowledgement is not a response.
+{
+  const due='2020-01-01T10:00';
+  const values={title:'응대 확인',priority:'높음',source:'전화',owner:admin,accountId:initial.accounts[0].id,due};
+  const {id}=await request(admin,'/api/records',{action:'create',kind:'ticket',values},201);
+  const seed=key=>db.run(`INSERT INTO ticket_alerts(id,ticketId,owner,due,severity,createdAt,readAt)
+    VALUES(?,?,?,?,'due-soon',?,?)`,[key,id,admin,due,due,due]);
+  const alerts=async()=> (await request(admin,'/api/alerts')).alerts.filter(a=>a.ticketId===id);
+  seed('N-'+'1'.repeat(32));
+  const current=await alerts();
+  assert.deepEqual(current.map(a=>[a.severity,a.readAt]),[['overdue',null]]);
+  seed('N-'+'2'.repeat(32));
+  await request(admin,'/api/alerts',{id:current[0].id});
+  assert.deepEqual((await alerts()).map(a=>[a.severity,!!a.readAt,!!a.firstResponseAt]),[['overdue',true,false]]);
+  const ticket=(await request(admin)).tickets.find(t=>t.id===id);
+  await request(admin,'/api/records',{kind:'ticket',action:'update',id,version:ticket.version,
+    values:{...values,status:'접수',recordResponse:'yes'}});
+  assert.deepEqual((await alerts()).map(a=>!!a.firstResponseAt),[true]);
+  assert.equal((await request(other,'/api/alerts')).alerts.some(a=>a.ticketId===id),false);
+}
 for (const id of [rep, manager]) await request(id, '/api/admin/state', null, 403);
 await request(admin, '/api/admin/state');
 for (const path of ['/api/admin/staff', '/api/intake-key', '/api/auth/login', '/api/jobs/ticket-alerts']) {

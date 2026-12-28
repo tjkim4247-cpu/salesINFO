@@ -71,9 +71,9 @@ function workdayFollowup(item) {
     visitId:item.visitId, canMove: canMoveCalendarFollowup(item) };
 }
 
-function workdayItems(today) {
-  const tasks = matchingFollowups('', '대기', today);
+function leadSchedules() {
   const intakeByLead = new Map(data.followups.filter(item => item.originKey && item.targetKind === 'lead').map(item => [item.targetId, item]));
+  const firstCalls = new Map(data.followups.filter(t=>leadFirstContact(t,t.targetId)).map(t=>[t.targetId,t]));
   const quickLeads = new Set();
   for (const link of data.quickEntries || []) {
     if (link.targetKind !== 'lead' || link.independent || !link.followupId || quickLeads.has(link.targetId)) continue;
@@ -84,13 +84,26 @@ function workdayItems(today) {
   // A pending first contact takes precedence over older, completed calls even
   // if the prior appointment had a later due date.
   for (const task of data.followups) {
-    if (task.status==='대기' && task.originKey && task.targetKind==='lead') intakeByLead.set(task.targetId,task);
+    if (task.status==='대기' && leadFirstContact(task,task.targetId)) {
+      intakeByLead.set(task.targetId,task);
+      firstCalls.set(task.targetId,task);
+    }
   }
-  const activeLeads = data.leads.filter(item => {
-    if (data.fieldVisits.some(v => v.leadId === item.id) || item.dealId || item.status === '전환 완료') return false;
+  const visited=new Set(data.fieldVisits.map(v=>v.leadId));
+  const unconverted=data.leads.filter(l=>!visited.has(l.id) && !l.dealId && l.status!=='전환 완료');
+  // A new promise made after a first call is a separate next step.
+  const firstContacts=unconverted.filter(l=>l.status==='신규' &&
+    (firstCalls.get(l.id) || intakeByLead.get(l.id))?.status!=='완료');
+  const activeLeads = unconverted.filter(item => {
     const intake = intakeByLead.get(item.id);
     return !intake || (intake.status !== '대기' && item.followUp && item.followUp !== intake.due);
   });
+  return { firstContacts, activeLeads };
+}
+
+function workdayItems(today) {
+  const tasks = matchingFollowups('', '대기', today);
+  const {activeLeads} = leadSchedules();
   const dealOwners = new Map(data.deals.map(item => [item.id, item.owner]));
   return [
     ...tasks.map(t=>t.kind ? t : workdayFollowup(t)),
@@ -112,41 +125,41 @@ function calendarRecordLink(item, className) {
   return `<button type="button" class="${className}" data-action="${item.kind}" data-id="${id}" title="${title}" ${drag}>${title}</button>`;
 }
 
-function workdayStatus(item) {
-  if (workdayCompleted) return '완료';
+function workdayStatus(item, completed = workdayCompleted) {
+  if (completed) return '완료';
   if (item.kind === 'quote') return item.state || '승인 대기';
   return item.period === 'review' ? '일정 미정' : workdayPeriods[item.period];
 }
 
-function workdayRow(item, calendarActions) {
-  const status = badge(workdayStatus(item));
-  const ownerLabel = item.kind === 'quote' ? '거래 담당' : '담당';
+function workdayRow(item, calendarActions, completed) {
+  const status = badge(workdayStatus(item, completed));
+  const ownerLabel = item.kind === 'quote' && !item.state ? '거래 담당' : '담당';
   const movable = calendarActions && item.canMove;
   const record = movable ? calendarRecordLink(item, 'row-link') : recordLink(item.kind, item.id, item.title);
-  const task=item.kind==='followup' && !workdayCompleted && workById(item.id);
+  const task=item.kind==='followup' && !completed && workById(item.id);
   const actions=task && canEdit(task) ? `<div class="workday-actions">
     ${quickFollowupLink(task,true)}
     ${sampleTaskAction(task) || workflowForm('followup','complete',task,'','완료','button')}
     ${item.canMove?`<button type="button" class="button" data-workday-edit-due="${escapeHtml(item.id)}">기한 변경</button>`:''}
   </div>`:'';
   const reassign = item.canMove && hasTeamEdit() ? `<button type="button" class="workday-row-action" data-workday-edit-owner="${escapeHtml(item.id)}">담당자 변경</button>` : '';
-  const timing = workdayCompleted ? `<span>${item.completedAt ? `완료 ${escapeHtml(fullDate(item.completedAt))}` : '완료일 미기록'}</span>
+  const timing = completed ? `<span>${item.completedAt ? `완료 ${escapeHtml(fullDate(item.completedAt))}` : '완료일 미기록'}</span>
     <span class="row-sub">기한 ${escapeHtml(fullDate(item.due))}</span>` : titleDate(item.due);
-  const state = workdayCompleted ? `<div class="workday-completed-actions">${status}
+  const state = completed ? `<div class="workday-completed-actions">${status}
     ${item.kind==='followup' && canEdit(item) && canReopenTask(workById(item.id)) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
     : status;
   return `<li class="workday-row">
     <div class="workday-record">${record}${item.stage ? badge(item.stage) : ''}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
       ${actions || (item.kind==='followup' ? followupHistory(item) : '')}</div>
-    <span class="workday-type">${item.state ? '견적 후속' : workdayTypes[item.kind]}</span>
+    <span class="workday-type">${item.kind==='quote' && item.state ? '견적 후속' : workdayTypes[item.kind]}</span>
     <span class="workday-owner">${ownerLabel} ${escapeHtml(ownerName(item.owner))}${reassign}</span>
-    <span class="workday-date${workdayCompleted ? ' workday-completed-date' : ''}">${timing}</span>
+    <span class="workday-date${completed ? ' workday-completed-date' : ''}">${timing}</span>
     ${state}
   </li>`;
 }
 
-function workdayRows(items, empty, calendarActions = false) {
-  return items.length ? `<ul class="workday-list">${items.map(item => workdayRow(item, calendarActions)).join('')}</ul>` : `<p class="empty">${empty}</p>`;
+function workdayRows(items, empty, calendarActions = false, completed = workdayCompleted) {
+  return items.length ? `<ul class="workday-list">${items.map(item => workdayRow(item, calendarActions, completed)).join('')}</ul>` : `<p class="empty">${empty}</p>`;
 }
 
 function compareWorkdayDates(a, b) {
@@ -292,8 +305,21 @@ function workdayContent() {
   return workdayView === 'calendar' ? workdayCalendar(items, today) : workdayList(items);
 }
 
+document.addEventListener('click',event=>{
+  const link=event.target.closest('[data-overview-workday],[data-my-workday]');
+  if (!link) return;
+  // A named owner scopes approvals by deal. "My work" also carries reviews
+  // assigned to me on other people's deals.
+  workdayOwner=link.hasAttribute('data-my-workday') || (!hasTeamEdit() && filters.overview===data.user.id)
+    ? 'mine' : filters.overview;
+  workdayCompleted=false;
+  workdayPeriod=workdayType='';
+  workdayView='list';
+},true);
+
 function workdayPage() {
-  const scope = [{ value: 'mine', label: '내 업무' }, { value: '', label: '팀 전체' }, ...owners().filter(item => item.value !== data.user.id)];
+  const scope = [{ value: 'mine', label: '내 업무' }, { value: '', label: '팀 전체' },
+    ...owners().filter(item => hasTeamEdit() || item.value !== data.user.id)];
   const types = Object.entries(workdayTypes).map(([value, label]) => ({ value, label }));
   const controls = `<div class="workday-view-options" role="group" aria-label="오늘 할 일 보기 방식">
     <button type="button" class="button" data-workday-view="list"${activeClass(workdayView === 'list')}>목록</button>
@@ -304,7 +330,7 @@ function workdayPage() {
     </div>${select('workdayOwner', scope, workdayOwner, 'data-workday-filter aria-label="업무 범위"')}
     ${workdayCompleted ? '' : select('workdayType', types, workdayType, 'data-workday-filter aria-label="업무 유형"', '모든 유형')}`;
   return heading('오늘 할 일', '기한이 지난 업무와 오늘 할 연락부터 확인하고 상담·완료·기한 변경을 바로 처리하세요.', '', `${shortDate(day())} · 한국 시간`) +
-    `<div class="view-controls" role="group" aria-label="업무 목록 보기 및 필터">${controls}</div>${hasTeamEdit()?approvalPanel(true):''}<div data-live-followups>${workdayContent()}</div>`;
+    `<div class="view-controls" role="group" aria-label="업무 목록 보기 및 필터">${controls}</div>${hasTeamEdit()?approvalPanel({summaryOnly:true,owner:workdayOwner==='mine'?'':workdayOwner}):''}<div data-live-followups>${workdayContent()}</div>`;
 }
 
 function broadcastFollowupChange() {
@@ -316,7 +342,8 @@ async function syncFollowupViews(fromAnotherTab = false) {
   if (typeof currentRoute !== 'function') return;
   const route = currentRoute();
   const content = main.querySelector('[data-live-followups]');
-  if (!content || content.querySelector('.sales-followup-editor[open]') || workspaceState !== 'ready' ||
+  const summary = route === 'overview' || route === 'alerts';
+  if ((!content && !summary && !fromAnotherTab) || content?.querySelector('.sales-followup-editor[open]') || workspaceState !== 'ready' ||
       (!fromAnotherTab && document.hidden) || workspaceLoads || workdayDrag || workdayMovePending) return;
   if (followupSyncPending) {
     followupSyncQueued ||= fromAnotherTab;
@@ -328,9 +355,12 @@ async function syncFollowupViews(fromAnotherTab = false) {
   try {
     const result = await api(`/api/followups/sync?revision=${encodeURIComponent(snapshot.followupRevision || '')}`);
     if (snapshot !== data || workspaceLoads || currentRoute() !== route) return;
-    const quickChanged = result.revision.split(':')[3] !== snapshot.followupRevision?.split(':')[3];
-    if (quickChanged || result.viewer.id !== snapshot.user.id || result.viewer.role !== snapshot.user.role) {
-      await refreshWorkspace();
+    const relatedChanged = result.revision.split(':')[3] !== snapshot.followupRevision?.split(':')[3];
+    if (relatedChanged || snapshot.date.slice(0,10)!==day() ||
+        result.viewer.id !== snapshot.user.id || result.viewer.role !== snapshot.user.role ||
+        (result.followups && (summary || !content))) {
+      quoteSyncNeeded = true;
+      syncQuoteChanges();
       return;
     }
     const currentContent = main.querySelector('[data-live-followups]');
@@ -347,6 +377,7 @@ async function syncFollowupViews(fromAnotherTab = false) {
       return incoming?.version > item.version && incoming.accountId === item.accountId && incoming.dealId === item.dealId ? incoming : item;
     });
     data = { ...snapshot, leads, followups: result.followups, followupRevision: result.revision };
+    updateAlertBadge();
     if (route === 'sales-flow') {
       if (!refreshSalesFollowupSummary(currentContent)) return;
     } else if (route === 'workday') {

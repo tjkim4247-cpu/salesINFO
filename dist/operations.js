@@ -577,28 +577,59 @@ function reviewQuote(id, step) {
   openDialog(label, quote.title, operationForm('quote-transition', quoteHeading(quote)+revisionComparison(quote)+text, label, `data-id="${id}" data-version="${quote.version}" data-step="${step}"`));
 }
 
-function activeAlert(item) { return !item.readAt && !item.firstResponseAt && item.ticketStatus !== '해결'; }
+function awaitingResponse(item) { return !item.firstResponseAt && item.ticketStatus !== '해결'; }
+function activeAlert(item) { return !item.readAt && awaitingResponse(item); }
+
+function alertSummary() {
+  const today=day();
+  // Approval requests have no deadline. Tickets have their own warning window
+  // and acknowledgement, so neither belongs in the personal due list.
+  const due=workdayItems(today).filter(t=>t.owner===data.user.id && t.kind!=='ticket' &&
+    t.due && t.due.slice(0,10)<=today).sort(compareWorkdayDates);
+  const reviews=reviewQueue().length;
+  const unread=data.alerts.filter(activeAlert).length;
+  return {today,due,reviews,unread,count:due.length+reviews+unread};
+}
 
 function updateAlertBadge() {
   const indicator = document.querySelector('#alert-count');
-  const tasks=workspaceState==='ready'?reviewQueue().length+personalQuoteAlerts().length:0;
+  const summary=workspaceState==='ready' ? alertSummary() : null;
+  const tasks=summary ? summary.reviews+personalQuoteAlerts().length : 0;
   const menu=document.querySelector('.sidebar a[href="#quotes"]');
   if(menu){
     menu.querySelector('.quote-count')?.remove();
     if(tasks) menu.insertAdjacentHTML('beforeend','<span class="quote-count">'+tasks+'</span>');
   }
-  const count = data.alerts.filter(activeAlert).length+tasks;
+  const count = summary?.count || 0;
   indicator.textContent = count > 99 ? '99+' : String(count);
-  indicator.hidden = count === 0 || workspaceState !== 'ready';
+  indicator.hidden = count === 0;
   indicator.closest('a').setAttribute('aria-label', count ? `업무 알림 ${count}건` : '업무 알림');
 }
 
+function ticketAlertTable(alerts) {
+  return table(['지원 티켓', '유형', '기한', '확인'],alerts.map(alert=>[
+    recordLink('ticket',alert.ticketId,alert.title),badge(alert.severity==='overdue'?'응답 지연':'기한 임박'),titleDate(alert.due),
+    activeAlert(alert) ? action('read-alert','읽음 처리','text',alert.id)
+      : badge(awaitingResponse(alert)?'확인함 · 응대 대기':alert.firstResponseAt?'응대 완료':'해결'),
+  ]),'응대 대기 중인 티켓 알림이 없습니다.');
+}
+
 function alertsPage() {
-  const alerts = data.alerts;
-  return heading('업무 알림', '견적 검토와 후속 업무, 지원 티켓 응답 기한을 확인하세요.') + approvalPanel() + `<section class="panel"><div class="view-top"><span class="muted">미확인 · 응대 필요 ${alerts.filter(activeAlert).length}건</span>${data.alertsLastJob ? `<span class="muted">마지막 서버 점검 ${titleDate(data.alertsLastJob)}</span>` : ''}</div>${table(['지원 티켓', '유형', '기한', '확인'], alerts.map(alert => [
-    recordLink('ticket', alert.ticketId, alert.title), badge(alert.severity === 'overdue' ? '응답 지연' : '기한 임박'), titleDate(alert.due),
-    activeAlert(alert) ? action('read-alert', '읽음 처리', 'text', alert.id) : badge(alert.firstResponseAt ? '응대 완료' : '확인함'),
-  ]), '받은 응답 기한 알림이 없습니다.')}</section>`;
+  const {today,due,reviews,unread,count}=alertSummary();
+  const open=data.alerts.filter(awaitingResponse);
+  const closed=data.alerts.filter(a=>!awaitingResponse(a));
+  const items=due.map(t=>({...t,period:t.due<today?'overdue':'today'}));
+  return heading('업무 알림',`처리할 알림 ${count}건 · 오늘까지 내 업무 ${due.length}건 · 검토할 견적 ${reviews}건 · 미확인 티켓 ${unread}건`) +
+    `<section class="panel workday-panel"><div class="view-top"><h2>오늘까지 내 업무 ${due.length}건</h2><a href="#workday" data-my-workday>오늘 할 일</a></div>
+      ${workdayRows(items,'오늘까지 처리할 내 업무가 없습니다.',false,false)}</section>` +
+    approvalPanel({reviewsOnly:true}) +
+    `<section class="panel ticket-inbox"><div class="view-top"><h2>티켓 응대 대기 ${open.length}건</h2>
+      <span class="muted">미확인 ${unread}건 · 읽음 ${open.length-unread}건</span></div>
+      <p class="panel-caption">읽음 처리한 티켓도 첫 응대나 해결 전까지 대기 목록에 남습니다.</p>
+      ${ticketAlertTable(open)}
+      ${closed.length?`<details><summary>처리한 티켓 ${closed.length}건</summary>${ticketAlertTable(closed)}</details>`:''}
+      ${data.alertsLastJob ? `<span class="muted">마지막 서버 점검 ${titleDate(data.alertsLastJob)}</span>` : ''}
+    </section>`;
 }
 
 async function handleOperationClick(command, id, control) {
@@ -782,10 +813,12 @@ document.addEventListener('submit', async event => {
 setInterval(async () => {
   if (workspaceState !== 'ready' || document.hidden || dialog.open) return;
   try {
+    const snapshot=data;
     const { alerts } = await api('/api/alerts');
+    if (data!==snapshot || workspaceLoads || workspaceState!=='ready' || dialog.open) return;
     const changed = JSON.stringify(alerts) !== JSON.stringify(data.alerts);
     data.alerts = alerts;
-    if (changed && currentRoute() === 'alerts' && !main.contains(document.activeElement)) render();
+    if (changed && currentRoute()==='alerts' && !document.querySelector('[data-pending]')) render();
     else updateAlertBadge();
   } catch { /* The manual refresh control remains available if a poll fails. */ }
 }, 60000);

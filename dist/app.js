@@ -107,7 +107,7 @@ async function api(path, payload) {
     error.status = response.status;
     throw error;
   }
-  if (payload && /^\/api\/(quotes|field-sales|records)(\/|\?|$)/.test(path)) followupChannel?.postMessage('quotes-changed');
+  if (payload && /^\/api\/(quotes|field-sales|records|alerts|contracts|quick-entries)(\/|\?|$)/.test(path)) followupChannel?.postMessage('quotes-changed');
   if (path === '/api/followups' && payload) broadcastFollowupChange();
   return body;
 }
@@ -453,7 +453,7 @@ function overview() {
   const owner = filters.overview;
   const all = byOwner(data.deals, owner);
   const deals = openDeals(all);
-  const leads = byOwner(data.leads, owner).filter(lead => lead.status === '신규');
+  const leads = byOwner(leadSchedules().firstContacts, owner);
   const tickets = unresolved(byOwner(data.tickets, owner));
   const urgentCount = tickets.filter(ticket => ticket.priority === '긴급').length;
   const firstResponse = tickets.filter(responseDue).sort((a, b) => a.due.localeCompare(b.due));
@@ -482,7 +482,7 @@ function overview() {
             ${select('overview', owners(), owner, 'data-filter aria-label="담당자 범위"', '전체 담당자')}
             <input class="select month-input" type="month" name="reportingMonth" value="${escapeHtml(month)}" data-month aria-label="수주액 집계 월">
           </div>
-          <div class="overview-actions"><a class="button" href="#workday">오늘 할 일</a>${action('new-lead', '+ 리드 등록', 'primary')}${crmRole()}</div>
+          <div class="overview-actions"><a class="button" href="#workday" data-overview-workday>오늘 할 일</a>${action('new-lead', '+ 리드 등록', 'primary')}${crmRole()}</div>
         </div>
       </header>
       <dl class="overview-metrics" aria-label="영업 및 지원 요약">
@@ -493,7 +493,7 @@ function overview() {
       </dl>
     </section>
     ${gettingStarted}
-    ${approvalPanel()}
+    ${approvalPanel({owner})}
     <div class="dashboard-grid">
       <section class="panel">
         ${panelHead('단계별 파이프라인', '진행 중 거래 · 예상 계약 금액', '<a class="button text" href="#pipeline">보드 보기</a>')}
@@ -1400,6 +1400,7 @@ window.addEventListener('hashchange', () => {
   const navigate = () => {
     if (location.hash !== requestedHash) history.replaceState(history.state, '', location.pathname + location.search + requestedHash);
     renderedHash = requestedHash;
+    if (requestedHash.startsWith('#followups?')) followupQuery = '';
     if (dialog.open) dialog.close();
     render();
     window.scrollTo(0, 0);

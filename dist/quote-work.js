@@ -19,17 +19,23 @@ function linkedRequest(q) {
   const appointment=quoteAppointment(q);
   if (appointment) return appointment;
   const link=quoteLog(q,'요청 업무 연결')[0];
-  return link && requestTasks(q).find(t=>t.id===link.note && t.version===1);
+  return link && data.followups.find(t=>t.id===link.note && !t.visitPlan && t.status==='대기' &&
+    t.targetKind==='deal' && t.targetId===q.dealId);
+}
+function draftForRequest(task) {
+  if (!task || task.targetKind!=='deal' || task.status!=='대기' || task.visitPlan) return null;
+  return data.quotes.find(q=>q.dealId===task.targetId && ['초안','반려'].includes(q.status)
+    && currentQuote(q) && linkedRequest(q)?.id===task.id);
 }
 function requestTaskControl(q) {
+  const selected=linkedRequest(q);
+  if (selected) return input('requestTask',selected.id+'|'+selected.version,'type="hidden"')+
+    '<p class="panel-caption">승인 요청 시 연결 업무 ‘'+escapeHtml(selected.title)+'’도 완료됩니다.</p>';
   const tasks=requestTasks(q);
   if (!tasks.length) return '';
-  const selected=linkedRequest(q);
-  if (selected?.visitPlan) return input('requestTask',selected.id+'|'+selected.version,'type="hidden"')+
-    '<p class="panel-caption">승인 요청 시 상담 업무 ‘'+escapeHtml(selected.title)+'’도 완료됩니다.</p>';
   return field('승인 요청과 함께 완료할 업무', select('requestTask', tasks.map(t=>({
     value:t.id+'|'+t.version,label:t.title+' · '+ownerName(t.owner)+' · '+shortDate(t.due)
-  })),selected ? selected.id+'|'+selected.version : '', '', '없음 · 기존 업무 유지'),true);
+  })),'', '', '없음 · 기존 업무 유지'),true);
 }
 function currentQuote(q) {
   return !data.quotes.some(item=>item.previousId===q.id);
@@ -84,7 +90,7 @@ function quoteWork(q) {
     state:approved?step.state:'수정 필요',context:[q.customerName,q.title,!approved && rejected?.note].filter(Boolean).join(' · ')};
 }
 function quoteFollowups() {
-  const tasks=data.quotes.filter(q=>!(['초안','반려'].includes(q.status) && quoteAppointment(q))).map(quoteWork).filter(Boolean);
+  const tasks=data.quotes.filter(q=>!(['초안','반려'].includes(q.status) && linkedRequest(q))).map(quoteWork).filter(Boolean);
   for(const order of packAllPurchases()) {
     if(data.packContacts.some(c=>c.orderId===order.id)) continue;
     const v=packVisitById(order.visitId);
@@ -119,22 +125,25 @@ function reviewQueue() {
 function personalQuoteAlerts() {
   return quoteFollowups().filter(t=>t.owner===data.user.id);
 }
-function approvalPanel(summaryOnly=false) {
-  const pending=reviewQueue();
-  const mine=personalQuoteAlerts();
-  if (!hasTeamEdit() && !mine.length) return '';
+function approvalPanel({summaryOnly=false,owner='',reviewsOnly=false}={}) {
+  const pending=reviewQueue().filter(q=>!owner || q.dealOwner===owner);
+  const followups=summaryOnly || reviewsOnly ? [] : byOwner(quoteFollowups(),owner);
+  if (!hasTeamEdit() && !followups.length) return '';
+  const followupTitle='견적·납품 후속 '+followups.length+'건 · 예정 포함';
   const stats=pending.map(approvalInfo);
-  const processed=data.quoteEvents.filter(e=>e.actor===data.user.id && ['승인','반려'].includes(e.action) && e.date.startsWith(day())).length;
+  const scopedQuotes=new Set(data.quotes.filter(q=>!owner || q.dealOwner===owner).map(q=>q.id));
+  const processed=data.quoteEvents.filter(e=>scopedQuotes.has(e.quoteId) && e.actor===data.user.id && ['승인','반려'].includes(e.action) && e.date.startsWith(day())).length;
   const rows=pending.map(q=>{
     const info=approvalInfo(q);
     return [badge(q.previousId?'고객 요청 변경 견적':info.retry?'재요청':'신규'),recordLink('quote',q.id,q.customerName)+'<small class="row-sub">'+escapeHtml(q.title)+'</small>',
       escapeHtml(info.actor),krw(q.total),shortDate(info.at),badge(info.wait+' 대기'),escapeHtml(info.reviewer),action('quote','검토','',q.id)];
   });
   const retries=stats.filter(s=>s.retry).length;
-  return `<section class="panel quote-inbox"><div class="view-top"><h2>${hasTeamEdit()?'검토할 견적 '+rows.length+'건':'내 견적 후속 업무 '+mine.length+'건'}</h2><a href="#quotes">견적·승인 열기</a></div>
-    ${hasTeamEdit()?`<div class="quote-stats"><span>신규 <b>${rows.length-retries}</b></span><span>재요청 <b>${retries}</b></span><span>24시간 이상 <b>${stats.filter(s=>s.late).length}</b></span><span>오늘 처리 <b>${processed}</b></span></div>`:''}
+  return `<section class="panel quote-inbox"><div class="view-top"><h2>${hasTeamEdit()?'검토할 견적 '+rows.length+'건':followupTitle}</h2><a href="#quotes">견적·승인 열기</a></div>
+    ${hasTeamEdit()?`<div class="quote-stats"><span>신규 <b>${rows.length-retries}</b></span><span>재요청 <b>${retries}</b></span><span>24시간 이상 <b>${stats.filter(s=>s.late).length}</b></span><span>오늘 내가 처리 <b>${processed}</b></span></div>`:''}
     ${rows.length && !summaryOnly ? table(['구분','고객사','요청자','금액','요청일','대기 시간','검토 담당','처리'],rows,'',['금액']):''}
-    ${!summaryOnly ? mine.map(t=>`<div class="quote-alert">${badge(t.state)} ${recordLink(t.kind,t.id,t.title)} ${escapeHtml(t.context)}</div>`).join(''):''}
+    ${followups.length && hasTeamEdit()?'<h2>'+followupTitle+'</h2>':''}
+    ${followups.map(t=>`<div class="quote-alert">${badge(t.state)} ${recordLink(t.kind,t.id,t.title)} ${escapeHtml(t.context)} · ${escapeHtml(ownerName(t.owner))} · ${titleDate(t.due)}</div>`).join('')}
   </section>`;
 }
 
@@ -142,10 +151,19 @@ function approvalPanel(summaryOnly=false) {
 let quoteSyncNeeded=false;
 function syncQuoteChanges() {
   if (!quoteSyncNeeded || typeof currentRoute!=='function' || workspaceState!=='ready') return;
+  const filter=main.querySelector(':is([data-filter],[data-month],[data-review-days],[data-workday-filter],[data-lifecycle-list-filter],[data-followup-search]):focus');
   if (workspaceLoads || dialog.open || changedForms(document).length || document.querySelector('[data-pending]') ||
-      main.querySelector('dialog[open],input:focus,textarea:focus,select:focus')) return;
+      main.querySelector('dialog[open],.sales-followup-editor[open]') ||
+      (!filter && main.querySelector('input:focus,textarea:focus,select:focus'))) return;
   quoteSyncNeeded=false;
-  void refreshWorkspace().then(ok=>{if (!ok) quoteSyncNeeded=true;});
+  const route=currentRoute();
+  void refreshWorkspace().then(ok=>{
+    if (!ok) quoteSyncNeeded=true;
+    if (!filter || currentRoute()!==route || document.activeElement!==document.body) return;
+    const next=main.querySelector(filter.name?'[name="'+CSS.escape(filter.name)+'"]':'[data-followup-search]');
+    next?.focus({preventScroll:true});
+    if (next?.type==='search') next.setSelectionRange(filter.selectionStart,filter.selectionEnd);
+  });
 }
 document.addEventListener('close',()=>setTimeout(syncQuoteChanges,100),true);
 setInterval(syncQuoteChanges,2500);
