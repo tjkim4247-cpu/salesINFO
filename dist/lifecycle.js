@@ -314,8 +314,8 @@ function followupsPage() {
     `<section class="panel"><div class="followup-search"><input type="search" aria-label="후속 업무 검색" data-followup-search placeholder="업무명·고객사·거래명·담당자" value="${escapeHtml(followupQuery)}"></div><div data-live-followups>${followupsContent()}</div></section>`;
 }
 
-function recordFollowups(kind, item) {
-  const visit = kind==='visit' ? item : kind==='lead' && data.fieldVisits.find(v=>v.leadId===item.id);
+function recordFollowups(kind, item, leadVisit = null) {
+  const visit = kind==='visit' ? item : leadVisit;
   const list = visit ? visitFollowups(visit) : data.followups.filter(task => task.targetKind === kind && task.targetId === item.id);
   if (!list.length && !canEdit(item)) return '';
   const pending = list.filter(t=>t.status==='대기').sort((a,b)=>a.due.localeCompare(b.due));
@@ -323,7 +323,7 @@ function recordFollowups(kind, item) {
   const rows = tasks => tasks.map(task=>`<div class="record-task">${badge(taskLabel(task))}
     ${recordLink('followup',task.id,task.title)}<small>${task.visitPlan?'상담 일정 · ':''}${escapeHtml(ownerName(task.owner))}</small><time>${titleDate(task.due)}</time></div>`).join('');
   return `<section class="record-work"><div class="record-head"><h3 class="subhead">후속 업무 · 대기 ${pending.length}건</h3>
-    ${canEdit(item)?action('new-followup',kind==='deal'?'＋ 업무 추가':'＋ 후속 업무 추가','text',kind+'|'+item.id):''}</div>
+    ${canEdit(item)?action('new-followup',['deal','lead','account'].includes(kind)?'＋ 업무 추가':'＋ 후속 업무 추가','text',kind+'|'+item.id):''}</div>
     ${rows(pending.slice(0,3))}
     ${pending.length>3?`<details class="record-fold" data-fold="pending"><summary>다른 대기 업무 ${pending.length-3}건</summary>${rows(pending.slice(3))}</details>`:''}
     ${done.length?`<details class="record-fold" data-fold="done"><summary>완료한 업무 ${done.length}건</summary>${rows(done)}</details>`:''}

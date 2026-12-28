@@ -115,9 +115,14 @@ function quickLink(kind, row, { showTasks = true, taskId = '', compact = false, 
   return `<div class="quick-shortcut">${action('quick-open',label ?? (kind==='deal'?'＋ 이 거래에 기록':'＋ 빠른 입력'),'primary',kind+'|'+row.id+(taskId?'|'+taskId:''))}${links}</div>`;
 }
 
-function quickLinkForLead(lead, visit) {
-  if (visit) return quickLink('visit',visit,{showTasks:false});
-  return lead.dealId ? quickLink('deal',getRecord('deal',lead.dealId)) : quickLink('lead',lead);
+function leadActivityHeader(lead, visit) {
+  const deal = !visit && lead.dealId ? getRecord('deal',lead.dealId) : null;
+  const target = visit ? '연결 상담 · ' + visit.purpose : deal ? '연결 거래 · ' + deal.name : '';
+  const link = visit ? quickLink('visit',visit,{showTasks:false,label:'＋ 용기 상담에 활동 기록'})
+    : lead.dealId ? quickLink('deal',deal,{label:'＋ 거래에 활동 기록'})
+    : quickLink('lead',lead,{label:'＋ 영업 활동 기록'});
+  return `<div class="record-head">${badge(packLeadStatus(lead))}
+    ${target ? `<span>${escapeHtml(target)}</span>` : ''}${link}</div>`;
 }
 
 function quickFollowupLink(task,compact=false) {

@@ -1249,6 +1249,7 @@ dialog { scroll-padding-block: 85px 72px; }
 .record-head, .record-links {display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:.88rem;}
 .record-head .quick-shortcut, .record-head > .button {margin:0 0 0 auto;}
 .record-head .subhead {margin:0;}
+.record-head + .pack-flow-head {margin-top:12px;}
 .record-activity {margin:14px 0; border-block:1px solid var(--line);}
 .record-work {padding:8px 0;}
 .record-task {display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:9px; padding:9px 0; border-top:1px solid var(--line-light);}
