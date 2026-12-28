@@ -108,27 +108,27 @@ function ordinaryDeal(row) {
   return row && !data.fieldVisits.some(v=>v.dealId===row.id) && !data.packReorders.some(o=>o.dealId===row.id);
 }
 
-function quickLink(kind, row, showTasks = true, taskId = '', compact = false) {
+function quickLink(kind, row, { showTasks = true, taskId = '', compact = false, label } = {}) {
   if (!row || !canEdit(row) || kind === 'visit' && row.disposition !== '진행') return '';
   if (compact) return action('quick-open','상담','',kind+'|'+row.id+'|'+taskId);
   const links = showTasks && kind === 'visit' ? quickVisitTasks(row.id) : '';
-  return `<div class="quick-shortcut">${action('quick-open',kind==='deal'?'＋ 이 거래에 기록':'＋ 빠른 입력','primary',kind+'|'+row.id+(taskId?'|'+taskId:''))}${links}</div>`;
+  return `<div class="quick-shortcut">${action('quick-open',label ?? (kind==='deal'?'＋ 이 거래에 기록':'＋ 빠른 입력'),'primary',kind+'|'+row.id+(taskId?'|'+taskId:''))}${links}</div>`;
 }
 
 function quickLinkForLead(lead, visit) {
-  if (visit) return quickLink('visit',visit,false);
+  if (visit) return quickLink('visit',visit,{showTasks:false});
   return lead.dealId ? quickLink('deal',getRecord('deal',lead.dealId)) : quickLink('lead',lead);
 }
 
 function quickFollowupLink(task,compact=false) {
   if (task.status !== '대기') return '';
   const visit = quickVisitForTask(task.id) || (task.targetKind==='deal' && data.fieldVisits.find(v=>v.dealId===task.targetId));
-  if (visit) return quickLink('visit',visit,false,task.id,compact);
+  if (visit) return quickLink('visit',visit,{showTasks:false,taskId:task.id,compact});
   if(['deal','lead','account'].includes(task.targetKind)){
     const row=getRecord(task.targetKind,task.targetId);
     if(task.targetKind==='lead' && (row?.dealId||data.fieldVisits.some(v=>v.leadId===task.targetId)))return '';
     if(task.targetKind==='deal'&&!ordinaryDeal(row))return '';
-    return quickLink(task.targetKind,row,false,task.id,compact);
+    return quickLink(task.targetKind,row,{taskId:task.id,compact});
   }
   return '';
 }

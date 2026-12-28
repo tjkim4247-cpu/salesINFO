@@ -854,7 +854,7 @@ function activityClock() {
 
 function recordHistory(kind, item) {
   const list = data.activities.filter(log => kind === 'account' ? log.accountId === item.id : log.recordId === item.id);
-  const add = canEdit(item) ? `<form class="note-form" data-form="activity" data-kind="${kind}" data-id="${item.id}">${field('유형', select('type',quickChannelsForEntry,'메모'))}${field('활동 내용','<textarea required rows="2" name="text" maxlength="1000"></textarea>')}${activityClock()}<p class="form-error full" role="alert"></p><button class="button" type="submit">활동 추가</button></form>` : '';
+  const add = kind !== 'deal' && canEdit(item) ? `<form class="note-form" data-form="activity" data-kind="${kind}" data-id="${item.id}">${field('유형', select('type',quickChannelsForEntry,'메모'))}${field('활동 내용','<textarea required rows="2" name="text" maxlength="1000"></textarea>')}${activityClock()}<p class="form-error full" role="alert"></p><button class="button" type="submit">활동 추가</button></form>` : '';
   return `<section class="record-activity" aria-label="활동 이력">
     ${recordFollowups(kind,item)}
     ${add?`<details class="record-fold add-activity" data-fold="compose"><summary>＋ 활동 추가</summary>${add}</details>`:''}
@@ -997,7 +997,7 @@ function showDeal(item) {
   const links = [recordLink('account', item.accountId, '고객사 상세 보기'),
     source ? recordLink('lead', source.id, '전환 전 리드 보기') : '',
     item.closedAt ? meetingWeekAction(item.closedAt) : ''].filter(Boolean).join(' · ');
-  openDialog(item.name, `${customer(item.accountId)} · ${shortId(item.id)}`, `<div class="record-head">${badge(item.stage)}<span>${escapeHtml(ownerName(item.owner))} · ${money(item.amount)}</span>${quickLink('deal',item)}</div>
+  openDialog(item.name, `${customer(item.accountId)} · ${shortId(item.id)}`, `<div class="record-head">${badge(item.stage)}<span>${escapeHtml(ownerName(item.owner))} · ${money(item.amount)}</span>${quickLink('deal',item,{label:'＋ 영업 활동 기록'})}</div>
     ${recordHistory('deal',item)}
     <details class="record-fold record-edit" data-fold="deal"><summary>거래 정보${canEdit(item)?' 수정':''} · 마감 ${titleDate(item.close)}</summary>${detail}</details>
     <div class="record-links">${links}</div>${quotes}${item.closedAt ? facts([['수주·실주 확정일', shortDate(item.closedAt)]]) : ''}${attachmentPanel('deal',item.id,'제안·협상 자료',canEdit(item))}${relatedContracts('deal', item)}`,item.owner);
