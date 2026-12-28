@@ -80,11 +80,14 @@ async function quickTarget(db, user, kind, id) {
 
 async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp) {
   const tasks = (await statement(db,`SELECT f.*,
-    (SELECT q.targetId FROM quick_entries q WHERE q.targetKind='visit' AND q.followupId=f.id LIMIT 1) AS visitId,
     (SELECT MAX(q.independent) FROM quick_entries q WHERE q.followupId=f.id) AS independent
-    FROM followups f WHERE f.status='대기' AND (targetId=? OR targetId=?)
-    ORDER BY due,createdAt,id`,[kind==='visit'?row.accountId:row.id,kind==='visit'?row.dealId||null:null]).run()).results
+    FROM followups f WHERE f.status='대기' AND (targetId=? OR targetId=? OR visitId=?)
+    ORDER BY due,createdAt,id`,[kind==='visit'?row.accountId:row.id,kind==='visit'?row.dealId||null:null,kind==='visit'?row.id:null]).run()).results
     .filter(t=>matchesQuickTarget(kind,row,t,t.visitId));
+  // Older quick-entry forms sent no task reference for a visit-only date.
+  if (kind==='visit' && values.schedule && !values.taskId && values.plan===undefined && tasks.length===1 && tasks[0].visitPlan) {
+    values={...values,taskId:tasks[0].id,taskVersion:tasks[0].version};
+  }
   const mode=!values.schedule?'keep':values.plan===undefined ? (values.taskId?'change':'create') :
     choice(values,'plan','후속 업무 처리',['create','change','complete','finish','extra']);
   const previous=tasks.find(t=>t.id===(mode==='keep'?values.contextTaskId:values.taskId));
@@ -104,14 +107,14 @@ async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp
       [previous.version,previous.owner,previous.id]);
     return {mode,sourceTaskId:previous.id,title:previous.title,due:previous.due,writes:[guard]};
   }
-  const {title,due}=mode==='complete'?previous:followupFields(values);
+  const {title,due}=mode==='complete'?previous:followupFields(values,kind==='visit');
   if (mode!=='complete' && due < stamp.slice(0,10)) fail(422,'다음 연락일은 오늘 이후로 지정해 주세요.');
   const existingDate=previous?.due || (ordered ? row.reorderDue : row.followUp || row.due);
   if ((completing || mode!=='extra' && (existingDate && existingDate!==due || previous && previous.title!==title))
       && values.confirmChange!==true) fail(422,'기존 업무 또는 연락 일정의 변경을 확인해 주세요.');
   const writes=[];
   // Independent work never replaces the primary lead/visit appointment.
-  const independent=Number(mode==='extra'||Boolean(previous?.independent)||
+  const independent=Number(mode==='extra'||Boolean(previous?.independent)||(kind==='visit' && previous && !previous.visitPlan)||
     (kind==='lead' && previous && !previous.originKey));
   const id=mode==='change'||mode==='complete'?previous.id:idFor('W');
   if (completing) {
@@ -147,6 +150,7 @@ async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp
     const targetId=kind==='visit'?row.accountId:row.id;
     const item={id,targetKind,targetId,title,due,note,owner,status:'대기',createdAt:stamp,
       accountId:targetKind==='account'?targetId:row.accountId||null};
+    if(kind==='visit') Object.assign(item,{visitId:row.id,visitPlan:independent?0:1});
     if(kind==='lead'&&!independent)item.originKey='quick:'+id;
     writes.push(insertPendingTask(db,item));
   }
@@ -268,14 +272,23 @@ async function saveQuickEntry(db, user, values) {
   }
 }
 
-// The original visit forms edit the same appointment as quick entry.
-// Keep manual tasks and appointments that have since diverged independent.
+// Every dated consultation has at most one current appointment. Other
+// follow-ups retain their own titles, owners and deadlines.
+function visitAppointment(db, visit, stamp) {
+  if (!visit.due || !visit.nextAction) return [];
+  return [insertPendingTask(db, {
+    id:idFor('W'),visitId:visit.id,visitPlan:1,targetKind:visit.leadId?'lead':'account',
+    targetId:visit.leadId||visit.accountId,accountId:visit.accountId,owner:visit.owner,
+    title:visit.nextAction,due:visit.due,note:'',status:'대기',createdAt:stamp
+  })];
+}
+
 async function syncQuickVisit(db, user, visit, fields) {
-  const task = await statement(db, `SELECT f.* FROM followups f JOIN quick_entries q ON f.id=q.followupId
-    WHERE q.targetKind='visit' AND q.independent=0 AND q.targetId=? AND f.status='대기'
-      AND f.title=? AND f.due=? ORDER BY q.rowid DESC LIMIT 1`,
-    [visit.id,visit.nextAction,visit.due]).first();
-  if (!task) return [];
+  const task = await statement(db, "SELECT * FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'",[visit.id]).first();
+  if (!task) {
+    if (!fields.nextAction || fields.owner && fields.nextAction===visit.nextAction && fields.due===visit.due) return [];
+    return visitAppointment(db,{...visit,...fields},time());
+  }
   if (fields.due==='') fail(422,'연결된 후속 업무의 다음 연락일을 입력해 주세요.');
   const title = fields.nextAction ?? task.title;
   const due = fields.due || task.due;
@@ -283,7 +296,6 @@ async function syncQuickVisit(db, user, visit, fields) {
   const status = fields.complete ? '완료' : task.status;
   if (title===task.title && due===task.due && owner===task.owner && status===task.status) return [];
   checkEditor(user,task);
-  if (title.length>80) fail(422,'연결된 후속 업무의 다음 행동은 80자 이내로 입력해 주세요.');
   const stamp = time();
   const writes = [
     followupHistoryEntry(db,user,stamp,'id=? AND version=?',[task.id,task.version],{due,owner,status}),
@@ -301,13 +313,15 @@ async function syncQuickVisit(db, user, visit, fields) {
 // Keep the current appointment aligned with edits made from the calendar.
 // A later independent change on the visit takes precedence over the old task.
 function quickScheduleChanges(db, task, changes) {
-  if (!['account','deal'].includes(task.targetKind) || !changes.due && !changes.title) return [];
+  if (!task.visitPlan) return [];
+  if (changes.status==='완료') return [statement(db,
+    'UPDATE field_visits SET version=version+1 WHERE changes()=1 AND id=?',[task.visitId])];
+  if (!changes.due && !changes.title && changes.status!=='대기') return [];
   const due = changes.due || task.due;
   return [statement(db, `UPDATE field_visits SET nextAction=?, due=?,
     reorderDue=CASE WHEN reorderDue=? THEN ? ELSE reorderDue END, version=version+1
-    WHERE changes()=1 AND nextAction=? AND due=? AND id IN
-      (SELECT targetId FROM quick_entries WHERE targetKind='visit' AND independent=0 AND followupId=?)`,
-    [changes.title || task.title, due, task.due, due, task.title, task.due, task.id])];
+    WHERE changes()=1 AND id=? AND (?=1 OR (nextAction=? AND due=?))`,
+    [changes.title || task.title, due, task.due, due, task.visitId, Number(changes.status==='대기'),task.title,task.due])];
 }
 
 async function quickApi(request,url,db,user) {

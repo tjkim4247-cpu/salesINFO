@@ -9,6 +9,7 @@ function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v34', backupTables],
     ['salesinfo-portable-v33', backupTables],
     ['salesinfo-portable-v32',backupTables],
     ['salesinfo-portable-v31', backupTables],
@@ -51,6 +52,7 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version < 35) normalized.followups = normalized.followups.map(row=>withDefaults(row,{visitId:null,visitPlan:0}));
   if (version < 34) normalized.field_visits = normalized.field_visits.map(row=>withDefaults(row,{samplePlanJson:''}));
   if (version<33) {
     const defaults={
@@ -146,6 +148,10 @@ export function restoreIntoEmptyDatabase(database, backup) {
       }
       counts[table] = Number(database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count);
       if (counts[table] !== tables[table].length) throw new Error(`${table}의 복구 개수가 백업과 일치하지 않습니다.`);
+    }
+    if (version<35) {
+      database.exec(readFileSync(new URL('../drizzle/0044_link_visit_followups.sql',import.meta.url),'utf8'));
+      counts.followups = database.prepare('SELECT COUNT(*) AS count FROM followups').get().count;
     }
     if (version<33) {
       database.exec(readFileSync(new URL('../drizzle/0041_quote_history.sql',import.meta.url),'utf8'));

@@ -79,7 +79,7 @@ async function addFieldVisit(db, user, values) {
       id: visit.id
     };
   }
-  await db.batch([insert(db, 'field_visits', visit), logEntry(db, user, {
+  await db.batch([insert(db, 'field_visits', visit), ...visitAppointment(db,visit,time()), logEntry(db, user, {
     ...visit,
     id: client.id
   }, 'account', '방문 상담', visit.purpose, time())]);
@@ -216,6 +216,7 @@ async function webSampleWrites(db, lead, request, stamp, eco = null, actor = nul
   writes.push(statement(db, "UPDATE leads SET accountId=?,phone=COALESCE(NULLIF(phone,''),?),application=COALESCE(NULLIF(application,''),?) WHERE id=?", [accountId, visit.contactPhone, visit.purpose, lead.id]), insert(db, 'field_visits', visit));
   if (eco) return [...writes,ecoReceiptWrite(db,visit,eco,stamp)];
   if (plan) {
+    writes.push(...visitAppointment(db,visit,stamp));
     if (request.file) writes.push(...attachmentWrites(db,actor,'visit',visit.id,request.file).writes);
     return writes;
   }

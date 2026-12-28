@@ -68,7 +68,7 @@ function workdayFollowup(item) {
   return { kind: 'followup', id: item.id, title: item.title, owner: item.owner, due: item.due,
     context: item.targetKind==='deal' && !quickVisitForTask(item.id)
       ? customer(item.accountId)+' · '+followupTargetTitle(item) : followupTargetTitle(item), completedAt: item.completedAt, version: item.version,
-    canMove: canMoveCalendarFollowup(item) };
+    visitId:item.visitId, canMove: canMoveCalendarFollowup(item) };
 }
 
 function workdayItems(today) {
@@ -282,7 +282,8 @@ function workdayContent() {
     return workdayView === 'calendar' ? workdayCalendar(completed, today) : workdayCompletedList(completed);
   }
   const items = workdayItems(today)
-    .filter(item => (!owner || item.owner === owner || (workdayOwner === 'mine' && item.kind === 'quote' && !item.state)) && (!workdayType || item.kind === workdayType))
+    .filter(item => (!owner || item.owner === owner || (workdayOwner === 'mine' && item.kind === 'quote' && !item.state)) &&
+      (!workdayType || item.kind === workdayType || (workdayType==='pack-visit' && item.visitId)))
     .map(item => ({ ...item, period: classifyWorkdayDue(item.due, clock, today, weekEnd) }));
   return workdayView === 'calendar' ? workdayCalendar(items, today) : workdayList(items);
 }

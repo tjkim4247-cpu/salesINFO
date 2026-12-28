@@ -652,6 +652,10 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   const first = await byLead(receipt.id);
   const samplesFor = async id=>(await snapshot()).fieldSamples.filter(s=>s.visitId===id);
   assert.equal(first.owner,'owner');
+  const appointment = async visitId => (await snapshot()).followups.filter(t=>t.visitId===visitId && t.visitPlan && t.status==='대기');
+  const initialTasks = await appointment(first.id);
+  assert.equal(initialTasks.length,1);
+  assert.equal(initialTasks[0].targetId,receipt.id);
   assert.equal(first.samplePlan.address,'');
   assert.deepEqual(first.samplePlan.wanted,['몸체','뚜껑']);
   assert.equal(first.monthlyQty,3000);
@@ -671,6 +675,7 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   await adminChange(confirm,200);
   await adminChange(confirm,409);
   const ready = await byLead(receipt.id);
+  assert.deepEqual((await appointment(first.id)).map(t=>[t.id,t.title,t.due]),[[initialTasks[0].id,ready.nextAction,due]]);
   assert.deepEqual(ready.samplePlan.confirmed.map(p=>p.code),[body.code,lid.code]);
   assert.equal(ready.samplePlan.confirmedBy,'owner');
   assert.equal((await samplesFor(first.id)).length,0);
@@ -685,6 +690,7 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   await db.prepare('UPDATE pack_parts SET fitGroup=? WHERE itemId=?').bind(lid.fitGroup,lid.itemId).run();
   await adminChange(plan,200);
   const planned = await byLead(receipt.id);
+  assert.equal((await appointment(first.id)).length,0);
   await adminChange({...plan,version:planned.version},409);
   const created = await samplesFor(first.id);
   assert.deepEqual(created.map(s=>s.status),['전달 대기','전달 대기']);
@@ -721,4 +727,59 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
     assert.deepEqual(JSON.parse(raw.samplePlanJson),(await byLead(pending.leadId)).samplePlan);
   } finally {restored.close();}
   console.log('미확정·미등록 샘플 접수, 담당자 권한, 상담 근거, 모델 변경, 발송 전 검증, 평가 연결과 복구 통과');
+
+  // Same customer and contact, different consultation IDs. Neither a separate
+  // lead task nor the second visit should be replaced when the first is edited.
+  const intakeVisit = async suffix=>byLead((await request(intake,{...missing,submissionId:'visit-followup-'+suffix},201)).id);
+  const one=await intakeVisit('one'), two=await intakeVisit('two');
+  const taskId=(await appointment(one.id))[0].id;
+  const tasks='/api/followups';
+  const change = async (action,values={},status=200) => {
+    const t=(await snapshot()).followups.find(t=>t.id===taskId);
+    return request(tasks,{id:t.id,version:t.version,action,values},status);
+  };
+  const title='도면 확인 후 전화';
+  await request(path,{action:'next',id:one.id,version:one.version,nextAction:title,due});
+  assert.deepEqual((await appointment(one.id)).map(t=>[t.id,t.title,t.due]),[[taskId,title,due]]);
+  assert.equal((await snapshot()).leads.find(l=>l.id===one.leadId).followUp,due);
+  assert.equal((await appointment(two.id))[0].title,two.nextAction);
+  const createTask=(targetKind,targetId,title,status=201)=>request(tasks,{action:'create',values:{targetKind,targetId,title,due}},status);
+  await createTask('lead',one.leadId,title,409);
+  const manual=await createTask('lead',one.leadId,'별도 견적 검토');
+  const added=await createTask('visit',one.id,'추가 자료 발송');
+  await change('update',{title:'수정 도면 확인',due:today});
+  const moved=await byLead(one.leadId);
+  assert.deepEqual([moved.nextAction,moved.due],['수정 도면 확인',today]);
+  assert.equal((await snapshot()).leads.find(l=>l.id===one.leadId).followUp,today);
+  await change('complete');
+  assert.equal((await appointment(one.id)).length,0);
+  await change('reopen');
+  await change('reschedule',{due});
+  assert.equal((await byLead(one.leadId)).due,due);
+  const related=(await snapshot()).followups.filter(t=>t.visitId===one.id);
+  assert.deepEqual(related.map(t=>t.id).sort(),[taskId,manual.id,added.id].sort());
+  assert.deepEqual(related.filter(t=>!t.visitPlan).map(t=>t.title).sort(),['별도 견적 검토','추가 자료 발송'].sort());
+
+  // Simulate the old format: one visit has a matching manual task, one has
+  // only a date on the consultation. Reapplying the backfill must be harmless.
+  const old=await request('/api/admin/backup',null,200,'owner');
+  old.format='salesinfo-portable-v34';
+  old.tables.followups=old.tables.followups.filter(t=>t.visitId!==two.id);
+  for(const t of old.tables.followups){delete t.visitId;delete t.visitPlan;}
+  old.sha256=createHash('sha256').update(JSON.stringify(old.tables)).digest('hex');
+  const recovered=openLocalSqlite();
+  try {
+    restoreIntoEmptyDatabase(recovered,old);
+    const rows=id=>recovered.prepare('SELECT * FROM followups WHERE visitId=?').all(id);
+    const before=rows(two.id);
+    assert.equal(before.length,1);
+    assert.equal(before[0].title,two.nextAction);
+    assert.equal(rows(one.id).length,3);
+    assert.equal(rows(one.id).find(t=>t.visitPlan).id,taskId);
+    recovered.exec(readFileSync(new URL('../drizzle/0044_link_visit_followups.sql',import.meta.url),'utf8'));
+    assert.deepEqual(rows(two.id),before);
+    assert.equal(rows(one.id).length,3);
+    assert.deepEqual(recovered.prepare('PRAGMA foreign_key_check').all(),[]);
+  } finally {recovered.close();}
+  console.log('동일 고객의 샘플 상담별 후속 업무, 별도 추가, 양방향 수정·완료·재개 및 이전 일정 중복 방지 통과');
 }

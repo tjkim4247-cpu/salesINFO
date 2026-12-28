@@ -31,11 +31,18 @@ async function startPackLeadVisit(db,user,values,retry = true) {
   else if (keyFor(client.email || client.contact) !== keyFor(lead.email || lead.name)) writes.push(statement(db,'INSERT OR IGNORE INTO contacts(accountId,contactKey,name,email,phone) VALUES (?,?,?,?,?)',[accountId,keyFor(lead.email || lead.name),lead.name,lead.email,visit.contactPhone]));
   const contactWhere = "targetKind='lead' AND targetId=? AND originKey IS NOT NULL AND status='대기'";
   const contactArgs = [lead.id];
-  writes.push(statement(db,"UPDATE leads SET accountId=?,status='검토 완료',version=CASE WHEN version=? AND dealId IS NULL THEN version+1 END WHERE id=?",[accountId,lead.version,lead.id]),
+  const existingTask = await statement(db,`SELECT id,version FROM followups
+    WHERE targetKind='lead' AND targetId=? AND originKey IS NULL AND status='대기'
+      AND owner=? AND title=? AND due=? ORDER BY createdAt,id LIMIT 1`,
+    [lead.id,visit.owner,visit.nextAction,visit.due]).first();
+  writes.push(statement(db,"UPDATE leads SET accountId=?,followUp=?,status='검토 완료',version=CASE WHEN version=? AND dealId IS NULL THEN version+1 END WHERE id=?",[accountId,visit.due,lead.version,lead.id]),
     insert(db,'field_visits',visit),statement(db,'UPDATE activities SET accountId=? WHERE recordId=?',[accountId,lead.id]),
-    statement(db,"UPDATE followups SET accountId=? WHERE targetKind='lead' AND targetId=?",[accountId,lead.id]),
+    statement(db,"UPDATE followups SET accountId=?,visitId=CASE WHEN originKey IS NULL THEN ? END WHERE targetKind='lead' AND targetId=?",[accountId,visit.id,lead.id]),
     followupHistoryEntry(db,user,stamp,contactWhere,contactArgs,{status:'완료'}),
     statement(db,"UPDATE followups SET status='완료',completedAt=?,version=version+1 WHERE "+contactWhere,[stamp,...contactArgs]),
+    ...(existingTask ? [statement(db,`UPDATE followups SET visitPlan=1,
+      version=CASE WHEN version=? AND status='대기' THEN version+1 END WHERE id=?`,
+      [existingTask.version,existingTask.id])] : visitAppointment(db,visit,stamp)),
     logEntry(db,user,{...lead,accountId},'lead','용기 상담',visit.purpose,stamp));
   try { await db.batch(writes); }
   catch (error) {

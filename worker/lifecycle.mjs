@@ -53,14 +53,14 @@ function syncIntakeFollowup(db, user, lead, version, stamp) {
 
 const meetingActionFields = `id, weekStart AS targetId, 'meeting' AS targetKind, NULL AS accountId,
   owner, title, due, note, status, completedAt, NULL AS originKey, version, createdAt`;
-const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, title, due, note, status, completedAt, originKey, version, createdAt
-  FROM followups UNION ALL SELECT ${meetingActionFields} FROM weekly_meeting_actions ORDER BY due, createdAt, id`;
+const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, title, due, note, status, completedAt, originKey, version, createdAt, visitId, visitPlan
+  FROM followups UNION ALL SELECT ${meetingActionFields}, NULL, 0 FROM weekly_meeting_actions ORDER BY due, createdAt, id`;
 // Record changes append to history. Meeting actions carry their own versions.
 const followupRevisionSql = `SELECT (SELECT COALESCE(MAX(rowid), 0) FROM followups) || ':' ||
   (SELECT COALESCE(MAX(rowid), 0) FROM followup_history) || ':' ||
   (SELECT COALESCE(SUM(version), 0) FROM weekly_meeting_actions) || ':' ||
   ((SELECT COALESCE(MAX(rowid), 0) FROM quick_entries) +
-   (SELECT COALESCE(SUM(version), 0) FROM followups WHERE id IN (SELECT followupId FROM quick_entries))) AS revision`;
+   (SELECT COALESCE(SUM(version), 0) FROM followups WHERE visitId IS NOT NULL OR id IN (SELECT followupId FROM quick_entries))) AS revision`;
 const isMeetingAction = id => typeof id === 'string' && /^MW-[0-9A-F]{32}$/.test(id);
 
 async function workflowRecord(db, kind, id) {
@@ -154,8 +154,8 @@ async function targetRecord(db, kind, id) {
   return kind === 'contract' ? workflowRecord(db, kind, id) : record(db, kind, id);
 }
 
-function followupFields(values) {
-  return { title: field(values, 'title', '업무명', 80, true), due: calendarDate(values, 'due', '업무 기한', true), note: field(values, 'note', '업무 메모', 1000) };
+function followupFields(values, visitPlan = false) {
+  return { title: field(values, 'title', '업무명', visitPlan ? 140 : 80, true), due: calendarDate(values, 'due', '업무 기한', true), note: field(values, 'note', '업무 메모', 1000) };
 }
 
 async function updateIntakeFollowup(db, user, item, updates, label, reason='') {
@@ -187,15 +187,19 @@ function insertPendingTask(db, item) {
   return statement(db, `INSERT INTO followups (id,${keys.join(',')})
     SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM followups WHERE status='대기'
       AND owner=? AND due=? AND lower(replace(title,' ',''))=lower(replace(?,' ','')) AND
-      (targetId=? OR (accountId=? AND (targetKind='account' OR ?='account')))) THEN ? END,
+      CASE WHEN visitId IS NOT NULL AND ? IS NOT NULL THEN visitId=?
+        ELSE targetId=? OR (accountId=? AND (targetKind='account' OR ?='account')) END) THEN ? END,
       ${keys.map(()=>'?').join(',')}`,
-    [item.owner,item.due,item.title,item.targetId,item.accountId,item.targetKind,item.id,...keys.map(k=>item[k])]);
+    [item.owner,item.due,item.title,item.visitId||null,item.visitId||null,item.targetId,item.accountId,item.targetKind,item.id,...keys.map(k=>item[k])]);
 }
 
 async function handleFollowup(db, user, payload) {
   const { action, id, version, values } = payload;
   if (action === 'create') {
-    const targetKind = values.targetKind;
+    const selectedVisit = values.targetKind==='visit' && await statement(db,'SELECT * FROM field_visits WHERE id=?',
+      [field(values,'targetId','샘플 상담',35,true)]).first();
+    if (values.targetKind==='visit' && !selectedVisit) fail(404,'샘플 상담을 찾을 수 없습니다.');
+    const targetKind = selectedVisit ? (selectedVisit.leadId?'lead':'account') : values.targetKind;
     if (targetKind === 'meeting') {
       const weekStart = meetingWeek(values.targetId);
       const item = { ...followupFields(values), id: idFor('MW'), weekStart,
@@ -206,11 +210,13 @@ async function handleFollowup(db, user, payload) {
       ]);
       return item.id;
     }
-    const target = await targetRecord(db, targetKind, values.targetId);
-    checkEditor(user, target);
+    const target = await targetRecord(db, targetKind, selectedVisit ? selectedVisit.leadId || selectedVisit.accountId : values.targetId);
+    checkEditor(user, selectedVisit || target);
+    const visit = selectedVisit || targetKind==='lead' && await statement(db,'SELECT id FROM field_visits WHERE leadId=?',[target.id]).first();
     const item = {
       ...followupFields(values), id: idFor('W'), targetKind, targetId: target.id, accountId: targetKind === 'account' ? target.id : (target.accountId || null),
-      owner: await ownerFor(db, user, values.owner || target.owner), createdAt: time(), status: '대기',
+      visitId:visit?.id || null,
+      owner: await ownerFor(db, user, values.owner || selectedVisit?.owner || target.owner), createdAt: time(), status: '대기',
     };
     await db.batch([
       insertPendingTask(db, item),
@@ -240,7 +246,7 @@ async function handleFollowup(db, user, payload) {
     return updateWorkflow(db, user, table, 'followup', item, { due }, label,'업무 변경',time(),reason);
   }
   if (action === 'update' && item.status === '대기') {
-    const fields = followupFields(values);
+    const fields = followupFields(values, item.visitId);
     if (item.originKey && fields.due !== item.due) fail(422, '후속 업무 기한은 연결된 리드의 다음 연락일에서 변경해 주세요.');
     const owner = item.originKey ? item.owner : await ownerFor(db, user, values.owner || item.owner);
     const reason=fields.due!==item.due?field(values,'reason','기한 변경 사유',200):'';
@@ -256,6 +262,8 @@ async function handleFollowup(db, user, payload) {
   const stamp = time();
   const status = complete ? '완료' : cancel ? '취소' : '대기';
   if (!meeting) await targetRecord(db, item.targetKind, item.targetId);
+  if (reopen && item.visitPlan && await statement(db,`SELECT 1 FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'`,[item.visitId]).first())
+    fail(409, '이 상담에 이미 대기 중인 연락 업무가 있습니다.');
   if (reopen && item.originKey && item.targetKind === 'lead' && await statement(db,
     "SELECT 1 FROM followups WHERE targetKind='lead' AND targetId=? AND originKey IS NOT NULL AND status='대기'",
     [item.targetId]).first()) fail(409, '이 리드에 이미 대기 중인 연락 업무가 있습니다.');

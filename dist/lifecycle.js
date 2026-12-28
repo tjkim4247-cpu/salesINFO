@@ -272,7 +272,7 @@ document.addEventListener('change', event => {
 
 function followupTargetTitle(item) {
   const visit = quickVisitForTask(item.id);
-  if (visit) return customer(visit.accountId)+' · '+visit.purpose;
+  if (visit) return [customer(visit.accountId),visit.contact,visit.purpose].filter(Boolean).join(' · ');
   return item.targetKind === 'meeting' ? `${shortDate(item.targetId)} 주간 영업회의`
     : workflowTitle(workflowTarget(item.targetKind, item.targetId));
 }
@@ -315,12 +315,13 @@ function followupsPage() {
 }
 
 function recordFollowups(kind, item) {
-  const list = data.followups.filter(task => task.targetKind === kind && task.targetId === item.id);
+  const visit = kind==='visit' ? item : kind==='lead' && data.fieldVisits.find(v=>v.leadId===item.id);
+  const list = visit ? visitFollowups(visit) : data.followups.filter(task => task.targetKind === kind && task.targetId === item.id);
   if (!list.length && !canEdit(item)) return '';
   const pending = list.filter(t=>t.status==='대기').sort((a,b)=>a.due.localeCompare(b.due));
   const done = list.filter(t=>t.status!=='대기').sort((a,b)=>(b.completedAt||'').localeCompare(a.completedAt||''));
   const rows = tasks => tasks.map(task=>`<div class="record-task">${badge(taskLabel(task))}
-    ${recordLink('followup',task.id,task.title)}<small>${escapeHtml(ownerName(task.owner))}</small><time>${titleDate(task.due)}</time></div>`).join('');
+    ${recordLink('followup',task.id,task.title)}<small>${task.visitPlan?'상담 일정 · ':''}${escapeHtml(ownerName(task.owner))}</small><time>${titleDate(task.due)}</time></div>`).join('');
   return `<section class="record-work"><div class="record-head"><h3 class="subhead">후속 업무 · 대기 ${pending.length}건</h3>
     ${canEdit(item)?action('new-followup','＋ 후속 업무 추가','text',kind+'|'+item.id):''}</div>
     ${rows(pending.slice(0,3))}
@@ -335,25 +336,30 @@ function scheduleReasonField() {
 
 function followupEditor(target = '', item = null, calendarDue = '') {
   const meeting = item?.targetKind === 'meeting' || target.startsWith('meeting|');
-  const targets = meeting ? [] : Object.keys(workflowNames).flatMap(kind => {
+  const visit = target.startsWith('visit|') && packVisitById(target.split('|')[1]);
+  const targets = meeting || visit ? [] : Object.keys(workflowNames).flatMap(kind => {
     const rows = kind === 'contract' ? data.contracts : data[recordTypes[kind].list];
-    return rows.filter(canEdit).map(row => ({ value: `${kind}|${row.id}`, label: `${workflowNames[kind]} · ${workflowTitle(row)}` }));
+    return rows.filter(canEdit).map(row => ({ value: `${kind}|${row.id}`, label: kind==='lead'
+      ? ['리드',row.company,row.name,row.application,shortId(row.id)].filter(Boolean).join(' · ')
+      : `${workflowNames[kind]} · ${workflowTitle(row)}` }));
   });
-  if (!meeting && !item && !targets.length) {
+  if (!meeting && !visit && !item && !targets.length) {
     openDialog('연결할 기록이 필요합니다', '', `<p class="panel-caption">리드나 고객사를 등록한 뒤 후속 업무를 만들 수 있습니다.</p><div class="form-end">${action('new-lead', '리드 등록', 'primary')}</div>`);
     return;
   }
   const automatic = Boolean(item?.originKey);
-  const owner = item?.owner || (!meeting && target ? workflowTarget(...target.split('|'))?.owner : data.user.id);
+  const owner = item?.owner || visit?.owner || (!meeting && target ? workflowTarget(...target.split('|'))?.owner : data.user.id);
   const fields = `<div class="form-grid">${[
-    item ? '' : meeting ? `<input type="hidden" name="target" value="${escapeHtml(target)}">`
+    item ? '' : meeting || visit ? `<input type="hidden" name="target" value="${escapeHtml(target)}">`
       : field('연결할 기록', select('target', targets, target, 'required', '기록 선택'), true),
-    field('업무명', input('title', item?.title, 'required maxlength="80"'), true),
+    field('업무명', input('title', item?.title, `required maxlength="${item?.visitId?140:80}"`), true),
     field('업무 기한', input('due', item?.due || calendarDue || day(), `type="date" required${automatic ? ' readonly' : ''}`)),
     automatic ? field('담당자', `<span>${escapeHtml(ownerName(owner))}</span>`) : ownerField(owner),
     item&&!automatic?scheduleReasonField():'',memo('업무 메모', 'note', item?.note),
   ].join('')}</div>`;
-  const caption = automatic ? '담당자와 기한은 리드의 담당자와 다음 연락일을 따릅니다.' : calendarDue ? shortDate(calendarDue) : '';
+  const caption = visit ? [customer(visit.accountId),visit.contact,visit.purpose].filter(Boolean).join(' · ')
+    : item?.visitPlan ? '업무명과 기한은 샘플 상담의 다음 행동과 연락일에 함께 반영됩니다.'
+    : automatic ? '담당자와 기한은 리드의 담당자와 다음 연락일을 따릅니다.' : calendarDue ? shortDate(calendarDue) : '';
   openDialog(item ? '후속 업무 수정' : '후속 업무 추가', caption, workflowForm('followup', item ? 'update' : 'create', item, fields, '업무 저장'));
   if (calendarDue && !item) dialog.querySelector('form').setAttribute('data-calendar-followup', '');
 }
@@ -379,7 +385,7 @@ function showFollowup(id) {
   const transition = editable ? workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
   const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
-  const label = item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
+  const label = item.visitId ? '샘플 상담' : item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
   openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ...note])}</section><section class="section-stack">${linked}</section>${related}${followupHistory(item)}<div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`,item.owner);
   if (isProposal) window.addDemoRecordPicker?.('followup', id);
 }

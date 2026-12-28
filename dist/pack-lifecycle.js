@@ -57,7 +57,8 @@ function packPipeline(owner){
 function packLeadDue(l){
  const visit=data.fieldVisits.find(v=>v.leadId===l.id);
  if(!visit) return l.dealId?'':l.followUp;
- return visit.disposition==='종료'?'':packOrderFor(visit.id)?visit.reorderDue:visit.due;
+ if(visit.disposition==='종료') return '';
+ return packOrderFor(visit.id)?visit.reorderDue:visitContactDue(visit);
 }
 
 function packDesignPending(visit) {
@@ -149,7 +150,7 @@ function packEditVisit(v) {
  const owner=ownerField(v.owner);
  const fields=owner+field('상담 용도',input('purpose',v.purpose,'maxlength="80" required'))+field('고객 담당자',input('contact',v.contact,'maxlength="65" required'))+
  field('연락처',input('contactPhone',v.contactPhone,'type="tel" maxlength="60"'))+packDemandFields(v)+memo('고객 요구', 'needs',v.needs)+
- field('다음 행동',input('nextAction',v.nextAction,quickActionAttrs(v)))+field('다음 연락일',input('due',v.due,`type="date" ${v.disposition==='보류'?'required':''}`));
+ field('다음 행동',input('nextAction',v.nextAction,quickActionAttrs(v)))+field('다음 연락일',input('due',v.due,`type="date" ${v.disposition==='보류'||quickScheduledVisit(v,true)?'required':''}`));
  openDialog('상담 정보 수정',customer(v.accountId),packForm('visit-edit',v,`<div class="form-grid">${fields}</div>`,'상담 저장'));
 }
 
@@ -170,13 +171,14 @@ function packDesignEditor(v) {
 }
 
 function packContactEditor(visit, due = '') {
-  const next = due && packPurchases(visit).length ? '다음 발주 수량과 납품 일정 확인' : visit.nextAction;
+  const next = due && packPurchases(visit).length ? '다음 발주 수량과 납품 일정 확인'
+    : visitSchedule(visit)?.status==='완료' ? '' : visit.nextAction;
   openDialog('재방문·통화 기록', visit.purpose, packForm('contact', visit, `<div class="form-grid">
     ${field('접촉 경로', select('channel', ['현장 방문', '전화 상담', '이메일']))}
     ${field('접촉일', input('occurredOn', day(), 'type="date" required'))}
     ${field('상담 내용', '<textarea name="note" maxlength="1000" required></textarea>', true)}
     ${field('다음 행동', input('nextAction', next, quickActionAttrs(visit)))}
-    ${field('다음 연락일', input('due', due ? (due >= day() ? due : day()) : visit.due, 'type="date" required'))}
+    ${field('다음 연락일', input('due', due ? (due >= day() ? due : day()) : visitContactDue(visit), 'type="date" required'))}
     </div>`, '상담 이력 저장'));
 }
 
@@ -251,7 +253,7 @@ function packExtraWork() {
  const result=[];
  const task=(v,title,due,owner=v.owner)=>result.push({kind:'pack-visit',id:v.id,title,due,owner,context:customer(v.accountId)+' · '+v.purpose});
  for(const v of data.fieldVisits) {
-  if(v.disposition==='보류') {if(!quickScheduledVisit(v,true)) task(v,'보류 상담 재확인',v.due);continue;}
+  if(v.disposition==='보류') {if(!quickScheduledVisit(v)) task(v,'보류 상담 재확인',v.due);continue;}
   if(v.disposition==='종료') continue;
   const e=packDesignFor(v).at(-1);
   if(e && !['양산 준비','중단'].includes(e.stage)) task(v,'맞춤 개발 · '+e.title+' · '+e.stage,e.due,e.assignee);

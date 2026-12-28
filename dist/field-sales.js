@@ -41,6 +41,10 @@ function packNextStep(visit) {
   if (order) return packOrderNextStep(order);
   const quote = data.quotes.find(item => item.id === visit.quoteId);
   if (quote) return quoteNextStep(quote);
+  const appointment = visitNextTask(visit);
+  if (appointment) return {...base,title:appointment.title,due:appointment.due,owner:appointment.owner,
+    command:'followup',id:appointment.id};
+  if (quickScheduledVisit(visit)) base.due='';
   const plan = pendingSamplePlan(visit);
   if (plan) return step(samplePlanAction(plan),'pack-samples');
   const receipt = ecoFor(visit.id);
@@ -62,7 +66,7 @@ function packNextStep(visit) {
   const replacement = samples.find(item => ['변경 요청', '제공 불가'].includes(item.status)
     && !samples.some(candidate => candidate.replacesId === item.id));
   if (replacement) return step('대체 샘플 기록', 'pack-replace', replacement.id, replacement.reviewOn);
-  return samples.length ? step(visit.nextAction || '후속 상담 기록', 'pack-contact') : step('샘플 전달 계획 등록', 'pack-samples');
+  return samples.length ? step(!quickScheduledVisit(visit) && visit.nextAction || '후속 상담 기록', 'pack-contact') : step('샘플 전달 계획 등록', 'pack-samples');
 }
 function packResults() {
   const search = packSearch.trim().toLocaleLowerCase();
@@ -86,7 +90,8 @@ function packForm(kind, visit, fields, button, extra = '') {
   const synced = visit && ['contact','visit-edit','next','cadence','disposition'].includes(kind)
     && quickScheduledVisit(visit,true) && (kind!=='cadence' || visit.reorderDue===visit.due);
   const hint = synced ? `<p class="panel-caption">연결된 후속 업무에도 변경한 일정이 반영됩니다.</p>` +
-    (kind==='disposition' ? '<label class="check-field"><input type="checkbox" name="completeQuick" value="yes">상담 종료 시 연결된 후속 업무도 완료 처리</label>' : '') : '';
+    (kind==='disposition' ? '<label class="check-field"><input type="checkbox" name="completeQuick" value="yes">상담 종료 시 연결된 후속 업무도 완료 처리</label>' : '')
+    : ['next','contact','visit'].includes(kind) ? '<p class="panel-caption">다음 행동과 연락일을 입력하면 후속 업무에도 등록됩니다.</p>' : '';
   return `<form data-pack-form="${kind}" data-id="${escapeHtml(visit?.id || '')}" data-version="${visit?.version || 0}" ${extra}>
     ${fields}${hint}${upload}<p class="form-error" role="alert"></p><div class="form-end">${action('close', '닫기')}
     <button class="button primary" type="submit">${button}</button></div></form>`;
@@ -224,14 +229,18 @@ function showPackVisit(id) {
   const orderView = order ? `<section class="section-stack"><h3>초도 발주 · ${krw(order.total)}</h3>
     ${facts([['발주일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference]])}
     ${quoteItemsTable(order)}<p>공급가 ${krw(order.net)} · 세액 ${krw(order.tax)}</p></section>` : '';
-  openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${quickLink('visit',visit)}${packFlowHeader(visit)}
+  const current = visitSchedule(visit);
+  const actionTitle = current?.status==='완료' ? '완료 · '+current.title : current?.title || visit.nextAction;
+  const contactDue = visitContactDue(visit);
+  openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${quickLink('visit',visit,false)}${packFlowHeader(visit)}
+    ${recordFollowups('visit',visit)}
     <section class="pack-visit-facts" aria-label="상담 정보">
-    ${facts([['상담 내용', visit.needs], ['상담 시 정한 행동', visit.nextAction], ['다음 연락일', visit.due || '미정'], ['영업 담당', ownerName(visit.owner)], ['상담 채널', visit.channel], ['고객 연락처', visit.contactPhone || '미등록']])}</section>
+    ${facts([['상담 내용', visit.needs], ['상담 시 정한 행동', actionTitle], ['다음 연락일', contactDue || '미정'], ['영업 담당', ownerName(visit.owner)], ['상담 채널', visit.channel], ['고객 연락처', visit.contactPhone || '미등록']])}</section>
     ${ecoDetail(visit,eco)}${samplePlanSummary(visit)}
     <div class="pack-tools">${sampling && eco?.status!=='접수' ?
       action('pack-samples',plan ? samplePlanAction(plan) : '샘플 전달 기록','primary',id)
       + (plan?.confirmed ? action('pack-confirm-model','확정 모델 변경','',id) : '')
-      + action('pack-next','다음 행동 수정','',id) : ''}
+      + action('pack-next',current?.status==='완료'?'다음 행동 등록':'다음 행동 수정','',id) : ''}
     ${quote ? recordLink('quote', quote.id, quote.status + ' 견적 보기') : ''}
     ${sampling && !packDesignPending(visit) && samples.some(s => s.status === '채택') ? action('pack-quote', quote ? '채택 견적 수정' : '채택 조합 견적 작성', '', id) : ''}
     ${editable && quote?.status === '승인' && !order ? (quote.acceptedOn?action('pack-order','초도 발주 등록','primary',id)+action('pack-revise','변경 견적 작성','',id):action('quote',deliveryStep(quote).title,'primary',quote.id)) : ''}</div>
@@ -349,7 +358,8 @@ function packWorkItems() {
     const ordered=Boolean(packOrderFor(v.id));
     if (ordered && !eco) return [];
     const quote = data.quotes.find(q => q.id === v.quoteId);
-    const scheduled = quickScheduledVisit(v);
+    const scheduled = quickScheduledVisit(v) || data.followups.some(t=>t.visitId===v.id && t.status==='대기'
+      && t.title===v.nextAction && t.owner===v.owner && t.due===v.due);
     if (!samples.length && !quote) return scheduled ? [] : [task(v.nextAction, v.due)];
     const tasks = [];
     for (const s of samples) {
@@ -449,9 +459,13 @@ function handlePackClick(cmd, id, control) {
         if (lines.length > 1) control.closest('[data-pack-line]')?.remove();
         break;
       }
-    case 'pack-next':
-      openDialog('다음 행동 수정', visit.purpose, packForm('next', visit, `<div class="form-grid">${field('다음 행동', input('nextAction', visit.nextAction, quickActionAttrs(visit)))}${field('기한', input('due', visit.due, 'type="date" required'))}</div>`, '저장'));
+    case 'pack-next': {
+      const finished=visitSchedule(visit)?.status==='완료';
+      openDialog(finished?'다음 행동 등록':'다음 행동 수정',visit.purpose,packForm('next',visit,`<div class="form-grid">
+        ${field('다음 행동',input('nextAction',finished?'':visit.nextAction,quickActionAttrs(visit)))}
+        ${field('기한',input('due',visitContactDue(visit),'type="date" required'))}</div>`,'저장'));
       break;
+    }
   }
   return true;
 }

@@ -538,7 +538,7 @@ export default {
       if (/NOT NULL constraint failed: (deals|quotes)\.version|UNIQUE constraint failed: (quotes\.previousId|field_orders\.)/i.test(error.message))
         return json({error:'거래 또는 견적이 변경됐습니다. 최신 기록을 다시 열어 주세요.'},409);
       if (error instanceof ApiError) return json({ error: error.message }, error.status);
-      if (/NOT NULL constraint failed: field_visits\.version/i.test(error.message)) return json({error:'상담이 먼저 변경되었습니다. 최신 기록을 다시 열어 주세요.'},409);
+      if (/NOT NULL constraint failed: (field_visits|followups)\.version|UNIQUE constraint failed: followups\.visitId/i.test(error.message)) return json({error:'상담이나 연결 업무가 먼저 변경되었습니다. 최신 기록을 다시 열어 주세요.'},409);
       console.error('salesINFO API failure', error.name);
       return json({ error: '요청을 처리하지 못했습니다. 다시 시도해 주세요.' }, 500);
     }

@@ -116,7 +116,7 @@ function quickLink(kind, row, showTasks = true, taskId = '', compact = false) {
 }
 
 function quickLinkForLead(lead, visit) {
-  if (visit) return quickLink('visit',visit);
+  if (visit) return quickLink('visit',visit,false);
   return lead.dealId ? quickLink('deal',getRecord('deal',lead.dealId)) : quickLink('lead',lead);
 }
 
@@ -134,18 +134,39 @@ function quickFollowupLink(task,compact=false) {
 }
 
 function quickVisitForTask(id) {
-  const entry = data.quickEntries?.find(e=>e.followupId === id && e.targetKind === 'visit');
-  return entry && packVisitById(entry.targetId);
+  const visitId=workById(id)?.visitId;
+  return visitId && packVisitById(visitId);
+}
+
+function visitFollowups(visit) {
+  return data.followups.filter(t=>t.visitId ? t.visitId===visit.id :
+    (visit.leadId && t.targetKind==='lead' && t.targetId===visit.leadId) ||
+    (visit.dealId && t.targetKind==='deal' && t.targetId===visit.dealId));
+}
+
+function visitNextTask(visit) {
+  return visitFollowups(visit).filter(t=>t.status==='대기')
+    .sort((a,b)=>a.due.localeCompare(b.due)||b.visitPlan-a.visitPlan)[0];
 }
 
 function quickScheduledVisit(visit, pendingOnly = false) {
-  const link = data.quickEntries?.find(e=>e.targetId===visit.id && !e.independent && e.followupId);
-  const task = link && workById(link.followupId);
-  return task && (!pendingOnly || task.status==='대기') && task.title===visit.nextAction && task.due===visit.due;
+  return Boolean(visitSchedule(visit,pendingOnly));
 }
 
-function quickActionAttrs(visit) {
-  return quickScheduledVisit(visit,true) ? 'required maxlength="80"' : 'required maxlength="140"';
+// A separately added task can come due first without changing the appointment
+// agreed with the customer. Retain completed links to suppress stale reminders.
+function visitSchedule(visit, pendingOnly = false) {
+  const plans=data.followups.filter(t=>t.visitId===visit.id && t.visitPlan);
+  return plans.find(t=>t.status==='대기') || (!pendingOnly && plans.find(t=>t.title===visit.nextAction && t.due===visit.due));
+}
+
+function visitContactDue(visit) {
+  const schedule=visitSchedule(visit);
+  return schedule ? (schedule.status==='대기' ? schedule.due : '') : visit.due;
+}
+
+function quickActionAttrs() {
+  return 'required maxlength="140"';
 }
 
 function consultationTask(entry,id,source=false) {
@@ -177,14 +198,14 @@ function quickEntryTrail(activity) {
 }
 
 function quickVisitTasks(id) {
-  const tasks = data.followups.filter(task => task.status==='대기' && quickVisitForTask(task.id)?.id===id);
+  const tasks = data.followups.filter(task => task.status==='대기' && task.visitId===id);
   return tasks.map(task=>recordLink('followup',task.id,task.title+' · '+shortDate(task.due))).join('');
 }
 
 function pendingQuickTasks(kind,row) {
   return data.followups.filter(t=>t.status==='대기' &&
-    matchesQuickTarget(kind,row,t,t.targetKind==='account'?quickVisitForTask(t.id)?.id:null))
-    .sort((a,b)=>a.due.localeCompare(b.due)||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+    matchesQuickTarget(kind,row,t,t.visitId))
+    .sort((a,b)=>b.visitPlan-a.visitPlan||a.due.localeCompare(b.due)||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
 }
 
 function quickContext(kind,row,taskId) {
@@ -199,8 +220,8 @@ function quickContext(kind,row,taskId) {
     kind,row,samples,order,tasks,task,stage:quickStage(kind,row,order,samples),
     company:lead ? row.company : visit || deal ? customer(row.accountId) : row.name,
     contact:lead ? row.name : deal ? account(row.accountId)?.contact : row.contact, interest:row.modelInterest || '',
-    oldDate:task?.due || (order ? row.reorderDue : row.followUp || row.due) || '',
-    oldTitle:task?.title || row.nextAction || '',
+    oldDate:task?.due || (order ? row.reorderDue : visit ? visitContactDue(row) : row.followUp || row.due) || '',
+    oldTitle:task?.title || (visit && quickScheduledVisit(row) ? '' : row.nextAction) || '',
   };
 }
 
@@ -238,9 +259,8 @@ function quickChoose(restore=false) {
   const accounts=new Map(data.accounts.map(a=>[a.id,a]));
   const pending=new Map();
   const visitByDeal=new Map(data.fieldVisits.filter(v=>v.dealId).map(v=>[v.dealId,v.id]));
-  const visitTasks=new Map(data.quickEntries.filter(e=>e.targetKind==='visit' && e.followupId).map(e=>[e.followupId,e.targetId]));
   for(const t of data.followups) {
-    const id=visitTasks.get(t.id)||visitByDeal.get(t.targetId)||t.targetId;
+    const id=t.visitId||visitByDeal.get(t.targetId)||t.targetId;
     if(t.status!=='대기') continue;
     if(!pending.has(id)) pending.set(id,[]);
     pending.get(id).push(t);
@@ -258,8 +278,8 @@ function quickChoose(restore=false) {
     const owner=ownerName(row.owner);
     const key=kind+'|'+row.id;
     const tasks=pending.get(row.id)||[];
-    const planned=lead?row.followUp:visit?row.reorderDue||row.due:'';
-    const schedules=tasks.length ? tasks : [{due:planned,title:visit?row.nextAction:lead&&planned?'다음 연락':''}];
+    const planned=lead?row.followUp:visit?row.reorderDue||visitContactDue(row):'';
+    const schedules=tasks.length ? tasks : [{due:planned,title:visit&&!quickScheduledVisit(row)?row.nextAction:lead&&planned?'다음 연락':''}];
     schedules.sort((a,b)=>Number(b.due===today)-Number(a.due===today)||a.due.localeCompare(b.due)
       ||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
     const rank=recent.indexOf(key);
@@ -391,7 +411,7 @@ function quickEditor(key, restore=false) {
       <fieldset class="quick-plans"><legend>후속 업무 처리</legend>
         <div data-plan-options>${planChoices()}</div></fieldset>
       <fieldset class="quick-fields" disabled hidden>
-        <label><span data-title-label>다음 업무</span><input name="title" required maxlength="80"></label>
+        <label><span data-title-label>다음 업무</span><input name="title" required maxlength="${kind==='visit'?140:80}"></label>
         <label>다음 연락일<input name="due" type="date" required min="${day()}"></label>
         <div class="quick-owner full">
           <label>업무 담당자${select('taskOwner',hasTeamEdit()?owners():[{value:data.user.id,label:data.user.name}],row.owner,'required')}</label>
@@ -518,9 +538,9 @@ function quickEditor(key, restore=false) {
     fillText();
     const title = item?.nextAction || oldTitle;
     const date = item && item.days!=='' ? shiftCalendarDate(day(), Number(item.days)) : oldDate;
-    if (!controls.title.value || controls.title.value===suggestedTitle) controls.title.value = title.slice(0,80);
+    if (!controls.title.value || controls.title.value===suggestedTitle) controls.title.value = title.slice(0,controls.title.maxLength);
     if (!controls.due.value || controls.due.value===suggestedDate) controls.due.value = date;
-    suggestedTitle = title.slice(0,80);
+    suggestedTitle = title.slice(0,controls.title.maxLength);
     suggestedDate = date;
     // Templates can suggest a new appointment, but never replace an existing one by default.
     if(!manualPlan)controls.plan.value=!task && !oldDate && item && (item.nextAction||item.days!=='') ? 'create' : 'keep';

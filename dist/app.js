@@ -874,7 +874,8 @@ function facts(entries) {
 function leadReadOnlyDetail(item) {
   const status = packLeadStatus(item);
   const active = !item.dealId && !['전환 완료', '상담 종료'].includes(status);
-  const nextContact = item.followUp ? shortDate(item.followUp) : (active ? '미정' : '');
+  const due = packLeadDue(item);
+  const nextContact = due ? shortDate(due) : (active ? '미정' : '');
   const missing = [];
 
   function group(title, entries) {
