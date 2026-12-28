@@ -115,14 +115,26 @@ function quickLink(kind, row, { showTasks = true, taskId = '', compact = false, 
   return `<div class="quick-shortcut">${action('quick-open',label ?? (kind==='deal'?'＋ 이 거래에 기록':'＋ 빠른 입력'),'primary',kind+'|'+row.id+(taskId?'|'+taskId:''))}${links}</div>`;
 }
 
+function leadActivityTarget(lead, visit) {
+  if (visit) return {kind:'visit',row:visit,caption:'연결 상담 · '+visit.purpose};
+  if (lead.dealId) {
+    const deal=getRecord('deal',lead.dealId);
+    return {kind:'deal',row:deal,caption:'연결 거래 · '+(deal?.name || '조회 불가')};
+  }
+  return {kind:'lead',row:lead,caption:''};
+}
+
+function visitActivityButton(visit) {
+  if (!canEdit(visit)) return '';
+  return visit.disposition==='진행' ? quickLink('visit',visit,{showTasks:false,label:'＋ 영업 활동 기록'})
+    : action('pack-contact','＋ 영업 활동 기록','primary',visit.id);
+}
+
 function leadActivityHeader(lead, visit) {
-  const deal = !visit && lead.dealId ? getRecord('deal',lead.dealId) : null;
-  const target = visit ? '연결 상담 · ' + visit.purpose : deal ? '연결 거래 · ' + deal.name : '';
-  const link = visit ? quickLink('visit',visit,{showTasks:false,label:'＋ 용기 상담에 활동 기록'})
-    : lead.dealId ? quickLink('deal',deal,{label:'＋ 거래에 활동 기록'})
-    : quickLink('lead',lead,{label:'＋ 영업 활동 기록'});
+  const {kind,row,caption}=leadActivityTarget(lead,visit);
+  const link=visit ? visitActivityButton(visit) : quickLink(kind,row,{label:'＋ 영업 활동 기록'});
   return `<div class="record-head">${badge(packLeadStatus(lead))}
-    ${target ? `<span>${escapeHtml(target)}</span>` : ''}${link}</div>`;
+    ${caption ? `<span>${escapeHtml(caption)}</span>` : ''}${link}</div>`;
 }
 
 function quickFollowupLink(task,compact=false) {
@@ -165,9 +177,14 @@ function visitSchedule(visit, pendingOnly = false) {
   return plans.find(t=>t.status==='대기') || (!pendingOnly && plans.find(t=>t.title===visit.nextAction && t.due===visit.due));
 }
 
-function visitContactDue(visit) {
+function visitContactPlan(visit) {
   const schedule=visitSchedule(visit);
-  return schedule ? (schedule.status==='대기' ? schedule.due : '') : visit.due;
+  if (schedule?.status==='대기') return schedule;
+  return remainingVisitPlan(visit,packSamplesFor(visit.id),Boolean(schedule));
+}
+
+function visitContactDue(visit) {
+  return visitContactPlan(visit).due;
 }
 
 function quickActionAttrs() {
@@ -191,7 +208,10 @@ function consultationTask(entry,id,source=false) {
 
 function quickEntryTrail(activity) {
   const entry = data.quickEntries?.find(e=>e.id===activity.id);
-  if (!entry) return '';
+  if (!entry) {
+    const visit=activity.visitId && packVisitById(activity.visitId);
+    return visit ? recordLink('pack-visit',visit.id,visit.purpose) : '';
+  }
   const sample = entry.sampleId && data.fieldSamples.find(s=>s.id===entry.sampleId);
   const label = [activity.replyResult || (activity.replyDeliveryId&&'견적 회신'),entry.templateName, sample && quickSampleName(sample)].filter(Boolean);
   const visit = entry.targetKind==='visit' && packVisitById(entry.targetId);
@@ -222,14 +242,15 @@ function quickContext(kind,row,taskId) {
   const tasks=pendingQuickTasks(kind,row);
   // Separate work can be selected explicitly but must not stand in for a customer appointment.
   const canAddVisitPlan = visit && !tasks.some(t=>t.visitPlan);
+  const contactPlan=visit && visitContactPlan(row);
   const task=tasks.find(t=>t.id===taskId) || (canAddVisitPlan ? undefined : tasks[0]);
   return {
     kind,row,samples,order,tasks,task,stage:quickStage(kind,row,order,samples),
     company:lead ? row.company : visit || deal ? customer(row.accountId) : row.name,
     contact:lead ? row.name : deal ? account(row.accountId)?.contact : row.contact, interest:row.modelInterest || '',
     canAddVisitPlan,
-    baseDate:(order && row.reorderDue!==row.due ? row.reorderDue : visit ? visitContactDue(row) : row.followUp || row.due) || '',
-    baseTitle:(visit && quickScheduledVisit(row) ? '' : row.nextAction) || '',
+    baseDate:(order && row.reorderDue!==row.due ? row.reorderDue : visit ? contactPlan.due : row.followUp || row.due) || '',
+    baseTitle:(visit ? canAddVisitPlan && contactPlan.title : row.nextAction) || '',
   };
 }
 
@@ -286,8 +307,9 @@ function quickChoose(restore=false) {
     const owner=ownerName(row.owner);
     const key=kind+'|'+row.id;
     const tasks=pending.get(row.id)||[];
-    const planned=lead?row.followUp:visit?row.reorderDue||visitContactDue(row):'';
-    const schedules=tasks.length ? tasks : [{due:planned,title:visit&&!quickScheduledVisit(row)?row.nextAction:lead&&planned?'다음 연락':''}];
+    const contactPlan=visit && visitContactPlan(row);
+    const planned=lead?row.followUp:visit?row.reorderDue||contactPlan.due:'';
+    const schedules=tasks.length ? tasks : [{due:planned,title:visit?contactPlan.title:lead&&planned?'다음 연락':''}];
     schedules.sort((a,b)=>Number(b.due===today)-Number(a.due===today)||a.due.localeCompare(b.due)
       ||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
     const rank=recent.indexOf(key);

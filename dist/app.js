@@ -839,9 +839,10 @@ function activityBlock(list, title = '활동 이력') {
   const personal = list.filter(log=>contactTypes.has(log.type)||log.type==='메모')
     .sort((a,b)=>activityWhen(b).localeCompare(activityWhen(a)));
   const changes = list.filter(log=>!contactTypes.has(log.type)&&log.type!=='메모');
+  if (!list.length) return '';
   return `<div class="record-log">
-    <h3 class="subhead">${title} · 상담·메모 ${personal.length}건</h3>
-    ${personal.length?activityRows(personal.slice(0,3)):'<p class="panel-caption">아직 기록한 상담이나 메모가 없습니다.</p>'}
+    ${personal.length ? `<h3 class="subhead">${title} · 상담·메모 ${personal.length}건</h3>
+      ${activityRows(personal.slice(0,3))}` : ''}
     ${personal.length>3?`<details class="record-fold" data-fold="prior"><summary>이전 상담·메모 ${personal.length-3}건</summary>${activityRows(personal.slice(3),false)}</details>`:''}
     ${changes.length?`<details class="record-fold" data-fold="events"><summary>업무 변경 이력 · ${changes.length}건</summary>${timeline(changes)}</details>`:''}
   </div>`;
@@ -866,14 +867,23 @@ function activityComposer(kind, item, label) {
 }
 
 function recordHistory(kind, item, leadVisit = null) {
-  const list = data.activities.filter(log => kind === 'account' ? log.accountId === item.id : log.recordId === item.id);
-  const linkedLead = kind === 'lead' && (item.dealId || leadVisit);
-  const title = linkedLead ? '리드 활동 이력' : '활동 이력';
+  const recordIds = new Set([item.id]);
+  if (kind==='lead') {
+    if (item.dealId) recordIds.add(item.dealId);
+    if (leadVisit) {
+      recordIds.add(leadVisit.id);
+      if (leadVisit.dealId) recordIds.add(leadVisit.dealId);
+      for (const order of data.packReorders) if (order.visitId===leadVisit.id && order.dealId) recordIds.add(order.dealId);
+    }
+  }
+  // A customer may have several inquiries. Only the customer view spans the account.
+  const list = data.activities.filter(log => kind==='account' ? log.accountId===item.id
+    : recordIds.has(log.recordId) || (leadVisit && log.visitId===leadVisit.id));
+  const title = kind==='lead' ? '영업 활동 이력' : '활동 이력';
   return `<section class="record-activity" aria-label="${title}">
     ${recordFollowups(kind,item,leadVisit)}
     ${kind === 'ticket' ? activityComposer(kind,item,'활동 추가') : ''}
     ${activityBlock(list,title)}
-    ${linkedLead ? activityComposer(kind,item,'기존 리드에 활동 추가') : ''}
   </section>`;
 }
 

@@ -140,7 +140,7 @@ document.addEventListener('toggle', event => {
 function salesFollowupActions(task) {
   if (!canEdit(task)) return '';
   if (task.status === '완료') return workflowForm('followup', 'reopen', task, '', '다시 대기로', 'button');
-  const complete = workflowForm('followup', 'complete', task, '', '완료 처리', 'button');
+  const complete = sampleTaskAction(task) || workflowForm('followup', 'complete', task, '', '완료 처리', 'button');
   if (task.originKey) return complete;
   const fields = `<div class="form-grid">
     ${ownerField(task.owner)}
@@ -318,33 +318,10 @@ function reviewContactDates() {
     if (id && date && (!last.has(id) || last.get(id)<date)) last.set(id,date);
   }
   const entries = new Map(data.quickEntries.map(entry=>[entry.id,entry]));
-  // A quick visit writes both an activity and a pack contact, with different IDs.
-  // Match the two copies of an unanswered call without skipping other calls that day.
-  const missedVisits = new Map();
-  const key = (...parts)=>JSON.stringify(parts);
+  // The workspace already includes contact-only calls and pairs copies by visit.
   for (const log of data.activities) {
-    if (!contactTypes.has(log.type)) continue;
-    const entry = entries.get(log.id);
-    const visitId = entry?.targetKind==='visit' && entry.targetId;
-    if (entry?.templateName==='부재중') {
-      if (visitId) {
-        const pair = key(visitId,log.owner,log.date,log.text);
-        missedVisits.set(pair,(missedVisits.get(pair)||0)+1);
-      }
-      continue;
-    }
-    touch(visitId || log.recordId,activityWhen(log));
-  }
-  for (const c of data.packContacts) {
-    if (!contactTypes.has(c.channel)) continue;
-    if (missedVisits.size) {
-      const pair = key(c.visitId,c.actor,c.createdAt,c.note);
-      if (missedVisits.get(pair)) {
-        missedVisits.set(pair,missedVisits.get(pair)-1);
-        continue;
-      }
-    }
-    touch(c.visitId,c.occurredOn);
+    if (!contactTypes.has(log.type) || entries.get(log.id)?.templateName==='부재중') continue;
+    touch(log.visitId || log.recordId,activityWhen(log));
   }
   for (const v of data.fieldVisits) {
     if (contactTypes.has(v.channel)) touch(v.id,v.visitedOn);
@@ -363,7 +340,7 @@ function salesReviewRows(owner,today,days) {
   const plannedQuotes=new Map(quoteFollowups().filter(t=>t.kind==='quote').map(t=>[t.targetId,t]));
   const scheduled=new Map();
   for (const t of pending) {
-    const target=visitByTask.get(t.id)||visits.get(t.targetId)?.id||t.targetId;
+    const target=t.visitId||visitByTask.get(t.id)||visits.get(t.targetId)?.id||t.targetId;
     if (!scheduled.has(target)) scheduled.set(target,[]);
     scheduled.get(target).push(t);
   }
@@ -382,7 +359,7 @@ function salesReviewRows(owner,today,days) {
     const due=planned?.due || (plannedDate>=today ? plannedDate : '');
     const entry={name,company,owner:item.owner,kind:kind==='visit'?'pack-visit':kind,id:item.id,
       stage:quickDisplayStage(kind,item),when:date||start,contacted:Boolean(date),
-      task:tasks[0],otherTasks:Math.max(0,tasks.length-1),due,next:planned?.title||item.nextAction,
+      task:tasks[0],otherTasks:Math.max(0,tasks.length-1),due,next:planned?.title||(kind==='visit'?visitContactPlan(item).title:item.nextAction),
       action:action('quick-open','빠른 입력','',kind+'|'+item.id)};
     if(date && !tasks.length && !due)lists.unscheduled.push(entry);
     if(entry.when && entry.when.slice(0,10)<=cutoff)lists.inactive.push(entry);
@@ -394,7 +371,7 @@ function salesReviewRows(owner,today,days) {
     inspect('lead',l,l.company,l.application||l.topic||l.name,l.date,l.followUp);
   }
   for(const v of data.fieldVisits)if(v.disposition==='진행'&&!ordered.has(v.id)){
-    inspect('visit',v,customer(v.accountId),v.purpose,v.visitedOn,v.due);
+    inspect('visit',v,customer(v.accountId),v.purpose,v.visitedOn,visitContactDue(v));
   }
   for(const {quote,delivery,visit} of unansweredDeliveries()) {
     const assigned=delivery.replyOwner||quote.dealOwner;
@@ -410,7 +387,7 @@ function salesReviewRows(owner,today,days) {
   const delays=new Map((data.postponed||[]).map(row=>[row.followupId,row]));
   const same=new Map();
   for(const task of pending.filter(inScope)) {
-    const group=JSON.stringify([task.accountId||task.targetId,task.owner,task.due,normalizeSearch(task.title).replace(/\s+/g,'')]);
+    const group=JSON.stringify([task.visitId||task.accountId||task.targetId,task.owner,task.due,normalizeSearch(task.title).replace(/\s+/g,'')]);
     const target=followupTargetTitle(task);
     const company=task.accountId?customer(task.accountId):target;
     const row={kind:'followup',id:task.id,company,owner:task.owner,name:task.title,when:task.due,
@@ -518,10 +495,9 @@ function customerChronology(id) {
   const deals=new Map(data.deals.filter(d=>d.accountId===id).map(d=>[d.id,d]));
   const visits=new Map(data.fieldVisits.filter(v=>v.accountId===id).map(v=>[v.id,v]));
   const quotes=new Map(data.quotes.filter(q=>deals.has(q.dealId)).map(q=>[q.id,q]));
-  const activityVisits=new Map(data.quickEntries.filter(e=>e.targetKind==='visit').map(e=>[e.id,e.targetId]));
   const push=(date,type,label,link)=>entries.push({date,type,label,link});
   for(const a of data.activities)if(a.accountId===id&&(contactTypes.has(a.type)||a.type==='메모')){
-    const deal=deals.get(a.recordId),visit=visits.get(activityVisits.get(a.id));
+    const deal=deals.get(a.recordId),visit=visits.get(a.visitId);
     push(activityWhen(a),a.type,a.text,deal?recordLink('deal',deal.id,deal.name):visit?recordLink('pack-visit',visit.id,visit.purpose):escapeHtml(ownerName(a.owner)));
   }
   for(const v of visits.values()) push(v.visitedOn,'용기 상담',v.needs,recordLink('pack-visit',v.id,v.purpose));

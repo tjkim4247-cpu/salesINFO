@@ -80,6 +80,7 @@ async function ecoChange(db,user,visit,receipt,values) {
     if (shippedOn>time().slice(0,10) || shippedOn<visit.visitedOn) fail(422,'접수일부터 오늘 사이의 출고일을 입력해 주세요.');
     const tracking=field(values,'tracking','운송장 번호',80,true);
     const sampleIds=JSON.parse(receipt.decisionsJson).filter(r=>r.sampleId && !r.reason).map(r=>r.sampleId);
+    writes.push(...await sampleAppointmentWrites(db,user,visit,sampleIds));
     writes.push(statement(db,"UPDATE field_samples SET status='배송 중' WHERE visitId=? AND id IN (SELECT value FROM json_each(?)) AND status='전달 대기'",[visit.id,JSON.stringify(sampleIds)]),
       statement(db,"UPDATE eco_sample_requests SET status='출고 완료', shippedOn=?, tracking=? WHERE visitId=?",[shippedOn,tracking,visit.id]),
       statement(db,'UPDATE field_visits SET nextAction=?,due=? WHERE id=?',['원문 출고 안내 및 수령 확인',shippedOn,visit.id]));

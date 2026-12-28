@@ -61,9 +61,12 @@ function packNextStep(visit) {
   const quote = data.quotes.find(item => item.id === visit.quoteId);
   if (quote) return quoteNextStep(quote);
   const appointment = visitNextTask(visit);
-  if (appointment) return {...base,title:appointment.title,due:appointment.due,owner:appointment.owner,
-    command:'followup',id:appointment.id};
-  if (quickScheduledVisit(visit)) base.due='';
+  if (appointment) {
+    const target=sampleTaskStep(appointment) || {command:'followup',id:appointment.id};
+    return {...base,...target,title:appointment.title,due:appointment.due,owner:appointment.owner};
+  }
+  const contactPlan=visitContactPlan(visit);
+  base.due=contactPlan.due;
   const plan = pendingSamplePlan(visit);
   if (plan) return step(samplePlanAction(plan),'pack-samples');
   const receipt = ecoFor(visit.id);
@@ -85,7 +88,7 @@ function packNextStep(visit) {
   const replacement = samples.find(item => ['변경 요청', '제공 불가'].includes(item.status)
     && !samples.some(candidate => candidate.replacesId === item.id));
   if (replacement) return step('대체 샘플 기록', 'pack-replace', replacement.id, replacement.reviewOn);
-  return samples.length ? step(!quickScheduledVisit(visit) && visit.nextAction || '후속 상담 기록', 'pack-contact') : step('샘플 전달 계획 등록', 'pack-samples');
+  return samples.length ? step(contactPlan.title || '후속 상담 기록', 'pack-contact') : step('샘플 전달 계획 등록', 'pack-samples');
 }
 function packResults() {
   const search = packSearch.trim().toLocaleLowerCase();
@@ -254,11 +257,9 @@ function showPackVisit(id) {
     ${facts([['발주일', order.orderedOn], ['납품 요청일', order.deliveryOn], ['발주 근거', order.reference]])}
     ${quoteItemsTable(order)}<p>공급가 ${krw(order.net)} · 세액 ${krw(order.tax)}</p></section>` : '';
   const current = visitSchedule(visit);
-  const actionTitle = current?.status==='완료' ? '완료 · '+current.title : current?.title || visit.nextAction;
-  const contactDue = visitContactDue(visit);
-  // Paused and closed consultations still accept contacts through the existing form.
-  const activity = editable ? quickLink('visit',visit,{showTasks:false,label:'＋ 영업 활동 기록'})
-    : canEdit(visit) ? action('pack-contact','＋ 영업 활동 기록','primary',id) : '';
+  const {title,due:contactDue}=visitContactPlan(visit);
+  const actionTitle=title || (current?.status==='완료' ? '완료 · '+current.title : '미정');
+  const activity = visitActivityButton(visit);
   openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${activity ? `<div class="record-head">${activity}</div>` : ''}${packFlowHeader(visit)}
     ${recordFollowups('visit',visit)}
     <section class="pack-visit-facts" aria-label="상담 정보">
@@ -325,10 +326,42 @@ function packSamplesEditor(visit, prior = null, due = '') {
     <div data-pack-lines>${packSampleRow(prior)}</div>${action('pack-add-line', '+ 파트 추가')}`;
   openDialog(prior ? '대체 샘플 기록' : '샘플 전달 기록', visit.purpose, packForm('samples', visit, fields, '샘플 저장'));
 }
+function scheduledSamples(visit,task=visitSchedule(visit,true)) {
+  if (!task?.visitPlan) return [];
+  const entry=data.quickEntries.find(e=>e.targetKind==='visit' && e.targetId===visit.id && e.followupId===task.id);
+  return sampleAppointmentTargets(visit,task,packSamplesFor(visit.id),entry?.sampleId);
+}
+
+function sampleTaskStep(task) {
+  const visit=task.visitPlan && task.status==='대기' && packVisitById(task.visitId);
+  if (!visit || !canEdit(visit)) return null;
+  const samples=scheduledSamples(visit,task);
+  if (!samples.length) return null;
+  const eco=ecoFor(visit.id);
+  const phase=sampleMilestone(samples[0]);
+  if (phase==='ship' && eco?.status==='출고 대기' && eco.decisions.some(d=>d.sampleId===samples[0].id)) {
+    return {command:'pack-eco-ship',label:'실제 출고 기록',id:visit.id};
+  }
+  const quote=data.quotes.find(q=>q.id===visit.quoteId);
+  const locked=packOrderFor(visit.id) || quote && !['초안','반려'].includes(quote.status);
+  if (locked && !(eco && phase==='receive')) return null;
+  if (samples.length>1) return {command:'pack-visit',label:'샘플 '+samples.length+'건 보기',id:visit.id};
+  const label={ship:'발송 처리',deliver:'전달 처리',receive:'수령 확인',review:'평가 기록'}[phase];
+  return {command:phase==='review'?'pack-evaluate':'pack-deliver',label,id:samples[0].id};
+}
+
+function sampleTaskAction(task) {
+  const step=sampleTaskStep(task);
+  return step ? action(step.command,step.label,'',step.id) : '';
+}
+
 function packAssessment(sample, deliver) {
   const visit = packVisitById(sample.visitId);
   const fields = deliver ? field('실제 전달일', input('deliveredOn', day(), 'type="date" required')) : field('고객 평가', select('status', ['채택', '변경 요청', '보류', '탈락'], sample.status, 'required', '결과 선택')) + memo('고객 의견·변경 이유', 'feedback', sample.feedback);
-  openDialog(deliver ? '샘플 전달 확인' : '고객 평가', sample.spec.name, packForm(deliver ? 'deliver' : 'evaluate', visit, `<div class="form-grid">${fields}${field('다음 확인일', input('reviewOn', sample.reviewOn, 'type="date"'))}</div>`, '저장', `data-sample-id="${sample.id}"`) + attachmentPanel('sample',sample.id,'샘플 사진·평가 자료',canEdit(visit)));
+  const targets=scheduledSamples(visit);
+  const hint=targets.some(t=>t.id===sample.id)
+    ? `<p class="panel-caption">${targets.length>1?'같은 일정에 남은 샘플을 모두 처리하면 상담 일정이 완료됩니다.':deliver?'전달 확인과 함께 연결된 상담 일정이 완료됩니다.':'평가를 기록하면 상담 일정이 완료됩니다. 보류하면 다음 확인일로 변경됩니다.'}</p>` : '';
+  openDialog(deliver ? '샘플 전달 확인' : '고객 평가', sample.spec.name, packForm(deliver ? 'deliver' : 'evaluate', visit, `${hint}<div class="form-grid">${fields}${field('다음 확인일', input('reviewOn', sample.reviewOn, 'type="date"'))}</div>`, '저장', `data-sample-id="${sample.id}"`) + attachmentPanel('sample',sample.id,'샘플 사진·평가 자료',canEdit(visit)));
 }
 function packPriceEditor(visit, order = false, due = '') {
   const quote = data.quotes.find(q => q.id === visit.quoteId);
@@ -409,22 +442,36 @@ function packWorkItems() {
       && t.title===v.nextAction && t.owner===v.owner && t.due===v.due);
     if (!samples.length && !quote) return scheduled ? [] : [task(v.nextAction, v.due)];
     const tasks = [];
+    const covered=new Set(scheduledSamples(v).map(s=>s.id));
+    const reminders=new Map();
     for (const s of samples) {
       const label = s.spec.name;
-      if (s.status === '전달 대기') tasks.push(task((s.delivery === '택배' ? '발송 대기' : '방문 전달') + ' · ' + label, s.plannedOn));
-      if (s.status==='배송 중') tasks.push(task('샘플 수령 확인 · '+label,s.reviewOn));
+      const phase=sampleMilestone(s);
+      if (phase && !covered.has(s.id) && !(ordered && phase==='review')) {
+        const due=sampleMilestoneDue(s);
+        const key=phase+'|'+due;
+        if (!reminders.has(key)) reminders.set(key,{phase,due,labels:[]});
+        reminders.get(key).labels.push(label);
+      }
       if (ordered) continue;
-      if (s.status === '평가 대기' || s.status === '보류') tasks.push(task('고객 평가 확인 · ' + label, s.reviewOn));
       if (['변경 요청', '제공 불가'].includes(s.status) && !samples.some(r => r.replacesId === s.id)) tasks.push(task('대체 샘플 확인 · ' + label, s.reviewOn));
     }
+    for (const {phase,due,labels} of reminders.values()) {
+      const title={ship:'발송 대기',deliver:'방문 전달',receive:'샘플 수령 확인',review:'고객 평가 확인'}[phase];
+      tasks.push(task(title+' · '+labels[0]+(labels.length>1?' 외 '+(labels.length-1)+'건':''),due));
+    }
+    // A web request may only have a generated next action, without a stored
+    // appointment. Do not reissue its old shipping reminder after delivery.
+    const autoPlan = samples.length && generatedSamplePlan(v);
     if (pendingNotice) tasks.push(task('원문 출고 안내',eco.shippedOn));
     if (quote && (quoteWork(quote) || linkedRequest(quote))) return tasks;
     if (quote?.status==='승인' && !ordered) {
       const next=packNextStep(v);
       tasks.push({...task(next.title,next.due),stage:quote.acceptedOn ? packAcceptanceStage : ''});
     } else if (!ordered && (!scheduled || quote) && (!tasks.length || v.due && v.channel !== '웹 신청' && !eco)) {
-      const next=eco && samples.some(s=>s.status==='채택')?'채택 조합 견적 작성':v.nextAction;
-      if (quote?.status !== '승인 대기') tasks.push(task(quote ? quoteNextStep(quote).title : next, v.due));
+      if (autoPlan && !quote) {
+        if (!tasks.length && samples.some(s=>s.status==='채택')) tasks.push(task('채택 조합 견적 작성',''));
+      } else if (quote?.status !== '승인 대기') tasks.push(task(quote ? quoteNextStep(quote).title : v.nextAction, v.due));
     }
     return tasks;
   }));
@@ -513,7 +560,7 @@ function handlePackClick(cmd, id, control) {
     case 'pack-next': {
       const finished=visitSchedule(visit)?.status==='완료';
       openDialog(finished?'다음 행동 등록':'다음 행동 수정',visit.purpose,packForm('next',visit,`<div class="form-grid">
-        ${field('다음 행동',input('nextAction',finished?'':visit.nextAction,quickActionAttrs(visit)))}
+        ${field('다음 행동',input('nextAction',visitContactPlan(visit).title,quickActionAttrs(visit)))}
         ${field('기한',input('due',visitContactDue(visit),'type="date" required'))}</div>`,'저장'));
       break;
     }

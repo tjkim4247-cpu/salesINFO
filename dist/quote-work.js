@@ -231,12 +231,8 @@ function latestQuoteContact(q) {
   for(const a of data.activities){
     const e=entries.get(a.id);
     if(!contactTypes.has(a.type) || e?.templateName==='부재중') continue;
-    if(a.recordId===q.dealId || (visit && e?.targetKind==='visit' && e.targetId===visit.id))
+    if(a.recordId===q.dealId || (visit && a.visitId===visit.id))
       notes.push({text:a.text,at:activityWhen(a),who:a.owner});
-  }
-  if(visit) for(const c of data.packContacts){
-    if(c.visitId===visit.id && contactTypes.has(c.channel) && !data.activities.some(a=>a.date===c.createdAt && a.text===c.note && entries.get(a.id)?.targetId===visit.id))
-      notes.push({text:c.note,at:c.createdAt,who:c.actor});
   }
   return notes.sort((a,b)=>b.at.localeCompare(a.at))[0];
 }

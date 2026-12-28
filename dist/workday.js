@@ -122,7 +122,7 @@ function workdayRow(item, calendarActions) {
   const task=item.kind==='followup' && !workdayCompleted && workById(item.id);
   const actions=task && canEdit(task) ? `<div class="workday-actions">
     ${quickFollowupLink(task,true)}
-    ${workflowForm('followup','complete',task,'','완료','button')}
+    ${sampleTaskAction(task) || workflowForm('followup','complete',task,'','완료','button')}
     ${item.canMove?`<button type="button" class="button" data-workday-edit-due="${escapeHtml(item.id)}">기한 변경</button>`:''}
   </div>`:'';
   const reassign = item.canMove && hasTeamEdit() ? `<button type="button" class="workday-row-action" data-workday-edit-owner="${escapeHtml(item.id)}">담당자 변경</button>` : '';

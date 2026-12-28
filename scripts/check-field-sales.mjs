@@ -494,7 +494,9 @@ await ecoAction(intakeVisit.id,'evaluate',{sampleId:deliveredId,status:'채택',
 await ecoAction(intakeVisit.id,'quote',{...customQuote,lines:[{sampleId:deliveredId,boxes:1,unitPrice:151}]});
 const adoptedQuote=(await snapshot()).fieldVisits.find(v=>v.id===intakeVisit.id).quoteId;
 const quoteBeforeCall = (await snapshot()).quotes.find(q=>q.id===adoptedQuote);
-assert.equal((await quickEco('B','price',testCall.followupId)).followupId,testCall.followupId);
+assert.equal((await snapshot()).followups.find(t=>t.id===testCall.followupId).status,'완료');
+const priceCall=await quickEco('B','price');
+assert.notEqual(priceCall.followupId,testCall.followupId);
 assert.deepEqual((await snapshot()).quotes.find(q=>q.id===adoptedQuote),quoteBeforeCall);
 for (const action of ['submit','approve']) {
   const {version}=(await snapshot()).quotes.find(q=>q.id===adoptedQuote);
@@ -506,13 +508,15 @@ await ecoAction(intakeVisit.id,'order',{...orderForm,quoteId:adoptedQuote,refere
 const firstOrder=(await snapshot()).fieldOrders.find(o=>o.visitId===intakeVisit.id);
 assert.equal(firstOrder.quoteId,adoptedQuote);
 assert.equal(firstOrder.items[0].sampleId,deliveredId);
-assert.equal((await quickEco('C','repeat',testCall.followupId)).followupId,testCall.followupId);
+assert.equal((await quickEco('C','repeat',priceCall.followupId)).followupId,priceCall.followupId);
 await ecoAction(intakeVisit.id,'cadence',{reorderDue:today});
 const afterCall=await snapshot();
 assert.deepEqual(afterCall.fieldOrders.find(o=>o.visitId===intakeVisit.id),firstOrder);
-assert.equal(afterCall.followups.find(f=>f.id===testCall.followupId).due,today);
+assert.equal(afterCall.followups.find(f=>f.id===priceCall.followupId).due,today);
 assert.equal(afterCall.fieldVisits.find(v=>v.id===intakeVisit.id).due,today);
-assert.equal(afterCall.quickEntries.filter(q=>q.followupId===testCall.followupId).length,3);
+assert.equal(afterCall.quickEntries.filter(q=>q.followupId===testCall.followupId).length,1);
+assert.equal(afterCall.quickEntries.filter(q=>q.followupId===priceCall.followupId).length,2);
+assert.equal(afterCall.activities.filter(a=>a.visitId===intakeVisit.id && a.id===testCall.id).length,1);
 const orderedVisit=afterCall.fieldVisits.find(v=>v.id===intakeVisit.id);
 const separate=await request('/api/quick-entries',{kind:'visit',targetId:orderedVisit.id,requestId:'E-'+'D1'.repeat(16),
   version:orderedVisit.version,channel:'전화 상담',note:'납품 후 포장 확인',schedule:true,plan:'extra',title:'내부 출고 검토',due},200,'owner');
@@ -577,6 +581,7 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   const after = await snapshot();
   assert.equal(after.packContacts.filter(c=>c.visitId===visitId).length,1);
   assert.equal(after.activities.find(a=>a.id===first.id).text,log.note);
+  assert.deepEqual(after.activities.filter(a=>a.visitId===visitId && a.text===log.note).map(a=>a.id),[first.id]);
   assert.equal(after.quickEntries[0].sampleId,selected.id);
   assert.equal(after.fieldSamples.find(s=>s.id===selected.id).status,'평가 대기');
   const task = after.followups.find(f=>f.id===first.followupId);
@@ -698,6 +703,9 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   assert.equal(ready.samplePlan.confirmedBy,'owner');
   assert.equal((await samplesFor(first.id)).length,0);
   assert.equal((await snapshot()).packContacts.filter(c=>c.visitId===first.id).length,1);
+  const confirmedLogs=(await snapshot()).activities.filter(a=>a.visitId===first.id && a.text===confirm.note);
+  assert.equal(confirmedLogs.length,1);
+  assert.equal(confirmedLogs[0].accountId,first.accountId);
   plan.version=ready.version;
   await adminChange({...plan,address:''},422);
   await adminChange({...plan,action:'samples',...delivery},409);
@@ -728,6 +736,8 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   assert.equal(pending.samplePlan.model,'고객 요청 180');
   await request(path,{action:'contact',id:pending.id,version:pending.version,note:'고객이 대체품에 동의',channel:'전화 상담',occurredOn:today,nextAction:'파트 확정',due});
   const contact = (await snapshot()).packContacts.find(c=>c.visitId===pending.id);
+  assert.equal((await snapshot()).activities.filter(a=>a.visitId===pending.id && a.text===contact.note).length,1);
+  await request('/api/records',{kind:'lead',action:'activity',id:pending.leadId,values:{type:'메모',text:'이전 화면에서 기록'}},409);
   const confirmExisting = {action:'confirm-model',id:pending.id,version:pending.version+1,contactId:contact.id,due,lines};
   await request(path,{...confirmExisting,contactId:ready.samplePlan.contactId},422);
   await request(path,confirmExisting);
@@ -742,7 +752,11 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   const previousPlan = {...updated.samplePlan,confirmed:updated.samplePlan.confirmed.map(
     ({modelItemId,modelCode,...part})=>({...part,model:'이전 도시락 모델'}))};
   await db.prepare('UPDATE field_visits SET samplePlanJson=? WHERE id=?').bind(JSON.stringify(previousPlan),pending.id).run();
-  await request(path,{...plan,id:pending.id,version:updated.version,delivery:'방문 예정',address:''});
+  const nextAction='샘플 방문 전달 확인';
+  await request(path,{action:'next',id:pending.id,version:updated.version,nextAction,due:today});
+  const reserved=(await appointment(pending.id))[0];
+  await request(path,{...plan,id:pending.id,version:(await byLead(pending.leadId)).version,delivery:'방문 예정',address:''});
+  assert.deepEqual(await appointment(pending.id),[reserved]);
   assert.equal((await samplesFor(pending.id)).length,1);
   assert.equal((await byLead(pending.leadId)).samplePlan.confirmed[0].model,'이전 도시락 모델');
   assert.equal((await samplesFor(pending.id))[0].spec.modelItemId,body.itemId);
@@ -829,6 +843,35 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   assert.equal((await appointment(one.id)).length,1);
   assert.equal((await appointment(two.id))[0].title,two.nextAction);
   console.log('별도 업무 유지, 완료된 고객 약속의 새 일정 등록 및 중복 방지 통과');
+}
+
+{
+  // A visit appointment covers the remaining parts of the same shipment only.
+  const parcel = await request(path,{...visit,requestId:'V-'+'F1'.repeat(16),nextAction:'샘플 발송 택배로 발송',due:today});
+  const current = async ()=>(await snapshot()).fieldVisits.find(v=>v.id===parcel.id);
+  const update = async (action,values)=>request(path,{action,id:parcel.id,version:(await current()).version,...values});
+  const tasks = async ()=>(await snapshot()).followups.filter(t=>t.visitId===parcel.id);
+  const ship = (await tasks()).find(t=>t.visitPlan);
+  const other = await request('/api/followups',{action:'create',values:{targetKind:'visit',targetId:parcel.id,title:'샘플 발송 비용 확인',due:today}},201);
+  await update('samples',{...delivery,delivery:'택배',address:'합성 수령처'});
+  const parts=(await snapshot()).fieldSamples.filter(s=>s.visitId===parcel.id);
+  assert.equal(parts.length,2);
+  for (const [index,s] of parts.entries()) {
+    await update('deliver',{sampleId:s.id,deliveredOn:today,reviewOn:due});
+    assert.equal((await tasks()).find(t=>t.id===ship.id).status,index===0?'대기':'완료');
+  }
+  await update('next',{nextAction:'고객 평가 확인',due});
+  const review=(await tasks()).find(t=>t.visitPlan && t.status==='대기');
+  await update('evaluate',{sampleId:parts[0].id,status:'채택'});
+  assert.equal((await tasks()).find(t=>t.id===review.id).status,'대기');
+  const later=new Date(Date.parse(due)+86400000).toISOString().slice(0,10);
+  await update('evaluate',{sampleId:parts[1].id,status:'보류',feedback:'재확인',reviewOn:later});
+  assert.equal((await tasks()).find(t=>t.id===review.id).due,later);
+  assert.equal((await current()).due,later);
+  await update('evaluate',{sampleId:parts[1].id,status:'채택'});
+  assert.equal((await tasks()).find(t=>t.id===review.id).status,'완료');
+  assert.equal((await tasks()).find(t=>t.id===other.id).status,'대기');
+  console.log('복수 샘플 발송·평가 일정, 보류일 변경 및 별도 업무 보존 통과');
 }
 
 // The model and the requested part have separate catalog identities.

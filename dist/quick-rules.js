@@ -31,6 +31,56 @@ function quickNeedsSample(template) {
   return template.part || template.guide === '샘플 평가';
 }
 
+// Only a primary appointment can stand in for a sample reminder. A task with a
+// similar name, a different due date or a different visit must remain independent.
+function sampleMilestone(sample) {
+  if (sample.status==='전달 대기') return sample.delivery==='택배' ? 'ship' : 'deliver';
+  if (sample.status==='배송 중') return 'receive';
+  if (sample.status==='평가 대기' || sample.status==='보류') return 'review';
+  return '';
+}
+
+function sampleMilestoneDue(sample) {
+  return sample.status==='전달 대기' ? sample.plannedOn : sample.reviewOn;
+}
+
+const sampleReminderTitles={ship:'샘플 발송 확인',deliver:'샘플 방문 전달 확인',receive:'샘플 수령 확인',review:'고객 평가 확인'};
+
+function generatedSamplePlan(visit) {
+  return ['웹 신청','샘플실 전화 예약'].includes(visit.channel) &&
+    ['요청 샘플 발송 확인','샘플 발송 확인','샘플 방문 전달 확인','샘플 출고','샘플실 방문 전달',
+      '원문 출고 안내 및 수령 확인','샘플 수령·고객 평가 확인'].includes(visit.nextAction);
+}
+
+// No active customer appointment. Pick the earliest remaining sample date,
+// using the same default for the display and the server's change check.
+function remainingVisitPlan(visit,samples,completed) {
+  const fallback=completed ? {title:'',due:''} : {title:visit.nextAction,due:visit.due};
+  if (visit.disposition!=='진행' || visit.quoteId || !samples.length || (!completed && !generatedSamplePlan(visit))) return fallback;
+  const next=samples.filter(s=>sampleMilestone(s) && sampleMilestoneDue(s))
+    .sort((a,b)=>sampleMilestoneDue(a).localeCompare(sampleMilestoneDue(b)) || a.id.localeCompare(b.id))[0];
+  return next ? {title:sampleReminderTitles[sampleMilestone(next)],due:sampleMilestoneDue(next)} : {title:'',due:''};
+}
+
+function sampleAppointmentTargets(visit,task,samples,sampleId) {
+  if (!task?.visitPlan || task.visitId!==visit.id || task.status!=='대기' ||
+      task.owner!==visit.owner || visit.disposition!=='진행') return [];
+  const title=task.title.replace(/[\s·()]/g,'');
+  const matches={
+    ship:/^(?:요청)?샘플(?:택배)?(?:발송|출고)(?:대기|확인|예정|택배로발송)?$/,
+    deliver:/^샘플(?:실)?방문전달(?:확인|예정)?$/,
+    receive:/^(?:고객)?샘플수령(?:여부)?확인$/,
+    review:/^(?:(?:샘플)?고객평가|샘플평가|고객샘플평가|포장테스트|샘플테스트)(?:결과|의견|회신)?(?:확인|요청후확인|및채택여부기록)?$/
+  };
+  const delivery=/^(?:요청)?샘플(?:준비및)?전달(?:확인|예정)?$/.test(title);
+  return samples.filter(s=>{
+    if (s.visitId!==visit.id || (sampleId && sampleId!==s.id) || sampleMilestoneDue(s)!==task.due) return false;
+    const phase=sampleMilestone(s);
+    if (phase==='review' && sampleId && /^(?:평가|테스트)?결과회신(?:확인)?$/.test(title)) return true;
+    return matches[phase]?.test(title) || (delivery && (phase==='deliver' || phase==='ship'));
+  });
+}
+
 // A visit can also own tasks created on its underlying pipeline deal.
 function matchesQuickTarget(kind,row,task,visitId) {
   if (visitId) return kind==='visit' && visitId===row.id;

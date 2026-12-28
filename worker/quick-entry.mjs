@@ -72,13 +72,13 @@ async function quickTarget(db, user, kind, id) {
   checkEditor(user, row);
   if (row.disposition !== '진행') fail(409, '진행 중인 상담을 선택해 주세요.');
   const [parts, orders] = await db.batch([
-    statement(db, 'SELECT id,specJson,status,deliveredOn FROM field_samples WHERE visitId=?', [id]),
+    statement(db, 'SELECT id,specJson,status,deliveredOn,delivery,plannedOn,reviewOn FROM field_samples WHERE visitId=?', [id]),
     statement(db, 'SELECT id FROM field_orders WHERE visitId=?', [id]),
   ]);
   return { row, samples:parts.results.map(s=>({...s, spec:JSON.parse(s.specJson)})), ordered:orders.results.length > 0 };
 }
 
-async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp) {
+async function quickTaskWrites(db, user, kind, row, ordered, samples, values, note, stamp) {
   const tasks = (await statement(db,`SELECT f.*,
     (SELECT MAX(q.independent) FROM quick_entries q WHERE q.followupId=f.id) AS independent
     FROM followups f WHERE f.status='대기' AND (targetId=? OR targetId=? OR visitId=?)
@@ -112,10 +112,11 @@ async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp
   const {title,due}=mode==='complete'?previous:followupFields(values,kind==='visit');
   if (mode!=='complete' && due < stamp.slice(0,10)) fail(422,'다음 연락일은 오늘 이후로 지정해 주세요.');
   let existingDate=previous?.due || (ordered ? row.reorderDue : row.followUp || row.due);
-  // visitContactDue hides the last completed appointment. It is not a date being changed.
-  if (kind==='visit' && mode==='create' && existingDate && existingDate===row.due &&
-      await statement(db,`SELECT 1 FROM followups WHERE visitId=? AND visitPlan=1 AND status='완료'
-        AND title=? AND due=?`,[row.id,row.nextAction,row.due]).first()) existingDate='';
+  if (kind==='visit' && mode==='create' && (!ordered || existingDate===row.due)) {
+    const completed=await statement(db,`SELECT 1 FROM followups WHERE visitId=? AND visitPlan=1 AND status='완료'
+      AND title=? AND due=?`,[row.id,row.nextAction,row.due]).first();
+    existingDate=remainingVisitPlan(row,samples,Boolean(completed)).due;
+  }
   if ((completing || mode!=='extra' && (existingDate && existingDate!==due || previous && previous.title!==title))
       && values.confirmChange!==true) fail(422,'기존 업무 또는 연락 일정의 변경을 확인해 주세요.');
   const writes=[];
@@ -240,7 +241,7 @@ async function saveQuickEntry(db, user, values) {
   if (channel === '메모' && values.schedule) fail(422,'메모는 연락 일정을 변경할 수 없습니다.');
   try {
     requireVersion(row,values.version);
-    const task = values.schedule || values.contextTaskId ? await quickTaskWrites(db,user,kind,row,ordered,values,note,stamp) : null;
+    const task = values.schedule || values.contextTaskId ? await quickTaskWrites(db,user,kind,row,ordered,samples,values,note,stamp) : null;
     const accountId = kind === 'account' ? row.id : row.accountId;
     const writes = [kind === 'visit' ? visitGuard(db,row) :
       statement(db,`UPDATE ${entities[kind].table} SET version=CASE WHEN version=? THEN version+1 END WHERE id=?`,[row.version,row.id])];
@@ -291,8 +292,8 @@ function visitAppointment(db, visit, stamp) {
   })];
 }
 
-async function syncQuickVisit(db, user, visit, fields) {
-  const task = await statement(db, "SELECT * FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'",[visit.id]).first();
+async function syncQuickVisit(db, user, visit, fields, matchedTask = null) {
+  const task = matchedTask || await statement(db, "SELECT * FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'",[visit.id]).first();
   if (!task) {
     if (!fields.nextAction || fields.owner && fields.nextAction===visit.nextAction && fields.due===visit.due) return [];
     return visitAppointment(db,{...visit,...fields},time());

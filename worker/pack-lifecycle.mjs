@@ -143,14 +143,16 @@ async function packLifecycleChange(db,user,visit,values) {
     const nextAction=field(values,'nextAction','다음 행동',140,!delivered);
     const due=calendarDate(values,'due','다음 연락일',!delivered);
     if (due && due<occurredOn) fail(422,'다음 연락일은 접촉일 이후로 지정해 주세요.');
+    const stamp=time();
     writes.push(insert(db,'pack_contacts',{id:idFor('VC'),visitId:visit.id,actor:user.id,occurredOn,note,orderId,nextAction,due,
-      channel:delivered?'납품 확인':choice(values,'channel','접촉 경로',['현장 방문','전화 상담','이메일']),createdAt:time()}));
+      channel:delivered?'납품 확인':choice(values,'channel','접촉 경로',['현장 방문','전화 상담','이메일']),createdAt:stamp}));
     if (!delivered) {
       writes.push(...await syncQuickVisit(db,user,visit,{nextAction,due}));
       writes.push(statement(db,'UPDATE field_visits SET nextAction=?,due=? WHERE id=?',[nextAction,due,visit.id]));
       if (await statement(db,'SELECT id FROM field_orders WHERE visitId=?',[visit.id]).first()) writes.push(statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[due,visit.id]));
     }
-    writes.push(logEntry(db,user,{id:visit.accountId,accountId:visit.accountId},'account',delivered?'납품 확인':'후속 상담',note,time()));
+    writes.push(delivered ? logEntry(db,user,{id:visit.accountId},'account','납품 확인',note,stamp)
+      : logEntry(db,user,visit,'visit','후속 상담',note,stamp));
   } else if (values.action === 'visit-edit') {
     const owner = await ownerFor(db,user,values.owner);
     const fields={owner,...packDemand(values),purpose:field(values,'purpose','상담 용도',80,true),contact:field(values,'contact','고객 담당자',65,true),

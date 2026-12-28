@@ -316,14 +316,18 @@ function followupsPage() {
 
 function recordFollowups(kind, item, leadVisit = null) {
   const visit = kind==='visit' ? item : leadVisit;
-  const list = visit ? visitFollowups(visit) : data.followups.filter(task => task.targetKind === kind && task.targetId === item.id);
-  if (!list.length && !canEdit(item)) return '';
+  const target = kind==='lead' ? leadActivityTarget(item,leadVisit) : {kind,row:item};
+  const editable = target.row && canEdit(target.row);
+  const list = visit ? visitFollowups(visit) : data.followups.filter(task =>
+    (task.targetKind===kind && task.targetId===item.id) ||
+    (kind==='lead' && item.dealId && task.targetKind==='deal' && task.targetId===item.dealId));
+  if (!list.length && !editable) return '';
   const pending = list.filter(t=>t.status==='대기').sort((a,b)=>a.due.localeCompare(b.due));
   const done = list.filter(t=>t.status!=='대기').sort((a,b)=>(b.completedAt||'').localeCompare(a.completedAt||''));
   const rows = tasks => tasks.map(task=>`<div class="record-task">${badge(taskLabel(task))}
     ${recordLink('followup',task.id,task.title)}<small>${task.visitPlan?'상담 일정 · ':''}${escapeHtml(ownerName(task.owner))}</small><time>${titleDate(task.due)}</time></div>`).join('');
   return `<section class="record-work"><div class="record-head"><h3 class="subhead">후속 업무 · 대기 ${pending.length}건</h3>
-    ${canEdit(item)?action('new-followup',['deal','lead','account','visit'].includes(kind)?'＋ 업무 추가':'＋ 후속 업무 추가','text',kind+'|'+item.id):''}</div>
+    ${editable?action('new-followup',['deal','lead','account','visit'].includes(kind)?'＋ 업무 추가':'＋ 후속 업무 추가','text',target.kind+'|'+target.row.id):''}</div>
     ${rows(pending.slice(0,3))}
     ${pending.length>3?`<details class="record-fold" data-fold="pending"><summary>다른 대기 업무 ${pending.length-3}건</summary>${rows(pending.slice(3))}</details>`:''}
     ${done.length?`<details class="record-fold" data-fold="done"><summary>완료한 업무 ${done.length}건</summary>${rows(done)}</details>`:''}
@@ -382,7 +386,7 @@ function showFollowup(id) {
   </section>`:'';
   const note=item.note && !logs.some(a=>a.text===item.note)?[['업무 메모',item.note]]:[];
   const edit = editable && item.status === '대기' ? action('edit-followup', '업무 수정', '', id) : '';
-  const transition = editable ? workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
+  const transition = editable ? sampleTaskAction(item) || workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
   const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
   const label = item.visitId ? '샘플 상담' : item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];

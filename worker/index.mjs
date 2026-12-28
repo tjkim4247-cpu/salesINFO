@@ -46,6 +46,37 @@ function identity(request) {
   return { id, email: email.trim().toLowerCase(), name: (name.trim() || email.trim() || '사용자').slice(0, 120) };
 }
 
+// Quick entries and older follow-up calls have both an activity and a contact.
+// Model confirmations can have only the contact. Join one-to-one without changing
+// stored history or copying a customer's unrelated conversations to a lead.
+function includeVisitContacts(activities, {fieldVisits,packContacts}, quickEntries) {
+  const visits=new Map(fieldVisits.map(v=>[v.id,v]));
+  const targets=new Map(quickEntries.filter(q=>q.targetKind==='visit').map(q=>[q.id,q.targetId]));
+  const copies=new Map();
+  const key=(target,actor,stamp,channel,text)=>JSON.stringify([target,actor,stamp,channel,text]);
+  for (const a of activities) {
+    const id=targets.get(a.id) || (visits.has(a.recordId) ? a.recordId : null);
+    if (id) a.visitId=id;
+    if (!id && a.type!=='후속 상담') continue;
+    const k=key(id || a.accountId,a.owner,a.date,a.type,a.text);
+    if (!copies.has(k)) copies.set(k,[]);
+    copies.get(k).push(a);
+  }
+  for (const c of packContacts) {
+    const visit=visits.get(c.visitId);
+    if (!visit || c.orderId) continue;
+    const take=(target,channel)=>copies.get(key(target,c.actor,c.createdAt,channel,c.note))?.pop();
+    const log=take(visit.id,c.channel) || take(visit.id,'후속 상담') || take(visit.accountId,'후속 상담');
+    if (log) {
+      log.visitId=visit.id;
+      if (!log.occurredAt) log.occurredAt=c.occurredOn;
+    } else {
+      activities.push({id:c.id,recordId:visit.id,visitId:visit.id,accountId:visit.accountId,
+        owner:c.actor,type:c.channel,text:c.note,date:c.createdAt,occurredAt:c.occurredOn});
+    }
+  }
+}
+
 async function dataSnapshot(db, user, env) {
   const results = await db.batch([
     db.prepare(`SELECT members.id, members.name, members.active,
@@ -90,7 +121,9 @@ async function dataSnapshot(db, user, env) {
   for (const deal of deals) if (reorderAmounts.has(deal.id)) deal.amount = reorderAmounts.get(deal.id)/10000;
   for (const deal of deals) if (fieldQuotesByDeal.has(deal.id)) deal.amount = exactAmounts.get(fieldQuotesByDeal.get(deal.id)) / 10000;
   const files = await db.prepare('SELECT * FROM record_attachments ORDER BY createdAt,id').run();
-  return { ...await quickSnapshot(db,user), attachments: files.results, ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
+  const quick = await quickSnapshot(db,user);
+  includeVisitContacts(activities,fieldSales,quick.quickEntries);
+  return { ...quick, attachments: files.results, ...fieldSales, user, members: roster.filter(person => person.active).map(({ active, ...person }) => person),
     inactiveMembers: roster.filter(person => !person.active).map(({ id, name }) => ({ id, name })),
     accounts, leads, deals, tickets, activities, contactDuties, contactPositions, catalogCategories, catalogUnits, catalogItems,
     date: time(), ...quoteData, ...await lifecycleSnapshot(db,user) };
@@ -432,6 +465,9 @@ function activityTime(values, stamp, earliest='') {
 async function activity(db, user, kind, id, values) {
   const row = await record(db, kind, id);
   checkEditor(user, row);
+  if (kind==='lead' && (row.dealId || await statement(db,'SELECT id FROM field_visits WHERE leadId=?',[id]).first())) {
+    fail(409,'리드가 전환되었습니다. 상세 화면을 다시 열어 연결된 상담이나 거래에 기록해 주세요.');
+  }
   const type = choice(values, 'type', '활동 유형', activityTypes);
   const text = field(values, 'text', '활동 내용', 1000, true);
   const stamp = time();

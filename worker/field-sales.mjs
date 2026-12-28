@@ -412,10 +412,12 @@ async function firstOrderWrites(db, user, visit, values, accepted=null) {
 async function samplePlanWrites(db,user,visit,plan,values) {
   if (!plan || plan.plannedAt) fail(409,'모델 선정 또는 전달 계획이 필요한 신청을 확인해 주세요.');
   const stamp = time(), writes = [];
+  const planningTitle='확정 샘플 전달 계획 등록';
+  const appointment=await statement(db,"SELECT * FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'",[visit.id]).first();
   if (values.action==='confirm-model') {
     const confirmed = await webPartSelection(db,values.lines,true);
     const due = calendarDate(values,'due','샘플 준비 기한',true);
-    const nextAction = '확정 샘플 전달 계획 등록';
+    const nextAction = planningTitle;
     let contactId = field(values,'contactId','상담 기록',35);
     if (contactId) {
       const existing = await statement(db,'SELECT id FROM pack_contacts WHERE id=? AND visitId=? AND orderId IS NULL',[contactId,visit.id]).first();
@@ -430,9 +432,15 @@ async function samplePlanWrites(db,user,visit,plan,values) {
     }
     if (due<stamp.slice(0,10)) fail(422,'샘플 준비 기한은 오늘 이후로 선택해 주세요.');
     const updated = {...plan,confirmed,confirmedAt:stamp,confirmedBy:user.id,contactId};
-    writes.push(...await syncQuickVisit(db,user,visit,{nextAction,due}),
-      statement(db,'UPDATE field_visits SET samplePlanJson=?,nextAction=?,due=? WHERE id=?',[JSON.stringify(updated),nextAction,due,visit.id]),
-      logEntry(db,user,{id:visit.accountId},'account',plan.confirmed?'샘플 모델 변경':'샘플 모델 확정',
+    const selectingModel=[planningTitle,'요청 모델 등록 여부 확인 및 고객 상담','맞춤 개발 사양 상담',
+      '고객 상담 후 나머지 파트 선정','고객 상담 후 샘플 모델 선정','파트 확정'];
+    if (appointment && (!selectingModel.includes(appointment.title) || appointment.owner!==visit.owner)) {
+      writes.push(statement(db,'UPDATE field_visits SET samplePlanJson=? WHERE id=?',[JSON.stringify(updated),visit.id]));
+    } else {
+      writes.push(...await syncQuickVisit(db,user,visit,{nextAction,due},appointment),
+        statement(db,'UPDATE field_visits SET samplePlanJson=?,nextAction=?,due=? WHERE id=?',[JSON.stringify(updated),nextAction,due,visit.id]));
+    }
+    writes.push(logEntry(db,user,{id:visit.accountId},'account',plan.confirmed?'샘플 모델 변경':'샘플 모델 확정',
         confirmed.map(p=>p.code+' × '+p.quantity+'개').join(' · '),stamp));
   } else {
     if (!plan.confirmed) fail(409,'먼저 고객 상담 후 샘플 모델을 확정해 주세요.');
@@ -451,11 +459,37 @@ async function samplePlanWrites(db,user,visit,plan,values) {
     const delivery = choice(values,'delivery','전달 방법',['택배','방문 예정']);
     const plannedOn = calendarDate(values,'plannedOn','전달 예정일',true);
     if (plannedOn<stamp.slice(0,10)) fail(422,'전달 예정일은 오늘 이후로 선택해 주세요.');
-    writes.push(...await sampleLines(db,visit,{...values,lines}),
-      ...await syncQuickVisit(db,user,visit,{complete:true}),
-      statement(db,'UPDATE field_visits SET samplePlanJson=?,nextAction=?,due=? WHERE id=?',
-        [JSON.stringify({...plan,plannedAt:stamp}),delivery==='택배'?'샘플 발송 확인':'샘플 방문 전달 확인',plannedOn,visit.id]));
+    writes.push(...await sampleLines(db,visit,{...values,lines}));
+    const savedPlan=JSON.stringify({...plan,plannedAt:stamp});
+    if (appointment && (appointment.title!==planningTitle || appointment.owner!==visit.owner)) {
+      // A call made between confirmation and planning can replace the plan
+      // reminder with a shipment appointment or an unrelated customer promise.
+      writes.push(statement(db,'UPDATE field_visits SET samplePlanJson=? WHERE id=?',[savedPlan,visit.id]));
+    } else {
+      if (appointment) writes.push(...await syncQuickVisit(db,user,visit,{complete:true},appointment));
+      writes.push(statement(db,'UPDATE field_visits SET samplePlanJson=?,nextAction=?,due=? WHERE id=?',
+        [savedPlan,delivery==='택배'?'샘플 발송 확인':'샘플 방문 전달 확인',plannedOn,visit.id]));
+    }
   }
+  return writes;
+}
+
+// Complete the matching appointment in the same transaction as the last part.
+// Use the version we matched, including when a different editor changes the task.
+async function sampleAppointmentWrites(db,user,visit,handledIds,{deferUntil='',onsite=''}={}) {
+  const task=await statement(db,`SELECT f.*,
+    (SELECT sampleId FROM quick_entries q WHERE q.targetKind='visit' AND q.targetId=f.visitId
+      AND q.followupId=f.id ORDER BY q.rowid DESC LIMIT 1) AS sampleId
+    FROM followups f WHERE f.visitId=? AND f.visitPlan=1 AND f.status='대기'`,[visit.id]).first();
+  if (!task || task.owner!==visit.owner) return [];
+  const samples=(await statement(db,`SELECT id,visitId,delivery,status,plannedOn,reviewOn FROM field_samples
+    WHERE visitId=? AND status IN ('전달 대기','배송 중','평가 대기','보류')`,[visit.id]).run()).results;
+  if (onsite) samples.push({id:'onsite',visitId:visit.id,status:'전달 대기',delivery:'현장 전달',plannedOn:onsite});
+  const targets=sampleAppointmentTargets(visit,task,samples,task.sampleId);
+  if (!targets.length || !targets.every(s=>handledIds.includes(s.id))) return [];
+  const writes=await syncQuickVisit(db,user,visit,deferUntil ? {due:deferUntil} : {complete:true},task);
+  if (deferUntil) writes.push(statement(db,'UPDATE field_visits SET due=? WHERE id=? AND due=? AND nextAction=?',
+    [deferUntil,visit.id,task.due,task.title]));
   return writes;
 }
 
@@ -516,6 +550,7 @@ async function fieldChange(db, user, values) {
     }
     if (values.action === 'samples') {
       writes.push(...await sampleLines(db, visit, values));
+      if (values.delivery==='현장 전달') writes.push(...await sampleAppointmentWrites(db,user,visit,['onsite'],{onsite:values.plannedOn}));
     } else if (values.action === 'next') {
       const nextAction = field(values, 'nextAction', '다음 행동', 140, true);
       const due = calendarDate(values, 'due', '기한', true);
@@ -554,6 +589,10 @@ async function fieldChange(db, user, values) {
         }];
         writes.push(statement(db, 'UPDATE field_samples SET status=?,feedback=?,reviewOn=?,historyJson=? WHERE id=?', [status, feedback, reviewOn, JSON.stringify(history), sample.id]));
       } else fail(409, '현재 샘플 상태에서 처리할 수 없습니다.');
+      if (values.action==='deliver' || values.action==='evaluate') {
+        const deferUntil=values.action==='evaluate' && values.status==='보류' ? values.reviewOn : '';
+        writes.push(...await sampleAppointmentWrites(db,user,visit,[sample.id],{deferUntil}));
+      }
       if (ecoLine && ['deliver','unavailable'].includes(values.action)) {
         const ids=JSON.parse(eco.decisionsJson).filter(d=>d.sampleId).map(d=>d.sampleId);
         writes.push(statement(db,`UPDATE eco_sample_requests SET status=? WHERE visitId=?
