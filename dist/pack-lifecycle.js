@@ -38,7 +38,10 @@ function packOrdersPage() {
 }
 
 function packDemandFields(v={}) {
-  return field('관심 모델·파트',input('modelInterest',v.modelInterest,'maxlength="140" placeholder="예: 도시락 몸체와 투명 뚜껑"'))+
+  const listId = 'interest-models-' + crypto.randomUUID();
+  const suggestions = packModelOptions().map(item=>`<option value="${escapeHtml(item.label)}"></option>`).join('');
+  return field('관심 모델·파트',input('modelInterest',v.modelInterest,`list="${listId}" maxlength="140" placeholder="품목명·코드 검색 또는 직접 입력"`)+
+    `<datalist id="${listId}">${suggestions}</datalist>`)+
     field('예상 월 사용량 (개)',input('monthlyQty',v.monthlyQty,'type="number" min="1" max="1000000000" placeholder="미정"'))+
     field('희망 공급 시작일',input('launchOn',v.launchOn,'type="date"'));
 }

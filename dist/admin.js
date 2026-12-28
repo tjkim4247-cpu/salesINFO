@@ -263,7 +263,7 @@ function catalogItemsPage(priceOnly = false) {
       ${select('catalogCategory', catalogFilterChoices('category'), catalogFilters.categoryId, 'data-catalog-filter="categoryId" aria-label="품목 분류"', '전체 분류')}
       ${select('catalogUnit', catalogFilterChoices('unit'), catalogFilters.unitId, 'data-catalog-filter="unitId" aria-label="판매 단위"', '전체 판매 단위')}`;
   return heading(title, priceOnly ? '견적에 불러올 품목별 기본 판매 단가를 개별 또는 엑셀로 변경하세요.'
-    : '견적에서 불러올 품목과 사용 상태를 관리하세요.', navigation + '<a class="button" href="#catalog-history">전체 변경 이력</a>' + registration) +
+    : '견적과 샘플 모델에 쓰는 품목을 관리하세요. 품목명을 누르면 용기 규격과 샘플 제공 여부를 설정할 수 있습니다.', navigation + '<a class="button" href="#catalog-history">전체 변경 이력</a>' + registration) +
     `<section class="panel"><details class="catalog-excel"><summary>엑셀 작업</summary><div class="filters">${excelActions}</div></details><div class="view-top"><div class="filters catalog-filters">
       ${input('catalogQuery', catalogFilters.query, 'type="search" class="filter-search" data-catalog-query aria-label="품목 검색" placeholder="품목 코드, 품목명 또는 분류"')}
       ${classification}

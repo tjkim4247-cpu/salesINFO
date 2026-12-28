@@ -3,7 +3,26 @@
 const packVisitById = id => data.fieldVisits.find(row => row.id === id);
 const packSamplesFor = id => data.fieldSamples.filter(row => row.visitId === id);
 const packOrderFor = id => data.fieldOrders.find(row => row.visitId === id);
-const packPartText = p => [p.model, p.part, p.code, p.material, p.dimensions, p.color].filter(Boolean).join(' · ');
+function packModelOptions() {
+  return data.catalogItems.filter(item => item.active).map(item => ({
+    value: item.id, label: item.name + ' · ' + item.code
+  }));
+}
+function packPartDetail(p) {
+  return [p.code,p.material,p.dimensions,p.color].filter(Boolean).join(' · ');
+}
+function packPartOptions(modelItemId = '', allowUnavailable = false) {
+  const parts = data.packParts.filter(p => p.active && (p.available || allowUnavailable)
+    && (!modelItemId || p.modelItemId === modelItemId || p.itemId === modelItemId));
+  const byName = modelItemId && Map.groupBy(parts,p=>p.name);
+  return parts.map(p => {
+    const detail = packPartDetail(p);
+    const suffix = modelItemId ? byName.get(p.name).length>1 && p.code : detail;
+    const label = [!p.available && '제공 불가', p.part, p.name, suffix].filter(Boolean).join(' · ');
+    return {value:p.itemId,label,detail};
+  });
+}
+const sampleItemSearch = p => [p.modelCode,p.model,p.code,p.name].filter(Boolean).join(' ');
 const packAcceptanceStage = '고객 수락 · 발주 대기';
 let packFilter = '';
 let packSearch = '';
@@ -70,7 +89,7 @@ function packNextStep(visit) {
 }
 function packResults() {
   const search = packSearch.trim().toLocaleLowerCase();
-  return packVisitList(data.fieldVisits.filter(v => (!packFilter || packStage(v) === packFilter) && [customer(v.accountId), v.contact, v.purpose, v.modelInterest, ...samplePlanSearch(v.samplePlan), ...packSamplesFor(v.id).map(s=>s.spec.code+' '+s.spec.name), ownerName(v.owner)].join(' ').toLocaleLowerCase().includes(search)));
+  return packVisitList(data.fieldVisits.filter(v => (!packFilter || packStage(v) === packFilter) && [customer(v.accountId), v.contact, v.purpose, v.modelInterest, ...samplePlanSearch(v.samplePlan), ...packSamplesFor(v.id).map(s=>sampleItemSearch(s.spec)), ownerName(v.owner)].join(' ').toLocaleLowerCase().includes(search)));
 }
 function packPage() {
   const actions = (data.user.role === 'admin' ? action('pack-part', '용기 규격 설정') : '') + action('pack-new', '+ 방문 상담', 'primary');
@@ -116,19 +135,24 @@ function packPartEditor(id = '') {
   const fields = field('품목 마스터', select('id', data.catalogItems.map(i => ({
     value: i.id,
     label: i.code + ' · ' + i.name
-  })), id, 'required', '품목 선택'), true) + field('제품 모델', input('model', part?.model, 'required maxlength="80"')) + field('파트', select('part', ['몸체', '뚜껑', '내피', '소스컵', '기타'], part?.part)) + field('호환 그룹', input('fitGroup', part?.fitGroup, 'required maxlength="80" placeholder="맞물리는 파트에 같은 값 입력"')) + field('박스당 낱개 수', input('boxQty', part?.boxQty, 'type="number" min="1" max="1000000" required')) + field('재질', input('material', part?.material, 'maxlength="50"')) + field('치수 (mm)', input('dimensions', part?.dimensions, 'maxlength="80"')) + field('색상', input('color', part?.color, 'maxlength="50"')) + field('샘플 제공', select('available', [{
-    value: '1',
-    label: '가능'
-  }, {
-    value: '0',
-    label: '불가'
-  }], String(part?.available ?? 1)));
-  openDialog('용기 규격 설정', item?.name || '기존 품목에 용기 사양과 호환 정보를 연결하세요.', packForm('part', item, `<div class="form-grid">${fields}</div>`, '규격 저장'));
+  })), id, 'required', '품목 선택'), true) +
+    field('제품 모델', select('modelItemId', packModelOptions(), part?.modelItemId || id, 'required',
+      part && !part.model ? '기존 모델 사용 중지 · 다시 선택' : '품목 선택')) +
+    field('파트', select('part', ['몸체', '뚜껑', '내피', '소스컵', '기타'], part?.part)) +
+    field('호환 그룹', input('fitGroup', part?.fitGroup, 'required maxlength="80" placeholder="맞물리는 파트에 같은 값 입력"')) +
+    field('박스당 낱개 수', input('boxQty', part?.boxQty, 'type="number" min="1" max="1000000" required')) +
+    field('재질', input('material', part?.material, 'maxlength="50"')) +
+    field('치수 (mm)', input('dimensions', part?.dimensions, 'maxlength="80"')) +
+    field('색상', input('color', part?.color, 'maxlength="50"')) +
+    field('샘플 제공', select('available', [{value:'1',label:'가능'}, {value:'0',label:'불가'}], String(part?.available ?? 1)));
+  openDialog('용기 규격 설정', '단품은 해당 품목을 제품 모델로 선택하세요. 몸체와 뚜껑을 함께 표시하려면 같은 모델을 지정하세요.',
+    packForm('part', item, `<div class="form-grid">${fields}</div>`, '규격 저장'));
 }
 function sampleInfo(sample, actions, canAttach) {
   const spec = sample.spec;
   const prior = sample.replacesId && data.fieldSamples.find(p => p.id === sample.replacesId);
   const details = [
+    ['제품 모델', [spec.model,spec.modelCode].filter(Boolean).join(' · ')],
     ['조합 · 파트', [sample.bundle, spec.part].filter(Boolean).join(' · ')],
     ['규격', [spec.material, spec.dimensions, spec.color].filter(Boolean).join(' · ')],
     [sample.deliveredOn ? '실제 전달' : '전달 예정', [sample.deliveredOn || sample.plannedOn, sample.delivery].filter(Boolean).join(' · ')],
@@ -162,7 +186,7 @@ function showSampleHistory(samples, renderRow) {
   function draw() {
     const query = search?.value.trim().toLocaleLowerCase();
     const matches = query ? samples.filter(s =>
-      [s.spec.name, s.spec.code, s.bundle, s.spec.part, s.status].some(value => value?.toLocaleLowerCase().includes(query))) : samples;
+      [sampleItemSearch(s.spec), s.bundle, s.spec.part, s.status].some(value => value?.toLocaleLowerCase().includes(query))) : samples;
     const start = page * pageSize;
     const rows = matches.slice(start, start + pageSize);
     list.innerHTML = rows.length ? rows.map(renderRow).join('') :
@@ -248,17 +272,37 @@ function showPackVisit(id) {
   if (isProposal) window.addDemoRecordPicker?.('visit', id);
   showSampleHistory(samples, renderSample);
 }
+const noPackParts = '선택할 파트가 없습니다. 품목 마스터에서 용기 규격·샘플 설정을 확인하세요.';
+function showPackPartDetail(row) {
+  const itemId = row.querySelector('[name="itemId"]').value;
+  const detail = row.querySelector('[data-part-detail]');
+  const part = data.packParts.find(p=>p.itemId===itemId);
+  detail.textContent = part ? packPartDetail(part) : '';
+  detail.hidden = !part;
+}
+function refreshPackLine(row, keepPart = false) {
+  const model = row.querySelector('[name="model"]');
+  const part = row.querySelector('[name="itemId"]');
+  const parts = packPartOptions(model.value, model.form.elements.mode?.value === '지정');
+  part.innerHTML = options(parts, keepPart ? part.value : '', parts.length ? '파트 선택' : '선택 가능한 파트 없음');
+  row.querySelector('[data-no-parts]').hidden = !!parts.length;
+  showPackPartDetail(row);
+}
 function packSampleRow(prior, kind = 'samples', chosen = null) {
   const web = kind==='web' || kind==='confirm-model';
-  const parts = data.packParts.filter(p => p.active && (kind==='web' || p.available));
-  const current = chosen && parts.find(p=>p.itemId===chosen.itemId && p.available);
-  const model = current?.model || prior?.spec.model;
+  const models = packModelOptions();
+  const saved = chosen || prior?.spec;
+  const linked = saved && data.packParts.find(p => p.itemId===saved.itemId && p.active && p.available);
+  const model = saved?.modelItemId || linked?.modelItemId;
+  const modelId = models.some(item => item.value===model) && (linked || prior) ? model : '';
+  const parts = packPartOptions(modelId, kind==='web');
+  const current = chosen && modelId && parts.find(p=>p.value===chosen.itemId);
   return `<fieldset class="pack-line" data-pack-line><legend>샘플 파트</legend>
-    ${chosen && !current ? '<small>기존 파트가 제공 불가 상태입니다. 대체품을 선택하세요.</small>' : ''}
-    ${field('제품 모델', select('model', [...new Set(parts.map(p => p.model))], model, '', '전체 모델'))}
-    ${field('파트 선택', select('itemId', parts.filter(p => !model || p.model === model).map(p => ({
-      value: p.itemId, label: packPartText(p)
-    })), current?.itemId, 'required', '파트 선택'))}
+    ${chosen && !current ? '<small>기존 모델 또는 파트가 변경되었습니다. 다시 선택하세요.</small>' : ''}
+    ${field('제품 모델', select('model', models, modelId, '', '전체 모델'))}
+    ${field('파트 선택', select('itemId', parts, current?.value, 'required', parts.length ? '파트 선택' : '선택 가능한 파트 없음'))}
+    <small class="panel-caption" data-part-detail${current ? '' : ' hidden'}>${escapeHtml(current?.detail || '')}</small>
+    <small class="panel-caption" data-no-parts role="status"${parts.length ? ' hidden' : ''}>${noPackParts}</small>
     ${field('후보 조합명', input('bundle', chosen?.bundle || prior?.bundle, 'maxlength="80" placeholder="비우면 제품 모델명 사용"'))}
     ${field('샘플 수량 (개)', input('quantity', chosen?.quantity || 1, `type="number" min="1" max="${web ? 2 : 100000}" required`))}
     ${input('replacesId', prior?.id, 'type="hidden"')}${action('pack-remove-line', '줄 삭제', 'text')}</fieldset>`;
@@ -419,7 +463,7 @@ function handlePackClick(cmd, id, control) {
       showPackVisit(id);
       break;
     case 'pack-part':
-      packPartEditor(id);
+      afterDraftCheck(dialog, () => packPartEditor(id));
       break;
     case 'pack-samples':
       packSamplesEditor(visit);
@@ -451,7 +495,11 @@ function handlePackClick(cmd, id, control) {
       afterDraftCheck(dialog,()=>reviseDialog(data.quotes.find(q=>q.id===visit.quoteId)));
       break;
     case 'pack-add-line':
-      dialog.querySelector('[data-pack-lines]').insertAdjacentHTML('beforeend', packSampleRow(null, control.closest('form').dataset.packForm));
+      {
+        const form = control.closest('form');
+        const kind = form.dataset.packForm==='web' && form.elements.mode.value!=='지정' ? 'confirm-model' : form.dataset.packForm;
+        form.querySelector('[data-pack-lines]').insertAdjacentHTML('beforeend', packSampleRow(null, kind));
+      }
       break;
     case 'pack-remove-line':
       {
@@ -486,18 +534,18 @@ document.addEventListener('change', event => {
     main.querySelector('[data-pack-results]').innerHTML = packResults();
   }
   if (!f) return;
-  if (f.dataset.packForm === 'part' && target.name === 'id') packPartEditor(target.value);
+  if (f.dataset.packForm === 'part' && target.name === 'id') {
+    const itemId = target.value;
+    target.value = f.dataset.id;
+    afterDraftCheck(dialog, () => packPartEditor(itemId));
+  }
   if (f.dataset.packForm === 'visit' && target.name === 'accountId') {
     f.elements.contact.value = account(target.value)?.contact || '';
     f.elements.contactPhone.value = account(target.value)?.contactPhone || '';
   }
-  if (['samples', 'web', 'confirm-model'].includes(f.dataset.packForm) && target.name === 'model') {
-    const select = target.closest('[data-pack-line]').querySelector('[name="itemId"]');
-    select.innerHTML = options(data.packParts.filter(p => p.active && (p.available || f.dataset.packForm === 'web') && (!target.value || p.model === target.value)).map(p => ({
-      value: p.itemId,
-      label: packPartText(p)
-    })), '', '파트 선택');
-  }
+  const row = target.closest('[data-pack-line]');
+  if (row && target.name === 'model') refreshPackLine(row);
+  if (row && target.name === 'itemId') showPackPartDetail(row);
 });
 document.addEventListener('submit', async event => {
   const f = event.target;
@@ -518,7 +566,13 @@ document.addEventListener('submit', async event => {
   if (kind === 'visit') v.requestId = f.dataset.requestId;
   if (kind === 'part') v.id = f.elements.id.value;
   if (['deliver', 'evaluate', 'unavailable'].includes(kind)) v.sampleId = f.dataset.sampleId;
-  if (['samples','web','confirm-model'].includes(kind)) v.lines = [...f.querySelectorAll('[data-pack-line]')].map(row => Object.fromEntries([...row.querySelectorAll('[name]')].map(el => [el.name, el.value])));
+  if (['samples','web','confirm-model'].includes(kind)) v.lines = [...f.querySelectorAll('[data-pack-line]')].map(row => ({
+    modelItemId: row.querySelector('[name="model"]').value,
+    itemId: row.querySelector('[name="itemId"]').value,
+    bundle: row.querySelector('[name="bundle"]').value,
+    quantity: row.querySelector('[name="quantity"]').value,
+    replacesId: row.querySelector('[name="replacesId"]').value
+  }));
   if (['quote','order','reorder'].includes(kind)) {
     v.quoteVersion = Number(f.dataset.quoteVersion);
     v.lines = [...f.querySelectorAll('[data-price-line]')].filter(row => row.querySelector('[name="included"]').checked).map(row => ({

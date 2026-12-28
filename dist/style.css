@@ -1110,6 +1110,7 @@ dialog { scroll-padding-block: 85px 72px; }
 .pack-line legend label { display:flex; align-items:baseline; gap:8px; min-height:24px; line-height:1.5; word-break:keep-all; cursor:pointer; }
 .pack-line legend input[type="checkbox"] { flex:none; width:16px; height:16px; margin:0; padding:0; align-self:baseline; }
 .pack-line input:not([type="checkbox"]), .pack-line select { width:100%; min-width:0; }
+.pack-line select { text-overflow:ellipsis; }
 .pack-line output, .pack-line small { grid-column:1/-1; }
 .pack-pipeline { display:grid; gap:10px; align-content:start; }
 .pack-pipeline summary { cursor:pointer; padding:8px 0; font-weight:650; }

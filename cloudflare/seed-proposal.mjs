@@ -87,8 +87,9 @@ export function seedProposal(db) {
     return entry;
   });
 
-  const parts = db.exec(`SELECT i.id, i.code, i.name, i.unit, i.unitPrice, p.model, p.part, p.fitGroup, p.material,
-    p.dimensions, p.color, p.boxQty FROM catalog_items i JOIN pack_parts p ON p.itemId = i.id ORDER BY i.code`)[0];
+  const parts = db.exec(`SELECT i.id, i.code, i.name, i.unit, i.unitPrice, p.modelItemId, m.name AS model, m.code AS modelCode,
+    p.part, p.fitGroup, p.material, p.dimensions, p.color, p.boxQty FROM catalog_items i
+    JOIN pack_parts p ON p.itemId=i.id JOIN catalog_items m ON m.id=p.modelItemId ORDER BY i.code`)[0];
   const catalog = parts.values.map(row => Object.fromEntries(parts.columns.map((column, index) => [column, row[index]])));
   for (const [index, project] of projects.entries()) {
     const n = index + 1;

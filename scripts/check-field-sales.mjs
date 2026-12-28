@@ -53,6 +53,11 @@ const {
   packParts
 } = await snapshot();
 const [body, lid, other] = [...packParts].sort((a, b) => a.code.localeCompare(b.code));
+assert.ok(packParts.every(p=>p.modelItemId===body.itemId && p.model===body.name && p.modelCode===body.code));
+function legacyPackParts(backup) {
+  backup.tables.pack_parts = backup.tables.pack_parts.map(({legacyModel, modelItemId, ...part}) =>
+    ({...part, model:'이전 도시락 모델'}));
+}
 const path = '/api/field-sales';
 const visit = {
   action: 'visit',
@@ -329,6 +334,7 @@ try {
 }
 
 const v25=await request('/api/admin/backup',null,200,'owner');
+legacyPackParts(v25);
 for(const row of v25.tables.quotes) delete row.acceptedOn;
 for(const key of ['quick_entries','quick_templates','attachment_chunks','record_attachments','eco_sample_requests','pack_contacts','pack_reorders','pack_design_events']) delete v25.tables[key];
 for(const row of v25.tables.leads) for(const k of ['phone','application','modelInterest','monthlyQty','launchOn']) delete row[k];
@@ -339,6 +345,7 @@ v25.sha256=createHash('sha256').update(JSON.stringify(v25.tables)).digest('hex')
 const oldRestore=openLocalSqlite();
 try {
  restoreIntoEmptyDatabase(oldRestore,v25);
+ assert.equal(oldRestore.prepare('SELECT COUNT(*) AS n FROM pack_parts WHERE modelItemId=? AND legacyModel=?').get(body.itemId,'이전 도시락 모델').n,3);
  assert.equal(oldRestore.prepare('SELECT total FROM field_orders WHERE id=?').get(order.id).total,order.total);
  assert.equal(oldRestore.prepare('SELECT phone FROM leads WHERE id=?').get(webVisit.leadId).phone,webVisit.contactPhone);
  assert.equal(oldRestore.prepare('SELECT disposition FROM field_visits WHERE id=?').get(id).disposition,'진행');
@@ -670,6 +677,7 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   await adminChange({...confirm,lines:[]},422);
   await adminChange({...confirm,note:''},422);
   await adminChange({...confirm,lines:[{itemId:'미등록',quantity:1}]},422);
+  await adminChange({...confirm,lines:[{...lines[0],modelItemId:other.itemId}]},422);
   await adminChange({...confirm,lines:[{...lines[0],quantity:3}]},422);
   await adminChange({...confirm,lines:[{...lines[0],quantity:2},{...lines[0],bundle:'추가'}]},422);
   await adminChange(confirm,200);
@@ -677,6 +685,7 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   const ready = await byLead(receipt.id);
   assert.deepEqual((await appointment(first.id)).map(t=>[t.id,t.title,t.due]),[[initialTasks[0].id,ready.nextAction,due]]);
   assert.deepEqual(ready.samplePlan.confirmed.map(p=>p.code),[body.code,lid.code]);
+  assert.ok(ready.samplePlan.confirmed.every(p=>p.modelItemId===body.itemId && p.modelCode===body.code));
   assert.equal(ready.samplePlan.confirmedBy,'owner');
   assert.equal((await samplesFor(first.id)).length,0);
   assert.equal((await snapshot()).packContacts.filter(c=>c.visitId===first.id).length,1);
@@ -688,6 +697,9 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   await db.prepare('UPDATE pack_parts SET available=1,fitGroup=? WHERE itemId=?').bind('OTHER',lid.itemId).run();
   await adminChange(plan,422);
   await db.prepare('UPDATE pack_parts SET fitGroup=? WHERE itemId=?').bind(lid.fitGroup,lid.itemId).run();
+  await db.prepare('UPDATE catalog_items SET name=? WHERE id=?').bind('변경된 모델명',body.itemId).run();
+  await adminChange(plan,409);
+  await db.prepare('UPDATE catalog_items SET name=? WHERE id=?').bind(body.name,body.itemId).run();
   await adminChange(plan,200);
   const planned = await byLead(receipt.id);
   assert.equal((await appointment(first.id)).length,0);
@@ -717,8 +729,14 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   assert.equal(updated.samplePlan.model,'고객 요청 180');
   assert.equal(updated.samplePlan.contactId,contact.id);
   assert.equal((await snapshot()).packContacts.filter(c=>c.visitId===pending.id).length,1);
+  // Already-confirmed pre-migration visits can still be scheduled. Retain their original text.
+  const previousPlan = {...updated.samplePlan,confirmed:updated.samplePlan.confirmed.map(
+    ({modelItemId,modelCode,...part})=>({...part,model:'이전 도시락 모델'}))};
+  await db.prepare('UPDATE field_visits SET samplePlanJson=? WHERE id=?').bind(JSON.stringify(previousPlan),pending.id).run();
   await request(path,{...plan,id:pending.id,version:updated.version,delivery:'방문 예정',address:''});
   assert.equal((await samplesFor(pending.id)).length,1);
+  assert.equal((await byLead(pending.leadId)).samplePlan.confirmed[0].model,'이전 도시락 모델');
+  assert.equal((await samplesFor(pending.id))[0].spec.modelItemId,body.itemId);
   const backup = await request('/api/admin/backup',null,200,'owner');
   const restored = openLocalSqlite();
   try {
@@ -763,6 +781,7 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   // Simulate the old format: one visit has a matching manual task, one has
   // only a date on the consultation. Reapplying the backfill must be harmless.
   const old=await request('/api/admin/backup',null,200,'owner');
+  legacyPackParts(old);
   old.format='salesinfo-portable-v34';
   old.tables.followups=old.tables.followups.filter(t=>t.visitId!==two.id);
   for(const t of old.tables.followups){delete t.visitId;delete t.visitPlan;}
@@ -782,4 +801,58 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
     assert.deepEqual(recovered.prepare('PRAGMA foreign_key_check').all(),[]);
   } finally {recovered.close();}
   console.log('동일 고객의 샘플 상담별 후속 업무, 별도 추가, 양방향 수정·완료·재개 및 이전 일정 중복 방지 통과');
+}
+
+// The model and the requested part have separate catalog identities.
+{
+  const admin = (route,payload,status=200)=>request(route,payload,status,'owner');
+  const catalog = '/api/admin/catalog-items';
+  const unit = await admin('/api/admin/catalog-units',{name:'개'},201);
+  const fields = {code:'MODEL-1', name:body.name, unitId:unit.id, unitPrice:200};
+  const {id:modelItemId} = await admin(catalog,fields,201);
+  const config = {action:'part',id:lid.itemId,version:lid.version,modelItemId,part:lid.part,
+    fitGroup:lid.fitGroup,boxQty:lid.boxQty,available:1};
+  await request(path,config,403);
+  await admin(path,{...config,modelItemId:'임의 모델명'},422);
+  await admin(path,config);
+  await admin(path,config,409);
+  const selected = async ()=>(await snapshot()).packParts.find(p=>p.itemId===lid.itemId);
+  assert.equal((await selected()).modelCode,'MODEL-1');
+  const duplicateName = await request('/api/web-inquiries',{...web,topic:'용기 샘플',submissionId:'duplicate-catalog-names',
+    sampleRequest:{mode:'추천',purpose:'동명 모델 검증',phone:'000',lines:[
+      {modelItemId:body.itemId,itemId:body.itemId,quantity:1},{modelItemId,itemId:lid.itemId,quantity:1}
+    ]}},201);
+  const known=(await snapshot()).fieldVisits.find(v=>v.leadId===duplicateName.id).samplePlan.known;
+  assert.deepEqual(known.map(p=>p.bundle),[body.name+' · '+body.code,fields.name+' · '+fields.code]);
+  const renamed = {...fields,id:modelItemId,version:1,name:'검증 모델',code:'MODEL-2',active:true};
+  await admin(catalog,renamed);
+  const live=await selected();
+  assert.deepEqual([live.modelItemId,live.model,live.modelCode,live.name],[modelItemId,renamed.name,renamed.code,lid.name]);
+  const intake = async (key,line,status=201)=>request('/api/web-inquiries',{...web,topic:'용기 샘플',
+    submissionId:'catalog-sample-'+key,sampleRequest:{...web.sampleRequest,mode:'지정',lines:[line]}},status);
+  const line={modelItemId,itemId:lid.itemId,code:lid.code,quantity:1,model:'무시할 입력'};
+  await intake('unrelated',{...line,modelItemId:other.itemId},422);
+  await intake('reused',{...line,code:other.code},409);
+  const linked=await intake('linked',line);
+  const single=await intake('single',{...line,modelItemId:lid.itemId});
+  const sampleByLead=async leadId=>{
+    const state=await snapshot();
+    const visitId=state.fieldVisits.find(v=>v.leadId===leadId).id;
+    return state.fieldSamples.find(s=>s.visitId===visitId);
+  };
+  const saved=await sampleByLead(linked.id);
+  assert.deepEqual([saved.spec.modelItemId,saved.spec.model,saved.bundle,saved.itemId],[modelItemId,renamed.name,renamed.name,lid.itemId]);
+  assert.equal((await sampleByLead(single.id)).spec.modelCode,lid.code);
+  await admin(catalog,{...renamed,version:2,active:false});
+  assert.ok(!(await snapshot()).catalogItems.some(i=>i.id===modelItemId));
+  await admin(path,{...config,version:live.version},422);
+  await intake('inactive',line,422);
+  assert.deepEqual(await sampleByLead(linked.id),saved);
+  const restored=openLocalSqlite();
+  try {
+    restoreIntoEmptyDatabase(restored,await admin('/api/admin/backup',null));
+    assert.equal(restored.prepare('SELECT modelItemId FROM pack_parts WHERE itemId=?').get(lid.itemId).modelItemId,modelItemId);
+    assert.equal(JSON.parse(restored.prepare('SELECT specJson FROM field_samples WHERE id=?').get(saved.id).specJson).modelCode,renamed.code);
+  } finally {restored.close();}
+  console.log('품목 마스터 모델 연결·단품 선택, 동명 품목, 코드·이름 변경, 중지, 접수 당시 정보와 모델 연결 복구 통과');
 }

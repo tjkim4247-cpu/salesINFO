@@ -44,7 +44,7 @@ async function submitEcoIntake(form,values) {
 
 function ecoReviewEditor(v,r) {
   const board=r.channel==='board';
-  const parts=data.packParts.filter(p=>p.active&&p.available).map(p=>({value:p.itemId,label:packPartText(p)}));
+  const parts=packPartOptions();
   const rows=r.requested.map((name,i)=>`<fieldset class="pack-line" data-eco-line><legend>${i+1}. ${escapeHtml(name)}</legend>
     ${field('제공 품목',select('itemId',parts,'','','제외 또는 미제공'))}
     ${field('제공 수량 (개)',input('quantity',1,'type="number" min="1" max="100000"'))}

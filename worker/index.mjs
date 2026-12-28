@@ -79,7 +79,7 @@ async function dataSnapshot(db, user, env) {
     account.deliverySites = JSON.parse(account.deliverySitesJson);
     delete account.deliverySitesJson;
   }
-  const fieldSales = await fieldSnapshot(db);
+  const fieldSales = await fieldSnapshot(db, user);
   const quoteData = await operationsSnapshot(db, user, env);
   // General pipelines use 만원. The quote/order snapshots retain the exact amount in 원.
   const fieldQuotesByDeal = new Map(fieldSales.fieldVisits.filter(v => v.dealId).map(v => [v.dealId, v.quoteId]));

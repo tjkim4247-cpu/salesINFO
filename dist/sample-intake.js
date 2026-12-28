@@ -16,7 +16,7 @@ function samplePlanAction(plan) {
 }
 function samplePlanSearch(plan) {
   if (!plan) return [];
-  return [plan.model,...[...plan.known,...(plan.confirmed||[])].map(p=>[p.code,p.model,p.name].join(' '))];
+  return [plan.model,...[...plan.known,...(plan.confirmed||[])].map(sampleItemSearch)];
 }
 
 function openWebSample() {
@@ -69,7 +69,12 @@ function openWebSample() {
     }[mode];
   }
   form.addEventListener('change',event=>{
-    if (event.target.name==='mode' && event.target.value!=='지정' && form.querySelector('[name="itemId"]')?.value) form.elements.useKnown.checked=true;
+    if (event.target.name==='mode') {
+      const rows = [...form.querySelectorAll('[data-pack-line]')];
+      const wasDirect = form.querySelector('[data-preferences]').disabled;
+      rows.forEach(row=>refreshPackLine(row,true));
+      if (wasDirect && rows.some(row=>row.querySelector('[name="itemId"]').value)) form.elements.useKnown.checked=true;
+    }
     if (['mode','useKnown'].includes(event.target.name)) applyMode();
   });
   applyMode();
@@ -80,7 +85,9 @@ async function submitWebSample(form,v) {
   const wanted = new FormData(form).getAll('wanted');
   const request = {mode:v.mode,purpose:v.purpose,phone:v.phone,address:v.address};
   if (direct) {
-    request.lines = v.lines.map(line=>({code:data.packParts.find(p=>p.itemId===line.itemId)?.code,quantity:line.quantity,bundle:line.bundle}));
+    request.lines = v.lines.map(({modelItemId,itemId,quantity,bundle})=>({
+      modelItemId,itemId,code:data.catalogItems.find(item=>item.id===itemId)?.code,quantity,bundle
+    }));
   } else {
     Object.assign(request,{wanted,requestedModel:v.requestedModel,partText:v.partText,size:v.size,color:v.color,
       lines:v.useKnown ? v.lines : [],file:v.file});
@@ -99,8 +106,12 @@ async function submitWebSample(form,v) {
 }
 
 function selectedPartsList(parts) {
-  return `<ul class="sample-selection">${parts.map(p=>`<li><strong>${escapeHtml(p.bundle)} · ${escapeHtml(p.part)} · ${p.quantity}개</strong>
-    <span>${escapeHtml([p.model,p.name,p.code,p.dimensions,p.color].filter(Boolean).join(' · '))}</span></li>`).join('')}</ul>`;
+  return `<ul class="sample-selection">${parts.map(p=>{
+    const model = p.modelItemId===p.itemId ? [] : [p.model,p.modelCode];
+    const details = [...model,p.name,p.code,p.dimensions,p.color].filter(Boolean).join(' · ');
+    return `<li><strong>${escapeHtml(p.bundle)} · ${escapeHtml(p.part)} · ${p.quantity}개</strong>
+      <span>${escapeHtml(details)}</span></li>`;
+  }).join('')}</ul>`;
 }
 
 function samplePlanSummary(visit,editing=false) {

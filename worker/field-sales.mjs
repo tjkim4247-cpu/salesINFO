@@ -1,9 +1,14 @@
 const partKinds = ['몸체', '뚜껑', '내피', '소스컵', '기타'];
 const sampleDecisions = ['채택', '변경 요청', '보류', '탈락'];
-const packSelect = `SELECT p.*, i.code, i.name, i.unitPrice, COALESCE(u.name,i.unit) AS unit, i.active, i.version FROM pack_parts p
-  JOIN catalog_items i ON i.id = p.itemId LEFT JOIN catalog_units u ON u.id=i.unitId`;
-async function fieldSnapshot(db) {
-  const [parts, visits, samples, orders, designs, reorders, contacts, eco] = await db.batch([db.prepare(packSelect + ' ORDER BY p.model, p.part, i.code'), db.prepare('SELECT * FROM field_visits ORDER BY visitedOn DESC, rowid DESC'), db.prepare('SELECT * FROM field_samples ORDER BY rowid'), db.prepare('SELECT * FROM field_orders ORDER BY orderedOn DESC, rowid DESC'), db.prepare('SELECT * FROM pack_design_events ORDER BY rowid'), db.prepare('SELECT * FROM pack_reorders ORDER BY rowid'), db.prepare('SELECT * FROM pack_contacts ORDER BY occurredOn,rowid'), db.prepare('SELECT * FROM eco_sample_requests ORDER BY rowid DESC')]);
+const packSelect = `SELECT p.itemId, p.part, p.fitGroup, p.material, p.dimensions, p.color, p.boxQty, p.available,
+  i.code, i.name, i.unitPrice, COALESCE(u.name,i.unit) AS unit, i.active, i.version,
+  p.modelItemId, m.code AS modelCode, m.name AS model
+  FROM pack_parts p JOIN catalog_items i ON i.id=p.itemId LEFT JOIN catalog_units u ON u.id=i.unitId
+  LEFT JOIN catalog_items m ON m.id=p.modelItemId AND m.active=1`;
+async function fieldSnapshot(db, user) {
+  const [parts, visits, samples, orders, designs, reorders, contacts, eco] = await db.batch([
+    statement(db,packSelect+' WHERE i.active=1 OR ?=1 ORDER BY i.codeKey, i.id',[Number(user.role==='admin')]),
+    db.prepare('SELECT * FROM field_visits ORDER BY visitedOn DESC, rowid DESC'), db.prepare('SELECT * FROM field_samples ORDER BY rowid'), db.prepare('SELECT * FROM field_orders ORDER BY orderedOn DESC, rowid DESC'), db.prepare('SELECT * FROM pack_design_events ORDER BY rowid'), db.prepare('SELECT * FROM pack_reorders ORDER BY rowid'), db.prepare('SELECT * FROM pack_contacts ORDER BY occurredOn,rowid'), db.prepare('SELECT * FROM eco_sample_requests ORDER BY rowid DESC')]);
   return {
     ecoRequests: eco.results.map(({requestedJson,decisionsJson,...row})=>({...row,requested:JSON.parse(requestedJson),decisions:JSON.parse(decisionsJson)})),
     packContacts: contacts.results,
@@ -34,8 +39,11 @@ async function fieldSnapshot(db) {
 async function savePackPart(db, user, values) {
   requireAdmin(user);
   const item = await catalogItemForEdit(db, values);
+  const modelItemId = field(values, 'modelItemId', '제품 모델', 35, true);
+  const model = await statement(db,'SELECT code FROM catalog_items WHERE id=? AND active=1',[modelItemId]).first();
+  if (!model) fail(422,'품목 마스터에서 사용 중인 제품 모델을 선택해 주세요.');
   const spec = {
-    model: field(values, 'model', '제품 모델', 80, true),
+    modelItemId,
     part: choice(values, 'part', '파트', partKinds),
     fitGroup: field(values, 'fitGroup', '호환 그룹', 80, true),
     material: field(values, 'material', '재질', 50),
@@ -45,8 +53,14 @@ async function savePackPart(db, user, values) {
     available: integer(values, 'available', '샘플 제공 여부', 0, 1)
   };
   const keys = Object.keys(spec);
-  await db.batch([statement(db, 'UPDATE catalog_items SET version = CASE WHEN version = ? THEN version + 1 END, updatedAt = ? WHERE id = ?', [item.version, time(), item.id]), statement(db, `INSERT INTO pack_parts(itemId,${keys.join(',')}) VALUES (?,${keys.map(() => '?').join(',')})
-      ON CONFLICT(itemId) DO UPDATE SET ${keys.map(k => k + '=excluded.' + k).join(',')}`, [item.id, ...Object.values(spec)]), adminEvent(db, user, '용기 규격 저장', item.code)]);
+  await db.batch([
+    statement(db, `UPDATE catalog_items SET version = CASE WHEN version = ?
+      AND EXISTS (SELECT 1 FROM catalog_items WHERE id=? AND active=1) THEN version + 1 END,
+      updatedAt = ? WHERE id = ?`, [item.version, modelItemId, time(), item.id]),
+    statement(db, `INSERT INTO pack_parts(itemId,legacyModel,${keys.join(',')}) VALUES (?,'',${keys.map(() => '?').join(',')})
+      ON CONFLICT(itemId) DO UPDATE SET ${keys.map(k => k + '=excluded.' + k).join(',')}`, [item.id, ...Object.values(spec)]),
+    adminEvent(db, user, '용기 규격 저장', item.code+' · 모델 '+model.code)
+  ]);
   return {
     id: item.id
   };
@@ -87,6 +101,29 @@ async function addFieldVisit(db, user, values) {
     id: visit.id
   };
 }
+// A part can be selected on its own or under its linked catalog model.
+// Code-only integrations and the unfiltered selector use the linked model.
+function selectedPackSpec(spec, line) {
+  const modelItemId = field(line,'modelItemId','제품 모델',35) || (spec.model ? spec.modelItemId : spec.itemId);
+  if (spec.model && modelItemId === spec.modelItemId) return spec;
+  if (modelItemId !== spec.itemId) fail(422,'선택한 모델에 연결된 파트를 확인해 주세요.');
+  return {...spec, modelItemId, model:spec.name, modelCode:spec.code};
+}
+// Catalog names need not be unique. Avoid grouping different models together
+// by default while preserving explicit candidate names and older saved plans.
+async function sampleBundleResolver(db, lines) {
+  const duplicates = new Set();
+  if (lines.some(line=>typeof line?.bundle!=='string' || !line.bundle.trim())) {
+    const {results} = await db.prepare('SELECT name FROM catalog_items WHERE active=1 GROUP BY name HAVING COUNT(*)>1').run();
+    for (const row of results) duplicates.add(row.name);
+  }
+  return (line,spec)=>{
+    const chosen = field(line,'bundle','후보 조합명',80);
+    if (chosen || !duplicates.has(spec.model)) return chosen || spec.model;
+    const label = spec.model+' · '+spec.modelCode;
+    return label.length<=80 ? label : spec.modelCode;
+  };
+}
 async function sampleLines(db, visit, values, web = false, sampleIds = []) {
   if (!Array.isArray(values.lines) || !values.lines.length || values.lines.length > 40) fail(422, '샘플을 1~40줄 선택해 주세요.');
   const delivery = choice(values, 'delivery', '전달 방법', ['현장 전달', '택배', '방문 예정']);
@@ -98,11 +135,13 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
   const writes = [];
   const seen = new Set();
   const webQuantities = new Map();
+  const bundleFor = await sampleBundleResolver(db,values.lines);
   for (const line of values.lines) {
     if (!line || typeof line !== 'object') fail(422, '샘플 품목을 확인해 주세요.');
-    const spec = await statement(db, packSelect + ' WHERE p.itemId = ? AND i.active = 1', [field(line, 'itemId', '품목', 35, true)]).first();
-    if (!spec || !web && !spec.available) fail(422, '샘플 제공이 가능한 용기 파트를 선택해 주세요.');
-    const bundle = field(line, 'bundle', '후보 조합', 80) || spec.model;
+    const part = await statement(db, packSelect + ' WHERE p.itemId = ? AND i.active = 1', [field(line, 'itemId', '품목', 35, true)]).first();
+    if (!part || !web && !part.available) fail(422, '샘플 제공이 가능한 용기 파트를 선택해 주세요.');
+    const spec = selectedPackSpec(part,line);
+    const bundle = bundleFor(line,spec);
     const key = JSON.stringify([bundle, spec.itemId]);
     if (seen.has(key)) fail(422, '같은 조합의 중복 파트는 한 줄에 수량을 입력해 주세요.');
     seen.add(key);
@@ -146,18 +185,20 @@ async function webPartSelection(db, lines, confirming) {
   });
   const {results} = await statement(db,packSelect+' WHERE p.itemId IN (SELECT value FROM json_each(?)) AND i.active=1 AND p.available=1',[JSON.stringify(ids)]).run();
   const parts = [], fits = new Map(), quantities = new Map();
+  const bundleFor = await sampleBundleResolver(db,lines);
   for (const [index,line] of lines.entries()) {
     const itemId = ids[index];
-    const spec = results.find(p=>p.itemId===itemId);
-    if (!spec) fail(422,'품목 마스터에서 샘플 제공이 가능한 파트를 선택해 주세요.');
-    const bundle = field(line,'bundle','후보 조합명',80) || spec.model;
+    const row = results.find(p=>p.itemId===itemId);
+    if (!row) fail(422,'품목 마스터에서 샘플 제공이 가능한 파트를 선택해 주세요.');
+    const spec = selectedPackSpec(row,line);
+    const bundle = bundleFor(line,spec);
     const quantity = integer(line,'quantity','샘플 수량',1,2);
     if (parts.some(p=>p.itemId===itemId && p.bundle===bundle)) fail(422,'같은 조합의 중복 파트는 한 줄에 수량을 입력해 주세요.');
     if (fits.has(bundle) && fits.get(bundle)!==spec.fitGroup) fail(422,'같은 조합에는 호환 그룹이 같은 파트를 선택해 주세요.');
     fits.set(bundle,spec.fitGroup);
     countWebSamples(quantities,itemId,quantity);
-    const {model,part,code,name,fitGroup,material,dimensions,color} = spec;
-    parts.push({itemId,bundle,quantity,model,part,code,name,fitGroup,material,dimensions,color});
+    const {modelItemId,modelCode,model,part,code,name,fitGroup,material,dimensions,color} = spec;
+    parts.push({itemId,bundle,quantity,modelItemId,modelCode,model,part,code,name,fitGroup,material,dimensions,color});
   }
   return parts;
 }
@@ -226,8 +267,10 @@ async function webSampleWrites(db, lead, request, stamp, eco = null, actor = nul
     const code = field(line, 'code', '품목 코드', 40, true);
     const item = await statement(db, 'SELECT id FROM catalog_items WHERE codeKey=?', [keyFor(code)]).first();
     if (!item) fail(422, '등록된 용기 품목 코드를 확인해 주세요.');
+    if (line.itemId != null && item.id!==line.itemId) fail(409,'품목 코드가 변경되었습니다. 다시 선택해 주세요.');
     lines.push({
       itemId: item.id,
+      modelItemId: line.modelItemId,
       bundle: line.bundle,
       quantity: line.quantity
     });
@@ -395,7 +438,14 @@ async function samplePlanWrites(db,user,visit,plan,values) {
     if (!plan.confirmed) fail(409,'먼저 고객 상담 후 샘플 모델을 확정해 주세요.');
     // Use only the approved items, and recheck the catalog in case it changed.
     const lines = await webPartSelection(db,plan.confirmed,true);
-    if (lines.some((line,index)=>Object.keys(line).some(key=>line[key]!==plan.confirmed[index][key]))) {
+    if (lines.some((line,index)=>{
+      const saved = plan.confirmed[index];
+      // Pre-catalog confirmations have a free-text model, but stable part IDs.
+      return Object.keys(line).some(key=>{
+        if (!saved.modelItemId && ['modelItemId','modelCode','model'].includes(key)) return false;
+        return line[key]!==saved[key];
+      });
+    })) {
       fail(409,'품목 정보가 변경되었습니다. 모델을 다시 확정해 주세요.');
     }
     const delivery = choice(values,'delivery','전달 방법',['택배','방문 예정']);

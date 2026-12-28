@@ -1050,7 +1050,7 @@ function searchItems(term, selectedKind = '') {
   if (!query) return '<p class="empty">고객사명, 기록 제목, 이메일 또는 번호를 입력하세요.</p>';
   const words = query.split(/\s+/);
   const collections = {
-    'pack-visit':[data.fieldVisits.map(v=>({...v,title:v.purpose})),v=>[customer(v.accountId),v.modelInterest,...samplePlanSearch(v.samplePlan),...packSamplesFor(v.id).map(s=>s.spec.code+' '+s.spec.name),...packPurchases(v).map(o=>o.reference),...packDesignFor(v).map(e=>e.title+' '+e.documentRef)]],
+    'pack-visit':[data.fieldVisits.map(v=>({...v,title:v.purpose})),v=>[customer(v.accountId),v.modelInterest,...samplePlanSearch(v.samplePlan),...packSamplesFor(v.id).map(s=>sampleItemSearch(s.spec)),...packPurchases(v).map(o=>o.reference),...packDesignFor(v).map(e=>e.title+' '+e.documentRef)]],
     lead: [data.leads, item => [item.company, item.email,item.phone,item.application,item.modelInterest]],
     account: [data.accounts, accountSearchFields],
     deal: [data.deals, item => [customer(item.accountId)]],
