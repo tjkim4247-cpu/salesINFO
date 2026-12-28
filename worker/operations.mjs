@@ -294,11 +294,15 @@ async function changeQuote(db, user, payload) {
   const completion = [];
   let guard = '';
   const params = [];
-  if (action === 'submit' && values.requestTask) {
-    const [taskId, expected] = field(values, 'requestTask', '완료할 업무', 64).split('|');
+  const appointment=action==='submit' && visit && await pendingProcessTask(db,visit,'quote');
+  if (action === 'submit' && (values.requestTask || appointment)) {
+    const [taskId, expected] = values.requestTask ? field(values, 'requestTask', '완료할 업무', 64).split('|')
+      : [appointment.id,appointment.version];
     const task = await workflowRecord(db, 'followup', taskId);
     checkEditor(user, task);
-    if (task.targetKind !== 'deal' || task.targetId !== deal.id || task.status !== '대기' || task.version !== Number(expected))
+    const eligible=appointment ? appointment.id===task.id && task.visitId===visit.id && task.visitPlan
+      : task.targetKind==='deal' && task.targetId===deal.id && !task.visitPlan;
+    if (!eligible || task.status !== '대기' || task.version !== Number(expected))
       fail(409, '연결할 업무가 변경되었습니다. 견적을 다시 열어 주세요.');
     guard = " AND EXISTS (SELECT 1 FROM followups WHERE id=? AND version=? AND status='대기')";
     params.push(task.id,task.version);
@@ -306,12 +310,13 @@ async function changeQuote(db, user, payload) {
     const stamp = time();
     completion.push(
       followupHistoryEntry(db,user,stamp,where,params,{status:'완료',reason:'견적 승인 요청'}),
-      statement(db,`UPDATE followups SET status='완료',completedAt=?,version=version+1 WHERE ${where}`,[stamp,...params]),
+      statement(db,`UPDATE followups SET status='완료',completedAt=?,processRef=?,version=version+1 WHERE ${where}`,[stamp,appointment?.processRef||task.processRef,...params]),
       logEntry(db,user,deal,'deal','후속 업무',task.title+' · 견적 승인 요청으로 완료',stamp,true)
     );
     // Clear the visit's cached appointment only if it mirrors this completed task.
     if(visit && visit.nextAction===task.title && visit.due===task.due)
-      completion.push(statement(db,"UPDATE field_visits SET nextAction='',due='' WHERE id=? AND changes()=1",[visit.id]));
+      completion.push(statement(db,`UPDATE field_visits SET nextAction='',due='' WHERE id=? AND changes()=1
+        AND NOT EXISTS(SELECT 1 FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기')`,[visit.id,visit.id]));
   }
   if (action==='submit' && (values.reviewer || await statement(db,"SELECT 1 FROM quote_events WHERE quoteId=? AND action='검토 지정'",[id]).first()))
     completion.push(quoteEvent(db,user,id,'검토 지정',field(values,'reviewer','검토 담당',256),true));

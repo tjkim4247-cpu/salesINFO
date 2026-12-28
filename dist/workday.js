@@ -72,7 +72,7 @@ function workdayFollowup(item) {
 }
 
 function workdayItems(today) {
-  const tasks = data.followups.filter(item => item.status === '대기');
+  const tasks = matchingFollowups('', '대기', today);
   const intakeByLead = new Map(data.followups.filter(item => item.originKey && item.targetKind === 'lead').map(item => [item.targetId, item]));
   const quickLeads = new Set();
   for (const link of data.quickEntries || []) {
@@ -81,6 +81,11 @@ function workdayItems(today) {
     if (task) intakeByLead.set(link.targetId,task);
     quickLeads.add(link.targetId);
   }
+  // A pending first contact takes precedence over older, completed calls even
+  // if the prior appointment had a later due date.
+  for (const task of data.followups) {
+    if (task.status==='대기' && task.originKey && task.targetKind==='lead') intakeByLead.set(task.targetId,task);
+  }
   const activeLeads = data.leads.filter(item => {
     if (data.fieldVisits.some(v => v.leadId === item.id) || item.dealId || item.status === '전환 완료') return false;
     const intake = intakeByLead.get(item.id);
@@ -88,8 +93,7 @@ function workdayItems(today) {
   });
   const dealOwners = new Map(data.deals.map(item => [item.id, item.owner]));
   return [
-    ...packWorkItems(), ...quoteFollowups(),
-    ...tasks.map(workdayFollowup),
+    ...tasks.map(t=>t.kind ? t : workdayFollowup(t)),
     ...activeLeads.map(item => ({ kind: 'lead', id: item.id, title: item.name, owner: item.owner, due: item.followUp, context: item.company })),
     ...openDeals(data.deals).filter(d=>!data.fieldVisits.some(v=>v.dealId===d.id)).map(item => ({ kind: 'deal', id: item.id, title: item.name, owner: item.owner, due: item.close, context: customer(item.accountId) })),
     ...reviewQueue()
@@ -129,7 +133,7 @@ function workdayRow(item, calendarActions) {
   const timing = workdayCompleted ? `<span>${item.completedAt ? `완료 ${escapeHtml(fullDate(item.completedAt))}` : '완료일 미기록'}</span>
     <span class="row-sub">기한 ${escapeHtml(fullDate(item.due))}</span>` : titleDate(item.due);
   const state = workdayCompleted ? `<div class="workday-completed-actions">${status}
-    ${item.kind==='followup' && canEdit(item) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
+    ${item.kind==='followup' && canEdit(item) && canReopenTask(workById(item.id)) ? workflowForm('followup', 'reopen', item, '', '다시 대기로', 'button') : ''}</div>`
     : status;
   return `<li class="workday-row">
     <div class="workday-record">${record}${item.stage ? badge(item.stage) : ''}${item.context ? `<span class="row-sub">${escapeHtml(item.context)}</span>` : ''}
@@ -277,13 +281,13 @@ function workdayContent() {
   const weekEnd = shiftCalendarDate(today, 7);
   const owner = workdayOwner === 'mine' ? data.user.id : workdayOwner;
   if (workdayCompleted) {
-    const completed = data.followups.filter(item => item.status === '완료' && (!owner || item.owner === owner)).map(workdayFollowup);
-    completed.push(...completedQuoteWork().filter(t=>!owner||t.owner===owner));
+    const completed = matchingFollowups(owner,'완료',today).map(t=>t.kind ? t : workdayFollowup(t));
     return workdayView === 'calendar' ? workdayCalendar(completed, today) : workdayCompletedList(completed);
   }
   const items = workdayItems(today)
     .filter(item => (!owner || item.owner === owner || (workdayOwner === 'mine' && item.kind === 'quote' && !item.state)) &&
-      (!workdayType || item.kind === workdayType || (workdayType==='pack-visit' && item.visitId)))
+      (!workdayType || item.kind === workdayType || (workdayType==='pack-visit' && item.visitId) ||
+        (workdayType==='followup' && item.status==='대기')))
     .map(item => ({ ...item, period: classifyWorkdayDue(item.due, clock, today, weekEnd) }));
   return workdayView === 'calendar' ? workdayCalendar(items, today) : workdayList(items);
 }
@@ -394,6 +398,7 @@ function editWorkdayFollowupDue(id) {
 function editWorkdayFollowupOwner(id) {
   const item = workById(id);
   if (!hasTeamEdit() || !canMoveCalendarFollowup(item)) return;
+  if (item.visitPlan) return packEditVisit(packVisitById(item.visitId));
   const caption = item.originKey ? `${item.title} · 연결된 리드의 담당자도 변경됩니다.` : item.title;
   const fields = `<div class="form-grid">${ownerField(item.owner)}</div>`;
   openDialog('후속 업무 담당자 변경', caption, workflowForm('followup', 'reassign', item, fields, '담당자 저장'));

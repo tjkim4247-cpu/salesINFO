@@ -5,10 +5,19 @@
 function quoteLog(q, action) {
   return data.quoteEvents.filter(e => e.quoteId === q.id && e.action === action);
 }
+function quoteAppointment(q) {
+  const visit=data.fieldVisits.find(v=>v.quoteId===q.id);
+  const task=visit && visitSchedule(visit,true);
+  return task && taskProcessRef(task)==='quote|'+visit.id ? task : null;
+}
 function requestTasks(q) {
-  return data.followups.filter(t=>t.targetKind==='deal' && t.targetId===q.dealId && t.status==='대기' && canEdit(t));
+  const appointment=quoteAppointment(q);
+  if (appointment) return [appointment];
+  return data.followups.filter(t=>!t.visitPlan && t.targetKind==='deal' && t.targetId===q.dealId && t.status==='대기' && canEdit(t));
 }
 function linkedRequest(q) {
+  const appointment=quoteAppointment(q);
+  if (appointment) return appointment;
   const link=quoteLog(q,'요청 업무 연결')[0];
   return link && requestTasks(q).find(t=>t.id===link.note && t.version===1);
 }
@@ -16,6 +25,8 @@ function requestTaskControl(q) {
   const tasks=requestTasks(q);
   if (!tasks.length) return '';
   const selected=linkedRequest(q);
+  if (selected?.visitPlan) return input('requestTask',selected.id+'|'+selected.version,'type="hidden"')+
+    '<p class="panel-caption">승인 요청 시 상담 업무 ‘'+escapeHtml(selected.title)+'’도 완료됩니다.</p>';
   return field('승인 요청과 함께 완료할 업무', select('requestTask', tasks.map(t=>({
     value:t.id+'|'+t.version,label:t.title+' · '+ownerName(t.owner)+' · '+shortDate(t.due)
   })),selected ? selected.id+'|'+selected.version : '', '', '없음 · 기존 업무 유지'),true);
@@ -73,7 +84,7 @@ function quoteWork(q) {
     state:approved?step.state:'수정 필요',context:[q.customerName,q.title,!approved && rejected?.note].filter(Boolean).join(' · ')};
 }
 function quoteFollowups() {
-  const tasks=data.quotes.map(quoteWork).filter(Boolean);
+  const tasks=data.quotes.filter(q=>!(['초안','반려'].includes(q.status) && quoteAppointment(q))).map(quoteWork).filter(Boolean);
   for(const order of packAllPurchases()) {
     if(data.packContacts.some(c=>c.orderId===order.id)) continue;
     const v=packVisitById(order.visitId);

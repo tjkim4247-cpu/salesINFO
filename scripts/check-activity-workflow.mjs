@@ -86,10 +86,15 @@ assert.equal(delays.find(h=>h.followupId===shifted.id).times,2);
 assert.equal(delays.find(h=>h.followupId===shifted.id).reason,'개발 일정 조정');
 assert.deepEqual((await request('/api/workspace',null,200,'staff')).postponed,[]);
 const backup=await request('/api/admin/backup');
-assert.equal(backup.format,'salesinfo-portable-v36');
-for(const version of [36,35,34,33,32,31,30]) {
+assert.equal(backup.format,'salesinfo-portable-v37');
+for(const version of [37,36,35,34,33,32,31,30]) {
   const db=openLocalSqlite();
   try {
+    if(version===36){
+      backup.format='salesinfo-portable-v36';
+      for(const row of backup.tables.followups)delete row.processRef;
+      backup.sha256=createHash('sha256').update(JSON.stringify(backup.tables)).digest('hex');
+    }
     if(version===35) backup.format='salesinfo-portable-v35';
     if(version===34){
       backup.format='salesinfo-portable-v34';
@@ -191,4 +196,4 @@ assert.equal(receipt.followupId,follow.followupId);
 assert.equal(final.activities.filter(a=>a.id===receipt.id).length,1);
 assert.deepEqual(final.followups.filter(t=>t.targetId===ownDeal.id).map(t=>t.status),['완료']);
 assert.equal((await getDeal()).next,'');
-console.log('상담·업무 권한, 일정 충돌과 원복, v30~36 복구, 영업담당자 상담 연결·기한 변경·완료만·단계 변경 통과');
+console.log('상담·업무 권한, 일정 충돌과 원복, v30~37 복구, 영업담당자 상담 연결·기한 변경·완료만·단계 변경 통과');

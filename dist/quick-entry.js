@@ -150,13 +150,17 @@ function quickFollowupLink(task,compact=false) {
   return '';
 }
 
+function taskVisitId(task) {
+  return task?.visitId || (task?.targetKind==='deal' && data.packReorders.find(o=>o.dealId===task.targetId)?.visitId);
+}
+
 function quickVisitForTask(id) {
-  const visitId=workById(id)?.visitId;
+  const visitId=taskVisitId(workById(id));
   return visitId && packVisitById(visitId);
 }
 
 function visitFollowups(visit) {
-  return data.followups.filter(t=>t.visitId ? t.visitId===visit.id :
+  return data.followups.filter(t=>taskVisitId(t) ? taskVisitId(t)===visit.id :
     (visit.leadId && t.targetKind==='lead' && t.targetId===visit.leadId) ||
     (visit.dealId && t.targetKind==='deal' && t.targetId===visit.dealId));
 }
@@ -229,7 +233,7 @@ function quickVisitTasks(id) {
 
 function pendingQuickTasks(kind,row) {
   return data.followups.filter(t=>t.status==='대기' &&
-    matchesQuickTarget(kind,row,t,t.visitId))
+    matchesQuickTarget(kind,row,t,taskVisitId(t)))
     .sort((a,b)=>b.visitPlan-a.visitPlan||a.due.localeCompare(b.due)||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
 }
 
@@ -288,6 +292,7 @@ function quickChoose(restore=false) {
   const accounts=new Map(data.accounts.map(a=>[a.id,a]));
   const pending=new Map();
   const visitByDeal=new Map(data.fieldVisits.filter(v=>v.dealId).map(v=>[v.dealId,v.id]));
+  for (const order of data.packReorders) visitByDeal.set(order.dealId,order.visitId);
   for(const t of data.followups) {
     const id=t.visitId||visitByDeal.get(t.targetId)||t.targetId;
     if(t.status!=='대기') continue;
@@ -417,7 +422,10 @@ function quickEditor(key, restore=false) {
   function planChoices(plan='keep') {
     const choices=[['keep',task||oldDate?'기존 유지':'상담만 기록']];
     if (!task) choices.push(['create',visit?'고객 약속 등록':'후속 업무 등록']);
-    else if (canEdit(task)) choices.push(['change',task.visitPlan?'고객 약속 변경':'업무 변경'],['complete','완료만'],['finish','완료 후 등록']);
+    else if (canEdit(task)) {
+      choices.push(['change',task.visitPlan?'고객 약속 변경':'업무 변경']);
+      if (!taskProcessRef(task)) choices.push(['complete','완료만'],['finish','완료 후 등록']);
+    }
     if (visit||task||oldDate) choices.push(['extra',visit?'별도 업무 추가':'별도 추가']);
     return choices.map(([value,label])=>`<label><input type="radio" name="plan" value="${value}" ${plan===value?'checked':''}>
       <span>${label}</span></label>`).join('');
@@ -517,9 +525,11 @@ function quickEditor(key, restore=false) {
       controls.taskOwner.value=editing?task.owner:row.owner;
       ownerKey=key;
     }
-    const bound=editing?Boolean(task.originKey):kind==='lead' && plan!=='extra' && !task?.independent;
+    const bound=editing?Boolean(task.originKey||task.visitPlan):plan!=='extra' && (kind==='lead' && !task?.independent || visit && (!task || task.visitPlan));
     controls.taskOwner.disabled=bound||!hasTeamEdit();
-    form.querySelector('[data-linked-owner]').hidden=!bound;
+    const caption=form.querySelector('[data-linked-owner]');
+    caption.hidden=!bound;
+    caption.textContent=visit?'상담 정보 수정에서 담당자를 함께 변경하세요.':'리드 담당자와 연동';
     const self=form.querySelector('[data-self]');
     if(self)self.hidden=bound||controls.taskOwner.value===data.user.id;
   }
@@ -533,6 +543,7 @@ function quickEditor(key, restore=false) {
     const enabled=plan!=='keep' && controls.channel.value!=='메모';
     const current=form.querySelector('[data-current-task]');
     current.textContent=[task?taskKindLabel(task):oldDate?'기존 일정':'',oldTitle,oldDate&&shortDate(oldDate),task&&ownerName(task.owner),task&&!canEdit(task)&&'변경 권한 없음'].filter(Boolean).join(' · ');
+    if (taskProcessRef(task)) current.textContent+=' · 연결된 영업 단계에서 결과를 기록하면 완료됩니다.';
     current.hidden=!current.textContent;
     refreshOwner(plan);
     fields.hidden = fields.disabled = !enabled || plan==='complete';

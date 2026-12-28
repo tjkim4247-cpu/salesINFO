@@ -6,7 +6,7 @@ function packOrderNextStep(order) {
   const context = { owner: visit.owner, dealId: order.dealId || visit.dealId };
   if (!delivery) return { ...context, title: '납품 완료 확인 및 기록', due: order.deliveryOn,
     command: canEdit(visit) ? 'pack-delivery-confirm' : '', id: order.id };
-  const usage=data.followups.find(t=>t.targetId===context.dealId && t.title==='고객 사용 결과 확인' && t.status==='대기');
+  const usage=data.followups.find(t=>t.targetId===context.dealId && (t.processRef==='usage|'+order.id || !t.processRef && t.title==='고객 사용 결과 확인') && t.status==='대기');
   if(usage) return {...context,title:usage.title,due:usage.due,command:'followup',id:usage.id};
   if (visit.disposition !== '진행') return { ...context, title: visit.disposition === '종료' ? '상담 종료' : '재연락 보류' };
   if (packPurchases(visit).at(-1)?.id !== order.id) return { ...context, title: '후속 발주 등록 완료' };
@@ -239,7 +239,11 @@ function packExtraAction(cmd,id) {
  case 'pack-contact':packContactEditor(v);break;
  case 'pack-delivery-confirm':{
  const o=packAllPurchases().find(o=>o.id===id);
- openDialog('납품 완료 기록',o.reference,packForm('delivery-confirm',packVisitById(o.visitId),input('orderId',o.id,'type="hidden"')+field('실제 납품일',input('occurredOn',day(),'type="date" required'))+field('사용 결과 확인일',input('useDue',shiftCalendarDate(day(),7),'type="date" required'))+field('수령 확인 근거',input('note','','maxlength="1000" required')),'납품 확인'));break;
+ const visit=packVisitById(o.visitId);
+ const usage=data.followups.find(t=>t.status==='대기' && t.targetKind==='deal' && t.targetId===(o.dealId||visit.dealId)
+   && t.owner===visit.owner && t.title.replaceAll(' ','')==='고객사용결과확인' && !t.processRef && t.due>=day());
+ const hint=usage ? '<p class="panel-caption">기존 고객 사용 결과 확인 업무가 있습니다. '+shortDate(usage.due)+'로 저장하면 기존 업무에 연결됩니다.</p>' : '';
+ openDialog('납품 완료 기록',o.reference,packForm('delivery-confirm',visit,hint+input('orderId',o.id,'type="hidden"')+field('실제 납품일',input('occurredOn',day(),'type="date" required'))+field('사용 결과 확인일',input('useDue',usage?.due || shiftCalendarDate(day(),7),'type="date" required'))+field('수령 확인 근거',input('note','','maxlength="1000" required')),'납품 확인'));break;
  }
  case 'pack-ticket':newTicket(packAllPurchases().find(o=>o.id===id));break;
  case 'pack-disposition':

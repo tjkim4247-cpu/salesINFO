@@ -35,7 +35,8 @@ function salesProgressFor(workspace, { deal, lead }, today) {
   const quote = quotes.find(item => item.id === contract?.quoteId) || quotes[0];
   const expired = Boolean(quote?.validUntil && quote.validUntil < today && !won && !lost);
   const approved = quote?.status === '승인' && !expired;
-  const firstContact = lead && workspace.followups.find(item => item.targetKind === 'lead' && item.targetId === lead.id && item.originKey === `intake:${lead.id}`);
+  const firstCalls = lead ? workspace.followups.filter(item => leadFirstContact(item,lead.id)) : [];
+  const firstContact = firstCalls.find(item=>item.status==='대기') || firstCalls.at(-1);
   const reviewed = lead?.status === '검토 완료';
   const contacted = reviewed || firstContact?.status === '완료';
   const activeIndex = !deal ? (reviewed ? 2 : 1)
@@ -139,11 +140,11 @@ document.addEventListener('toggle', event => {
 
 function salesFollowupActions(task) {
   if (!canEdit(task)) return '';
-  if (task.status === '완료') return workflowForm('followup', 'reopen', task, '', '다시 대기로', 'button');
+  if (task.status === '완료') return canReopenTask(task) ? workflowForm('followup', 'reopen', task, '', '다시 대기로', 'button') : '';
   const complete = sampleTaskAction(task) || workflowForm('followup', 'complete', task, '', '완료 처리', 'button');
   if (task.originKey) return complete;
   const fields = `<div class="form-grid">
-    ${ownerField(task.owner)}
+    ${task.visitPlan ? field('담당자',escapeHtml(ownerName(task.owner))+' · 상담 정보에서 변경') : ownerField(task.owner)}
     ${field('업무 기한', input('due', task.due, 'type="date" required'))}${scheduleReasonField()}
   </div>`;
   return `${complete}<details class="sales-followup-editor sales-followup-edit">

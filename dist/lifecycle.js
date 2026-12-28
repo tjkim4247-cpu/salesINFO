@@ -40,8 +40,19 @@ function lifecycleListOwner(name, owner, label) {
   return select(name, available, owner, `data-lifecycle-list-filter="owner" aria-label="${label}"`, '전체 담당자');
 }
 
+// Use the same pending steps and completion history for both menus and the dashboard.
 function matchingFollowups(owner, status, today) {
-  return byOwner(data.followups, owner).filter(item => {
+  const rows=[...data.followups];
+  if (!status || status==='완료') rows.push(...completedQuoteWork());
+  if (status!=='완료' && status!=='취소') {
+    rows.push(...quoteFollowups());
+    for (const task of packWorkItems()) {
+      const visit=packVisitById(task.id);
+      rows.push({...task,status:'대기',due:task.due||'',visitId:visit.id,accountId:visit.accountId,
+        targetKind:'account',targetId:visit.accountId});
+    }
+  }
+  return byOwner(rows, owner).filter(item => {
     if (status === dueByToday) return item.status === '대기' && item.due && item.due <= today;
     return status ? item.status === status || taskLabel(item, today) === status : item.status !== '취소';
   });
@@ -80,7 +91,7 @@ function dashboardWork(owner) {
 function taskLabel(item, today = day()) {
   if (item.status !== '대기') return item.status;
   if (item.due === today) return '오늘';
-  return item.due < today ? '기한 경과' : '대기';
+  return item.due && item.due < today ? '기한 경과' : '대기';
 }
 
 function contractLabel(item, today = day()) {
@@ -271,14 +282,14 @@ document.addEventListener('change', event => {
 });
 
 function followupTargetTitle(item) {
-  const visit = quickVisitForTask(item.id);
+  const visit = item.visitId ? packVisitById(item.visitId) : quickVisitForTask(item.id);
   if (visit) return [customer(visit.accountId),visit.contact,visit.purpose].filter(Boolean).join(' · ');
   return item.targetKind === 'meeting' ? `${shortDate(item.targetId)} 주간 영업회의`
     : workflowTitle(workflowTarget(item.targetKind, item.targetId));
 }
 
 function followupTargetLink(item) {
-  const visit = quickVisitForTask(item.id);
+  const visit = item.visitId ? packVisitById(item.visitId) : quickVisitForTask(item.id);
   if (visit) return recordLink('pack-visit',visit.id,followupTargetTitle(item));
   return recordLink(item.targetKind === 'meeting' ? 'meeting-week' : item.targetKind, item.targetId, followupTargetTitle(item));
 }
@@ -294,12 +305,10 @@ function followupsContent() {
   const { owner, status } = lifecycleListSelection('followups');
   const today = day();
   const terms=normalizeSearch(followupQuery).trim().split(/\s+/);
-  const automatic=[...quoteFollowups(),...(!status||status==='완료'?completedQuoteWork():[])].filter(t=>
-    (!owner || t.owner===owner) && (!status || status===t.status || status===taskLabel(t,today) || status===dueByToday && t.due<=today));
-  const tasks = [...matchingFollowups(owner, status, today),...automatic].filter(t=>{
+  const tasks = matchingFollowups(owner, status, today).filter(t=>{
     const text=normalizeSearch([t.title,followupTargetTitle(t),customer(t.accountId),ownerName(t.owner)].join(' '));
     return terms.every(term=>text.includes(term));
-  }).sort((a,b)=>a.due.localeCompare(b.due));
+  }).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
   const columns = ['업무명', '연결 기록', '담당자', '기한', '상태'];
   const rows = tasks.map(item => [recordLink(item.kind||'followup', item.id, item.title),
     followupTargetLink(item), escapeHtml(ownerName(item.owner)), titleDate(item.due), badge(taskLabel(item, today))]);
@@ -358,13 +367,24 @@ function followupEditor(target = '', item = null, calendarDue = '') {
       : field('연결할 기록', select('target', targets, target, 'required', '기록 선택'), true),
     field('업무명', input('title', item?.title, `required maxlength="${item?.visitId?140:80}"`), true),
     field('업무 기한', input('due', item?.due || calendarDue || day(), `type="date" required${automatic ? ' readonly' : ''}`)),
-    automatic ? field('담당자', `<span>${escapeHtml(ownerName(owner))}</span>`) : ownerField(owner),
+    automatic || item?.visitPlan ? field('담당자', `<span>${escapeHtml(ownerName(owner))}</span>`) : ownerField(owner),
     item&&!automatic?scheduleReasonField():'',memo('업무 메모', 'note', item?.note),
+    !item && !meeting ? '<label data-independent-task hidden><input type="checkbox" name="separate" value="yes"> 첫 연락이나 상담 일정과 별개로 관리</label>' : '',
   ].join('')}</div>`;
   const caption = visit ? [customer(visit.accountId),visit.contact,visit.purpose].filter(Boolean).join(' · ')
-    : item?.visitPlan ? '업무명과 기한은 샘플 상담의 다음 행동과 연락일에 함께 반영됩니다.'
+    : item?.visitPlan ? '업무명과 기한은 상담 일정에 함께 반영됩니다. 담당자는 상담 정보 수정에서 변경하세요.'
     : automatic ? '담당자와 기한은 리드의 담당자와 다음 연락일을 따릅니다.' : calendarDue ? shortDate(calendarDue) : '';
   openDialog(item ? '후속 업무 수정' : '후속 업무 추가', caption, workflowForm('followup', item ? 'update' : 'create', item, fields, '업무 저장'));
+  if (!item && !meeting) {
+    const selector=dialog.querySelector('[name=target]');
+    const independent=dialog.querySelector('[data-independent-task]');
+    const refresh=()=>{
+      independent.hidden=!/^(visit|lead)\|/.test(selector.value);
+      if (independent.hidden) independent.querySelector('input').checked=false;
+    };
+    selector.addEventListener('change',refresh);
+    refresh();
+  }
   if (calendarDue && !item) dialog.querySelector('form').setAttribute('data-calendar-followup', '');
 }
 
@@ -372,6 +392,20 @@ function taskContacts(id) {
   const links=new Set(data.quickEntries.filter(e=>e.followupId===id || e.sourceTaskId===id).map(e=>e.id));
   return data.activities.filter(a=>links.has(a.id))
     .sort((a,b)=>activityWhen(b).localeCompare(activityWhen(a))||b.date.localeCompare(a.date));
+}
+
+function canReopenTask(item) {
+  if (!item || item.status==='대기') return false;
+  if (item.visitPlan) {
+    const visit=packVisitById(item.visitId);
+    return !item.processRef && visit && visit.disposition!=='종료' && !visitSchedule(visit,true);
+  }
+  if (item.originKey && item.targetKind==='lead') {
+    const lead=getRecord('lead',item.targetId);
+    return lead && !lead.dealId && !data.fieldVisits.some(v=>v.leadId===lead.id) &&
+      !data.followups.some(t=>t.targetId===lead.id && t.originKey && t.status==='대기');
+  }
+  return true;
 }
 
 function showFollowup(id) {
@@ -386,7 +420,7 @@ function showFollowup(id) {
   </section>`:'';
   const note=item.note && !logs.some(a=>a.text===item.note)?[['업무 메모',item.note]]:[];
   const edit = editable && item.status === '대기' ? action('edit-followup', '업무 수정', '', id) : '';
-  const transition = editable ? sampleTaskAction(item) || workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
+  const transition = editable && (item.status==='대기' || canReopenTask(item)) ? sampleTaskAction(item) || workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
   const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
     ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
   const label = item.visitId ? '샘플 상담' : item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];

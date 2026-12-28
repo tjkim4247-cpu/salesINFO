@@ -115,7 +115,11 @@ async function reorderWrites(db,user,visit,values) {
   const deal = {id:dealId,accountId:visit.accountId,owner:visit.owner,name:(visit.purpose+' · 재주문').slice(0,80),
     stage:'수주',amount:Math.max(1,Math.round(amounts.total/10000)),close:orderedOn,closedAt:orderedOn+'T'+time().slice(11),next:'재주문 납품 확인',outcome:reference,createdAt:time()};
   const orderId=idFor('RO');
-  return [insert(db,'deals',deal),insert(db,'pack_reorders',{id:orderId,visitId:visit.id,dealId,priorId:last?.id || null,
+  const appointment=await pendingProcessTask(db,visit,'repeat');
+  const complete=appointment ? await syncQuickVisit(db,user,visit,{complete:true,processRef:appointment.processRef,reason:'재주문 접수'},appointment) : [];
+  if (appointment) complete.push(statement(db,
+    "UPDATE field_visits SET nextAction='',due='' WHERE id=? AND nextAction=? AND due=?",[visit.id,appointment.title,appointment.due]));
+  return [...complete,insert(db,'deals',deal),insert(db,'pack_reorders',{id:orderId,visitId:visit.id,dealId,priorId:last?.id || null,
     owner:user.id,orderedOn,deliveryOn,reference,itemsJson:JSON.stringify(items),taxRate,...amounts}),
     ...(values.file ? attachmentWrites(db,user,'reorder',orderId,values.file).writes : []),
     statement(db,'UPDATE field_visits SET reorderDue=? WHERE id=?',[calendarDate(values,'reorderDue','다음 재주문 연락일'),visit.id]),
@@ -137,8 +141,17 @@ async function packLifecycleChange(db,user,visit,values) {
       if (await statement(db,'SELECT id FROM pack_contacts WHERE orderId=?',[orderId]).first()) fail(409,'이미 납품을 확인했습니다.');
       const due=calendarDate(values,'useDue','사용 결과 확인일') || dayOffset(occurredOn,7);
       if (due<occurredOn) fail(422,'납품일 이후에 사용 결과를 확인해 주세요.');
-      writes.push(insertPendingTask(db,{id:idFor('W'),targetKind:'deal',targetId:o.dealId,accountId:visit.accountId,
-        title:'고객 사용 결과 확인',due,owner:visit.owner,note:o.reference,status:'대기',createdAt:time()}));
+      // An order has its own deal. Never consume a similar account-wide reminder
+      // or a task for another order, even when their due dates happen to agree.
+      const ref='usage|'+orderId, title='고객 사용 결과 확인';
+      const match=`targetKind='deal' AND targetId=? AND status='대기' AND
+        (processRef=? OR (processRef='' AND owner=? AND due=? AND replace(title,' ','')=replace(?,' ','')))`;
+      const params=[o.dealId,ref,visit.owner,due,title];
+      writes.push(statement(db,`UPDATE followups SET processRef=?,version=version+1 WHERE processRef='' AND id=(
+        SELECT id FROM followups WHERE ${match} ORDER BY processRef DESC,rowid LIMIT 1)`,[ref,...params]),
+        statement(db,`INSERT INTO followups(id,targetKind,targetId,accountId,title,due,owner,note,status,createdAt,processRef)
+          SELECT ?,'deal',?,?,?,?,?,?,'대기',?,? WHERE NOT EXISTS (SELECT 1 FROM followups WHERE ${match})`,
+          [idFor('W'),o.dealId,visit.accountId,title,due,visit.owner,o.reference,time(),ref,...params]));
     }
     const nextAction=field(values,'nextAction','다음 행동',140,!delivered);
     const due=calendarDate(values,'due','다음 연락일',!delivered);

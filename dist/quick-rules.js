@@ -65,6 +65,7 @@ function remainingVisitPlan(visit,samples,completed) {
 function sampleAppointmentTargets(visit,task,samples,sampleId) {
   if (!task?.visitPlan || task.visitId!==visit.id || task.status!=='대기' ||
       task.owner!==visit.owner || visit.disposition!=='진행') return [];
+  if (task.processRef) return linkedSampleRows(task.processRef,samples);
   const title=task.title.replace(/[\s·()]/g,'');
   const matches={
     ship:/^(?:요청)?샘플(?:택배)?(?:발송|출고)(?:대기|확인|예정|택배로발송)?$/,
@@ -79,6 +80,38 @@ function sampleAppointmentTargets(visit,task,samples,sampleId) {
     if (phase==='review' && sampleId && /^(?:평가|테스트)?결과회신(?:확인)?$/.test(title)) return true;
     return matches[phase]?.test(title) || (delivery && (phase==='deliver' || phase==='ship'));
   });
+}
+
+
+// processRef stores a step followed by the exact IDs it covers. Labels are used
+// only for initial matching of a customer appointment, never for separate work.
+function appointmentRef(visit,task,samples,sampleId) {
+  if (!task?.visitPlan || task.visitId!==visit.id) return '';
+  if (task.processRef) return task.processRef;
+  const targets=sampleAppointmentTargets(visit,task,samples,sampleId);
+  if (targets.length) return [sampleMilestone(targets[0]),...targets.map(s=>s.id)].join('|');
+  const title=task.title.replace(/[\s·()]/g,'');
+  if (/^(?:채택조합(?:으로)?|변경)?견적(?:서)?(?:작성(?:및승인요청)?|승인요청|수정및재승인요청|재승인요청)$/.test(title)) return 'quote|'+visit.id;
+  if (/^재주문(?:수량과납기협의|등록|접수)$/.test(title)) return 'repeat|'+visit.id;
+  return '';
+}
+
+function processPhase(ref) {
+  return ref?.split('|')[0] || '';
+}
+
+function linkedSampleRows(ref,samples) {
+  const [phase,...ids]=ref.split('|');
+  return samples.filter(s=>ids.includes(s.id) && sampleMilestone(s)===phase);
+}
+
+function leadFirstContact(task,leadId) {
+  return task.targetKind==='lead' && task.targetId===leadId &&
+    (task.originKey==='intake:'+leadId || task.originKey==='manual:'+task.id);
+}
+
+function firstContactTitle(title) {
+  return /^(?:웹문의|고객에게|고객|리드)?첫(?:연락|통화)(?:확인)?$/.test(title.replace(/\s/g,''));
 }
 
 // A visit can also own tasks created on its underlying pipeline deal.

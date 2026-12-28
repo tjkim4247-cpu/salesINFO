@@ -9,6 +9,7 @@ function validatedTables(backup) {
   const tables = backup?.tables;
   const supportedFormats = new Map([
     [backupFormat, backupTables],
+    ['salesinfo-portable-v36', backupTables],
     ['salesinfo-portable-v35', backupTables],
     ['salesinfo-portable-v34', backupTables],
     ['salesinfo-portable-v33', backupTables],
@@ -53,6 +54,7 @@ function validatedTables(backup) {
   if (sha256 !== backup.sha256) throw new Error('복구 파일의 체크섬이 일치하지 않습니다.');
   const version = Number(backup.format.slice('salesinfo-portable-v'.length));
   const normalized = Object.fromEntries(backupTables.map(table => [table, tables[table] ?? []]));
+  if (version < 37) normalized.followups = normalized.followups.map(row=>withDefaults(row,{processRef:''}));
   if (version < 36) normalized.pack_parts = normalized.pack_parts.map(({model, ...row}) =>
     ({legacyModel:model, modelItemId:null, ...row}));
   if (version < 35) normalized.followups = normalized.followups.map(row=>withDefaults(row,{visitId:null,visitPlan:0}));

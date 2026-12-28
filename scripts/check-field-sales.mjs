@@ -163,7 +163,10 @@ await change('quote', {
     unitPrice: 1
   }]
 }, 422);
+await change('next',{nextAction:'견적 작성 및 승인 요청',due});
+const quoteReminder=(await snapshot()).followups.find(t=>t.visitId===id && t.visitPlan && t.status==='대기');
 await change('quote', quoteForm);
+assert.equal((await snapshot()).followups.find(t=>t.id===quoteReminder.id).status,'대기');
 let qid = (await getVisit()).quoteId;
 const quote = async () => (await snapshot()).quotes.find(q => q.id === qid);
 assert.deepEqual((await quote()).items.map(i => i.quantity), [400, 12000, 12000]);
@@ -174,6 +177,9 @@ const review = async (action, user = 'rep', status = 200) => request('/api/quote
   values: {}
 }, status, user);
 await review('submit');
+const submittedTask=(await snapshot()).followups.find(t=>t.id===quoteReminder.id);
+assert.deepEqual([submittedTask.status,submittedTask.processRef],['완료','quote|'+id]);
+await request('/api/followups',{action:'reopen',id:submittedTask.id,version:submittedTask.version,values:{}},409);
 await review('approve', 'rep', 403);
 await review('approve', 'owner');
 const markDelivered=async id=>request('/api/quotes',{action:'deliver',id,version:(await snapshot()).quotes.find(q=>q.id===id).version,values:{channel:'방문',recipient:'검증용 담당자'}},200,(await snapshot()).quotes.find(q=>q.id===id).dealOwner);
@@ -354,7 +360,13 @@ const repeatLines=[{sampleId:base.id,boxes:3}];
 const repeatInput={priorId:order.id,orderedOn:today,deliveryOn:due,reference:'재주문 PO-2',reorderDue:due,lines:repeatLines};
 await change('reorder',{...repeatInput,priorId:'unknown'},409);
 await change('reorder',{...repeatInput,lines:[{sampleId:flat.id,boxes:1}]},422);
+const repeatPlan=await request('/api/quick-entries',{kind:'visit',targetId:id,requestId:'E-'+'AB'.repeat(16),
+  version:(await getVisit()).version,channel:'전화 상담',note:'재주문 수량 검토',schedule:true,
+  plan:'create',title:'재주문 수량과 납기 협의',due,confirmChange:true});
 await change('reorder',repeatInput);
+const afterRepeat=await getVisit();
+assert.equal((await snapshot()).followups.find(t=>t.id===repeatPlan.followupId).status,'완료');
+assert.deepEqual([afterRepeat.reorderDue,afterRepeat.nextAction],[due,'']);
 const repeat=(await snapshot()).packReorders[0];
 assert.equal(repeat.items[0].unitPrice,order.items[0].unitPrice);
 assert.equal(repeat.items[0].quantity,1200);
@@ -362,7 +374,11 @@ assert.equal(Math.round((await snapshot()).deals.find(d=>d.id===repeat.dealId).a
 await change('reorder',repeatInput,409);
 await change('reorder',{...repeatInput,priorId:repeat.id,reference:'재주문 PO-3',lines:[{sampleId:base.id,boxes:1}]});
 assert.equal((await snapshot()).packReorders.at(-1).priorId,repeat.id);
-await change('delivery-confirm',{orderId:repeat.id,occurredOn:today,note:'담당자 전량 수령'});
+const priorUsage=await request('/api/followups',{action:'create',values:{targetKind:'deal',targetId:repeat.dealId,
+  title:'고객 사용 결과 확인',due,note:'고객이 미리 요청한 일정'}},201);
+await change('delivery-confirm',{orderId:repeat.id,occurredOn:today,note:'담당자 전량 수령',useDue:due});
+const usageTasks=(await snapshot()).followups.filter(t=>t.targetId===repeat.dealId && t.title==='고객 사용 결과 확인');
+assert.deepEqual(usageTasks.map(t=>[t.id,t.note,t.processRef]),[[priorUsage.id,'고객이 미리 요청한 일정','usage|'+repeat.id]]);
 await change('delivery-confirm',{orderId:repeat.id,occurredOn:today,note:'중복'},409);
 const ticketValues={title:'뚜껑 결합 문의',accountId,owner:'rep',source:'전화',priority:'보통',due:due+'T17:00',fieldOrderId:repeat.id,fieldItemCode:body.code,issueKind:'규격·호환'};
 await request('/api/records',{action:'create',kind:'ticket',values:{...ticketValues,fieldItemCode:lid.code}},422);
@@ -432,7 +448,8 @@ try {
  restoreIntoEmptyDatabase(restored,backup26);
  assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM pack_reorders').get().n,2);
  assert.equal(restored.prepare('SELECT stage FROM pack_design_events ORDER BY rowid DESC LIMIT 1').get().stage,'양산 준비');
- assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM pack_contacts').get().n,2);
+ assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM pack_contacts').get().n,3);
+ assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM pack_contacts WHERE visitId=? AND note='재주문 수량 검토'").get(id).n,1);
  assert.equal(restored.prepare('SELECT fieldOrderId FROM tickets WHERE id=?').get(quality.id).fieldOrderId,repeat.id);
 } finally { restored.close(); }
 console.log('두레 전체 흐름: 웹 리드·첫 연락, 재방문, 보류·재개, 개발 담당자와 시안 2차 확정, 발주별 재주문·실적·납품·품질 문의 및 복구 통과');
@@ -756,7 +773,7 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   await request(path,{action:'next',id:pending.id,version:updated.version,nextAction,due:today});
   const reserved=(await appointment(pending.id))[0];
   await request(path,{...plan,id:pending.id,version:(await byLead(pending.leadId)).version,delivery:'방문 예정',address:''});
-  assert.deepEqual(await appointment(pending.id),[reserved]);
+  assert.deepEqual(await appointment(pending.id),[{...reserved,processRef:'deliver|'+(await samplesFor(pending.id))[0].id}]);
   assert.equal((await samplesFor(pending.id)).length,1);
   assert.equal((await byLead(pending.leadId)).samplePlan.confirmed[0].model,'이전 도시락 모델');
   assert.equal((await samplesFor(pending.id))[0].spec.modelItemId,body.itemId);
@@ -856,10 +873,24 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
   await update('samples',{...delivery,delivery:'택배',address:'합성 수령처'});
   const parts=(await snapshot()).fieldSamples.filter(s=>s.visitId===parcel.id);
   assert.equal(parts.length,2);
+  const taskAction=async(action,values={},status=200,user='rep')=>{
+    const t=(await tasks()).find(t=>t.id===ship.id);
+    await request('/api/followups',{id:t.id,version:t.version,action,values},status,user);
+  };
+  await taskAction('reschedule',{due});
+  await taskAction('complete',{},409);
+  await taskAction('reassign',{owner:'owner'},409,'owner');
+  assert.deepEqual((await snapshot()).fieldSamples.filter(s=>s.visitId===parcel.id).map(s=>s.plannedOn),[due,due]);
+  const moved=(await tasks()).find(t=>t.id===ship.id);
+  assert.deepEqual(new Set(moved.processRef.split('|')),new Set(['ship',...parts.map(s=>s.id)]));
+  await request('/api/quick-entries',{kind:'visit',targetId:parcel.id,requestId:'E-'+'D4'.repeat(16),
+    channel:'전화 상담',note:'확인',version:(await current()).version,schedule:true,plan:'complete',
+    taskId:moved.id,taskVersion:moved.version,confirmChange:true},409);
   for (const [index,s] of parts.entries()) {
     await update('deliver',{sampleId:s.id,deliveredOn:today,reviewOn:due});
     assert.equal((await tasks()).find(t=>t.id===ship.id).status,index===0?'대기':'완료');
   }
+  await taskAction('reopen',{},409);
   await update('next',{nextAction:'고객 평가 확인',due});
   const review=(await tasks()).find(t=>t.visitPlan && t.status==='대기');
   await update('evaluate',{sampleId:parts[0].id,status:'채택'});

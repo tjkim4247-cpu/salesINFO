@@ -53,13 +53,15 @@ function syncIntakeFollowup(db, user, lead, version, stamp) {
 
 const meetingActionFields = `id, weekStart AS targetId, 'meeting' AS targetKind, NULL AS accountId,
   owner, title, due, note, status, completedAt, NULL AS originKey, version, createdAt`;
-const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, title, due, note, status, completedAt, originKey, version, createdAt, visitId, visitPlan
-  FROM followups UNION ALL SELECT ${meetingActionFields}, NULL, 0 FROM weekly_meeting_actions ORDER BY due, createdAt, id`;
+const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, title, due, note, status, completedAt, originKey, version, createdAt, visitId, visitPlan, processRef
+  FROM followups UNION ALL SELECT ${meetingActionFields}, NULL, 0, '' FROM weekly_meeting_actions ORDER BY due, createdAt, id`;
 // Record changes append to history. Meeting actions carry their own versions.
 const followupRevisionSql = `SELECT (SELECT COALESCE(MAX(rowid), 0) FROM followups) || ':' ||
   (SELECT COALESCE(MAX(rowid), 0) FROM followup_history) || ':' ||
   (SELECT COALESCE(SUM(version), 0) FROM weekly_meeting_actions) || ':' ||
-  ((SELECT COALESCE(MAX(rowid), 0) FROM quick_entries) +
+  ((SELECT COALESCE(SUM(version), 0) FROM field_visits) +
+   (SELECT COALESCE(SUM(version), 0) FROM quotes) +
+   (SELECT COALESCE(MAX(rowid), 0) FROM quick_entries) +
    (SELECT COALESCE(SUM(version), 0) FROM followups WHERE visitId IS NOT NULL OR id IN (SELECT followupId FROM quick_entries))) AS revision`;
 const isMeetingAction = id => typeof id === 'string' && /^MW-[0-9A-F]{32}$/.test(id);
 
@@ -83,6 +85,13 @@ async function checkTicketContract(db, accountId, contractId) {
 }
 
 async function updateWorkflow(db, user, table, kind, item, updates, label, activityType = '업무 변경', stamp = time(), reason = '') {
+  const link=item.visitPlan && await appointmentContext(db,item);
+  if (link) {
+    if (updates.owner && updates.owner!==item.owner) checkAppointmentOwner(link.visit,updates.owner);
+    if (updates.status==='완료') requireProcessResult(link.ref);
+    if (updates.status==='대기' && (item.processRef || link.visit.disposition==='종료')) fail(409,'처리된 영업 단계입니다. 상담에서 새 업무를 등록해 주세요.');
+    updates={...updates,processRef:link.ref || appointmentRef(link.visit,{...item,...updates},link.samples,link.sampleId)};
+  }
   const mirrorDeal = kind==='followup' && item.targetKind==='deal' && updates.title &&
     item.title!==updates.title && !await statement(db,'SELECT id FROM field_visits WHERE dealId=?',[item.targetId]).first();
   const auditTarget = kind === 'followup' ? { ...item, id: item.targetId } : item;
@@ -96,6 +105,10 @@ async function updateWorkflow(db, user, table, kind, item, updates, label, activ
     ...(mirrorDeal ? [statement(db,`UPDATE deals SET next=?,version=version+1 WHERE changes()=1
       AND id=? AND next=? AND (owner=? OR ?=1)`,[updates.title,item.targetId,item.title,user.id,Number(teamEditor(user))])]
       : kind === 'followup' ? quickScheduleChanges(db, item, updates) : []),
+    ...(link && updates.due && item.due!==updates.due && link.targets.length ? [
+      statement(db,`UPDATE followups SET version=CASE WHEN version=? AND changes()=1 THEN version END WHERE id=?`,[item.version+1,item.id]),
+      ...appointmentDateWrites(db,link.visit,link.targets,updates.due)
+    ] : []),
   ]);
   if (results[history.length].meta.changes !== 1) fail(409, '다른 사용자가 먼저 변경했습니다. 최신 기록을 다시 열어 주세요.');
   return item.id;
@@ -205,21 +218,42 @@ async function handleFollowup(db, user, payload) {
       const item = { ...followupFields(values), id: idFor('MW'), weekStart,
         owner: await ownerFor(db, user, values.owner), createdAt: time(), status: '대기' };
       await db.batch([
-        insert(db, 'weekly_meeting_actions', item),
+        statement(db,`INSERT INTO weekly_meeting_actions(id,weekStart,title,owner,due,note,status,createdAt)
+          SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM weekly_meeting_actions WHERE weekStart=? AND status='대기'
+            AND owner=? AND due=? AND lower(replace(title,' ',''))=lower(replace(?,' ',''))) THEN ? END,
+            ?,?,?,?,?,'대기',?`,[weekStart,item.owner,item.due,item.title,item.id,weekStart,item.title,item.owner,item.due,item.note,item.createdAt]),
         logEntry(db, user, { id: weekStart }, 'meeting', '후속 업무', `${item.title} 업무를 등록했습니다.`, item.createdAt),
       ]);
       return item.id;
     }
     const target = await targetRecord(db, targetKind, selectedVisit ? selectedVisit.leadId || selectedVisit.accountId : values.targetId);
     checkEditor(user, selectedVisit || target);
-    const visit = selectedVisit || targetKind==='lead' && await statement(db,'SELECT id FROM field_visits WHERE leadId=?',[target.id]).first();
+    const visit = selectedVisit || targetKind==='lead' && await statement(db,'SELECT * FROM field_visits WHERE leadId=?',[target.id]).first();
     const item = {
       ...followupFields(values), id: idFor('W'), targetKind, targetId: target.id, accountId: targetKind === 'account' ? target.id : (target.accountId || null),
       visitId:visit?.id || null,
       owner: await ownerFor(db, user, values.owner || selectedVisit?.owner || target.owner), createdAt: time(), status: '대기',
     };
+    const planWrites=[];
+    if (values.separate!=='yes' && visit && visit.disposition==='진행') {
+      const candidate={...item,visitPlan:1,owner:visit.owner};
+      const {ref}=await appointmentContext(db,candidate,visit);
+      if (ref) {
+        checkAppointmentOwner(visit,item.owner);
+        if (await statement(db,"SELECT 1 FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'",[visit.id]).first()) {
+          fail(409,'진행 중인 상담 일정이 있습니다. 해당 일정을 수정하거나 별도 업무로 등록해 주세요.');
+        }
+        Object.assign(item,{visitPlan:1,processRef:ref});
+        planWrites.push(visitGuard(db,visit),statement(db,'UPDATE field_visits SET nextAction=?,due=? WHERE id=?',[item.title,item.due,visit.id]));
+      }
+    } else if (values.separate!=='yes' && targetKind==='lead' && !visit && !target.dealId && firstContactTitle(item.title)
+        && target.followUp===item.due && item.owner===target.owner) {
+      if (await statement(db,"SELECT 1 FROM followups WHERE targetId=? AND originKey IS NOT NULL AND status='대기'",[target.id]).first())
+        fail(409,'등록된 첫 연락 업무를 확인해 주세요.');
+      item.originKey='manual:'+item.id;
+    }
     await db.batch([
-      insertPendingTask(db, item),
+      ...planWrites,insertPendingTask(db, item),
       logEntry(db, user, { ...item, id: target.id }, targetKind, '후속 업무', `${item.title} 업무를 등록했습니다.`, item.createdAt),
     ]);
     return item.id;
@@ -262,6 +296,9 @@ async function handleFollowup(db, user, payload) {
   const stamp = time();
   const status = complete ? '완료' : cancel ? '취소' : '대기';
   if (!meeting) await targetRecord(db, item.targetKind, item.targetId);
+  if (reopen && item.originKey && item.targetKind==='lead' && await statement(db,
+    "SELECT 1 FROM leads l WHERE l.id=? AND (l.dealId IS NOT NULL OR EXISTS(SELECT 1 FROM field_visits WHERE leadId=l.id))",[item.targetId]).first())
+    fail(409,'이미 전환된 리드입니다. 연결된 상담 또는 거래에 업무를 등록해 주세요.');
   if (reopen && item.visitPlan && await statement(db,`SELECT 1 FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'`,[item.visitId]).first())
     fail(409, '이 상담에 이미 대기 중인 연락 업무가 있습니다.');
   if (reopen && item.originKey && item.targetKind === 'lead' && await statement(db,

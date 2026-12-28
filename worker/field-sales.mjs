@@ -135,6 +135,7 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
   const writes = [];
   const seen = new Set();
   const webQuantities = new Map();
+  const assigned=[];
   const bundleFor = await sampleBundleResolver(db,values.lines);
   for (const line of values.lines) {
     if (!line || typeof line !== 'object') fail(422, '샘플 품목을 확인해 주세요.');
@@ -150,8 +151,10 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
     const replacesId = field(line, 'replacesId', '이전 샘플', 35) || null;
     if (replacesId && !(await statement(db, "SELECT id FROM field_samples WHERE id=? AND visitId=? AND status IN ('변경 요청','제공 불가')", [replacesId, visit.id]).first())) fail(422, '이 상담에서 변경을 요청한 샘플을 선택해 주세요.');
     const delivered = delivery === '현장 전달';
+    const id=sampleIds[writes.length] || idFor('S');
+    assigned.push({id,visitId:visit.id,delivery,plannedOn,reviewOn,status:delivered?'평가 대기':spec.available?'전달 대기':'제공 불가'});
     writes.push(insert(db, 'field_samples', {
-      id: sampleIds[writes.length] || idFor('S'),
+      id,
       visitId: visit.id,
       itemId: spec.itemId,
       specJson: JSON.stringify(spec),
@@ -166,6 +169,16 @@ async function sampleLines(db, visit, values, web = false, sampleIds = []) {
       feedback: '',
       replacesId
     }));
+  }
+  if (!web) {
+    const task=await statement(db,"SELECT * FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기' AND processRef=''",[visit.id]).first();
+    if (task) {
+      const {samples,sampleId}=await appointmentContext(db,task,visit);
+      const ref=appointmentRef(visit,task,[...samples,...assigned],sampleId);
+      if (ref && linkedSampleRows(ref,assigned).length) {
+        writes.push(statement(db,"UPDATE followups SET processRef=? WHERE id=? AND version=? AND status='대기'",[ref,task.id,task.version]));
+      }
+    }
   }
   return writes;
 }
@@ -335,6 +348,11 @@ async function fieldQuoteWrites(db, user, visit, values) {
     if (!['초안', '반려'].includes(old.status)) fail(409, '초안 또는 반려된 견적만 수정할 수 있습니다.');
     requireVersion(old, values.quoteVersion);
     const resubmission=await resubmitQuote(db,user,old,fields,values);
+    const appointment=values.resubmit && await pendingProcessTask(db,visit,'quote');
+    if (appointment) {
+      resubmission.push(...await syncQuickVisit(db,user,visit,{complete:true,processRef:appointment.processRef,reason:'견적 재승인 요청'},appointment),
+        statement(db,"UPDATE field_visits SET nextAction='',due='' WHERE id=? AND nextAction=? AND due=?",[visit.id,appointment.title,appointment.due]));
+    }
     fields.status ||= '초안';
     const keys = Object.keys(fields);
     return [statement(db, `UPDATE quotes SET ${keys.map(k => k + '=?').join(',')},
@@ -466,7 +484,7 @@ async function samplePlanWrites(db,user,visit,plan,values) {
       // reminder with a shipment appointment or an unrelated customer promise.
       writes.push(statement(db,'UPDATE field_visits SET samplePlanJson=? WHERE id=?',[savedPlan,visit.id]));
     } else {
-      if (appointment) writes.push(...await syncQuickVisit(db,user,visit,{complete:true},appointment));
+      if (appointment) writes.push(...await syncQuickVisit(db,user,visit,{complete:true,processRef:'plan|'+visit.id,reason:'샘플 전달 계획 등록'},appointment));
       writes.push(statement(db,'UPDATE field_visits SET samplePlanJson=?,nextAction=?,due=? WHERE id=?',
         [savedPlan,delivery==='택배'?'샘플 발송 확인':'샘플 방문 전달 확인',plannedOn,visit.id]));
     }
@@ -477,19 +495,22 @@ async function samplePlanWrites(db,user,visit,plan,values) {
 // Complete the matching appointment in the same transaction as the last part.
 // Use the version we matched, including when a different editor changes the task.
 async function sampleAppointmentWrites(db,user,visit,handledIds,{deferUntil='',onsite=''}={}) {
-  const task=await statement(db,`SELECT f.*,
-    (SELECT sampleId FROM quick_entries q WHERE q.targetKind='visit' AND q.targetId=f.visitId
-      AND q.followupId=f.id ORDER BY q.rowid DESC LIMIT 1) AS sampleId
-    FROM followups f WHERE f.visitId=? AND f.visitPlan=1 AND f.status='대기'`,[visit.id]).first();
-  if (!task || task.owner!==visit.owner) return [];
-  const samples=(await statement(db,`SELECT id,visitId,delivery,status,plannedOn,reviewOn FROM field_samples
-    WHERE visitId=? AND status IN ('전달 대기','배송 중','평가 대기','보류')`,[visit.id]).run()).results;
-  if (onsite) samples.push({id:'onsite',visitId:visit.id,status:'전달 대기',delivery:'현장 전달',plannedOn:onsite});
-  const targets=sampleAppointmentTargets(visit,task,samples,task.sampleId);
-  if (!targets.length || !targets.every(s=>handledIds.includes(s.id))) return [];
-  const writes=await syncQuickVisit(db,user,visit,deferUntil ? {due:deferUntil} : {complete:true},task);
-  if (deferUntil) writes.push(statement(db,'UPDATE field_visits SET due=? WHERE id=? AND due=? AND nextAction=?',
-    [deferUntil,visit.id,task.due,task.title]));
+  const task=await statement(db,"SELECT * FROM followups WHERE visitId=? AND visitPlan=1 AND status='대기'",[visit.id]).first();
+  if (!task) return [];
+  const {targets,ref,samples}=await appointmentContext(db,task,visit);
+  let processRef=ref;
+  if (onsite && !ref) {
+    const line={id:'onsite',visitId:visit.id,status:'전달 대기',delivery:'현장 전달',plannedOn:onsite};
+    if (!sampleAppointmentTargets(visit,task,[...samples,line]).some(s=>s.id===line.id)) return [];
+    processRef='deliver|'+visit.id;
+  } else if (!targets.some(s=>handledIds.includes(s.id))) return [];
+  const remaining=targets.filter(s=>!handledIds.includes(s.id)).map(sampleMilestoneDue);
+  if (deferUntil) remaining.push(deferUntil);
+  const due=remaining.sort()[0];
+  const writes=await syncQuickVisit(db,user,visit,{processRef,complete:!due,due:due||task.due,sampleResult:true,
+    reason:deferUntil?'샘플 평가 보류':due?'남은 샘플 일정':'샘플 처리 완료'},task);
+  if (due && due!==task.due) writes.push(statement(db,'UPDATE field_visits SET due=? WHERE id=? AND due=? AND nextAction=?',
+    [due,visit.id,task.due,task.title]));
   return writes;
 }
 
@@ -589,7 +610,7 @@ async function fieldChange(db, user, values) {
         }];
         writes.push(statement(db, 'UPDATE field_samples SET status=?,feedback=?,reviewOn=?,historyJson=? WHERE id=?', [status, feedback, reviewOn, JSON.stringify(history), sample.id]));
       } else fail(409, '현재 샘플 상태에서 처리할 수 없습니다.');
-      if (values.action==='deliver' || values.action==='evaluate') {
+      if (['deliver','evaluate','unavailable'].includes(values.action)) {
         const deferUntil=values.action==='evaluate' && values.status==='보류' ? values.reviewOn : '';
         writes.push(...await sampleAppointmentWrites(db,user,visit,[sample.id],{deferUntil}));
       }

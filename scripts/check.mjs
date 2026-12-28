@@ -601,6 +601,7 @@ const meetingAction = { targetKind: 'meeting', targetId: meetingWeek, owner: 'st
 const taskPath = '/api/followups';
 await request(taskPath, 'staff', { action: 'create', values: { ...meetingAction, owner: 'owner' } }, 403);
 const { id: meetingActionId } = await (await request(taskPath, 'owner', { action: 'create', values: meetingAction }, 201)).json();
+await request(taskPath, 'owner', {action:'create',values:{...meetingAction,title:'제안서후속 연락'}},409);
 const updateTask = (action, version, values = {}, user = 'staff', expected = 200) =>
   request(taskPath, user, { action, id: meetingActionId, version, values }, expected);
 await updateTask('update', 1, { ...meetingAction, due: '2026-01-05' });
@@ -691,6 +692,15 @@ assert.deepEqual((await weekly('2026-01-05')).previousRecords, finalReport.recor
 await updateTask('complete', 6);
 assert.equal((await snapshot()).followups.find(item => item.id === meetingActionId).status, '완료');
 await request(taskPath, 'owner', { action: 'create', values: { ...meetingAction, title: '확정 이후 추가' } }, 201);
+const newMeetingTask={...meetingAction,title:'다음 회의 안건 점검',targetId:'2026-01-12',due:'2026-01-13'};
+const addMeetingTask=async title=>(await request(taskPath,'owner',{action:'create',values:{...newMeetingTask,title}},201)).json();
+const firstMeetingTask=await addMeetingTask(newMeetingTask.title);
+await request(taskPath,'staff',{action:'complete',id:firstMeetingTask.id,version:1,values:{}});
+const nextMeetingTask=await addMeetingTask(newMeetingTask.title);
+await request(taskPath,'staff',{action:'reopen',id:firstMeetingTask.id,version:2,values:{}},409);
+const distinctMeetingTask=await addMeetingTask('납기 확인');
+await request(taskPath,'staff',{action:'update',id:distinctMeetingTask.id,version:1,values:newMeetingTask},409);
+assert.equal((await snapshot()).followups.find(t=>t.id===nextMeetingTask.id).status,'대기');
 assert.equal((await finalize(meetingWeek, 2)).created, false);
 assert.deepEqual(Buffer.from(await (await request(weeklyExportPath)).arrayBuffer()), workbookBefore);
 

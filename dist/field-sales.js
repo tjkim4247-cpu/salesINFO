@@ -332,11 +332,28 @@ function scheduledSamples(visit,task=visitSchedule(visit,true)) {
   return sampleAppointmentTargets(visit,task,packSamplesFor(visit.id),entry?.sampleId);
 }
 
+function taskProcessRef(task) {
+  if (!task?.visitPlan) return '';
+  const visit=packVisitById(task.visitId);
+  if (!visit) return task.processRef || '';
+  const entry=data.quickEntries.find(e=>e.targetKind==='visit' && e.targetId===visit.id && e.followupId===task.id);
+  return appointmentRef(visit,task,packSamplesFor(visit.id),entry?.sampleId);
+}
+
 function sampleTaskStep(task) {
   const visit=task.visitPlan && task.status==='대기' && packVisitById(task.visitId);
-  if (!visit || !canEdit(visit)) return null;
+  const phaseKey=processPhase(taskProcessRef(task));
+  if (!visit || !phaseKey) return null;
+  const detail={command:'pack-visit',label:'상담에서 확인',id:visit.id};
+  if (!canEdit(visit) || visit.disposition!=='진행') return detail;
+  if (phaseKey==='quote') {
+    if (visit.quoteId) return {command:'quote',label:'견적 열기',id:visit.quoteId};
+    return !packDesignPending(visit) && packSamplesFor(visit.id).some(s=>s.status==='채택')
+      ? {command:'pack-quote',label:'견적 작성',id:visit.id} : detail;
+  }
+  if (phaseKey==='repeat' && packOrderFor(visit.id)) return {command:'pack-reorder',label:'재주문 등록',id:visit.id};
   const samples=scheduledSamples(visit,task);
-  if (!samples.length) return null;
+  if (!samples.length) return detail;
   const eco=ecoFor(visit.id);
   const phase=sampleMilestone(samples[0]);
   if (phase==='ship' && eco?.status==='출고 대기' && eco.decisions.some(d=>d.sampleId===samples[0].id)) {
@@ -344,7 +361,7 @@ function sampleTaskStep(task) {
   }
   const quote=data.quotes.find(q=>q.id===visit.quoteId);
   const locked=packOrderFor(visit.id) || quote && !['초안','반려'].includes(quote.status);
-  if (locked && !(eco && phase==='receive')) return null;
+  if (locked && !(eco && phase==='receive')) return detail;
   if (samples.length>1) return {command:'pack-visit',label:'샘플 '+samples.length+'건 보기',id:visit.id};
   const label={ship:'발송 처리',deliver:'전달 처리',receive:'수령 확인',review:'평가 기록'}[phase];
   return {command:phase==='review'?'pack-evaluate':'pack-deliver',label,id:samples[0].id};
@@ -465,13 +482,15 @@ function packWorkItems() {
     const autoPlan = samples.length && generatedSamplePlan(v);
     if (pendingNotice) tasks.push(task('원문 출고 안내',eco.shippedOn));
     if (quote && (quoteWork(quote) || linkedRequest(quote))) return tasks;
+    if (!quote && !ordered && !tasks.length && samples.some(s=>s.status==='채택') &&
+        !packDesignPending(v) && !samples.some(sampleMilestone) && !quickScheduledVisit(v,true)) {
+      return [task('채택 조합 견적 작성','')];
+    }
     if (quote?.status==='승인' && !ordered) {
       const next=packNextStep(v);
       tasks.push({...task(next.title,next.due),stage:quote.acceptedOn ? packAcceptanceStage : ''});
     } else if (!ordered && (!scheduled || quote) && (!tasks.length || v.due && v.channel !== '웹 신청' && !eco)) {
-      if (autoPlan && !quote) {
-        if (!tasks.length && samples.some(s=>s.status==='채택')) tasks.push(task('채택 조합 견적 작성',''));
-      } else if (quote?.status !== '승인 대기') tasks.push(task(quote ? quoteNextStep(quote).title : v.nextAction, v.due));
+      if ((!autoPlan || quote) && quote?.status !== '승인 대기') tasks.push(task(quote ? quoteNextStep(quote).title : v.nextAction, v.due));
     }
     return tasks;
   }));

@@ -790,7 +790,7 @@ function newDeal(id = '') {
     openDialog('고객사를 먼저 등록해 주세요', '', `<p class="panel-caption">거래를 연결할 고객사가 필요합니다.</p><div class="form-end">${action('new-account', '고객사 등록', 'primary')}</div>`);
     return;
   }
-  const firstContact = lead && data.followups.some(item => item.originKey === `intake:${lead.id}` && item.status === '대기');
+  const firstContact = lead && data.followups.some(item => leadFirstContact(item,lead.id) && item.status === '대기');
   openDialog(lead ? '리드를 영업 기회로 전환' : '거래 등록', lead ? `${lead.company} · ${lead.name}` : '', form('new-deal', lead?.id || '', [
     field('거래명', input('name', lead ? `${lead.company} 신규 도입`.slice(0, 80) : '', 'required maxlength="80"'), true),
     lead ? '' : field('고객사', select('accountId', companyOptions(), '', 'required', '고객사 선택')),
