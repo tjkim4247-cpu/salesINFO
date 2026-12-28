@@ -93,7 +93,9 @@ async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp
   const previous=tasks.find(t=>t.id===(mode==='keep'?values.contextTaskId:values.taskId));
   const completing=mode==='complete'||mode==='finish';
   const editing=mode==='keep'||mode==='change'||completing;
-  if ((editing&&!previous)||(!editing&&values.taskId)||(mode==='create'&&tasks.length)) {
+  // A visit can have independent work pending without an active customer appointment.
+  const alreadyScheduled=kind==='visit' ? tasks.some(t=>t.visitPlan) : tasks.length>0;
+  if ((editing&&!previous)||(!editing&&values.taskId)||(mode==='create'&&alreadyScheduled)) {
     fail(409,'연결된 업무가 변경되었습니다. 새로고침해 주세요.');
   }
   if (previous) {
@@ -109,7 +111,11 @@ async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp
   }
   const {title,due}=mode==='complete'?previous:followupFields(values,kind==='visit');
   if (mode!=='complete' && due < stamp.slice(0,10)) fail(422,'다음 연락일은 오늘 이후로 지정해 주세요.');
-  const existingDate=previous?.due || (ordered ? row.reorderDue : row.followUp || row.due);
+  let existingDate=previous?.due || (ordered ? row.reorderDue : row.followUp || row.due);
+  // visitContactDue hides the last completed appointment. It is not a date being changed.
+  if (kind==='visit' && mode==='create' && existingDate && existingDate===row.due &&
+      await statement(db,`SELECT 1 FROM followups WHERE visitId=? AND visitPlan=1 AND status='완료'
+        AND title=? AND due=?`,[row.id,row.nextAction,row.due]).first()) existingDate='';
   if ((completing || mode!=='extra' && (existingDate && existingDate!==due || previous && previous.title!==title))
       && values.confirmChange!==true) fail(422,'기존 업무 또는 연락 일정의 변경을 확인해 주세요.');
   const writes=[];
@@ -146,8 +152,8 @@ async function quickTaskWrites(db, user, kind, row, ordered, values, note, stamp
         previous.title+' ('+previous.due+') → '+title+' ('+due+')'+(previous.owner!==owner?' · 담당자 변경':'')+(reason?' · '+reason:''),stamp));
     }
   } else {
-    const targetKind=kind==='visit'?'account':kind;
-    const targetId=kind==='visit'?row.accountId:row.id;
+    const targetKind=kind==='visit'?(row.leadId?'lead':'account'):kind;
+    const targetId=kind==='visit'?row.leadId||row.accountId:row.id;
     const item={id,targetKind,targetId,title,due,note,owner,status:'대기',createdAt:stamp,
       accountId:targetKind==='account'?targetId:row.accountId||null};
     if(kind==='visit') Object.assign(item,{visitId:row.id,visitPlan:independent?0:1});
@@ -250,7 +256,9 @@ async function saveQuickEntry(db, user, values) {
     }
     if (task) writes.push(...task.writes);
     if (kind === 'visit') {
-      const planned=task && !['complete','keep'].includes(task.mode);
+      // Reorder reminders read the last customer action from pack_contacts.
+      // Keep independent task details in quick_entries and followups only.
+      const planned=task && !task.independent && !['complete','keep'].includes(task.mode);
       writes.push(insert(db, 'pack_contacts', {id:idFor('VC'),visitId:row.id,actor:user.id,occurredOn:occurredAt.slice(0,10),
         channel,note,nextAction:planned?task.title:'',due:planned?task.due:'',createdAt:stamp}));
     }

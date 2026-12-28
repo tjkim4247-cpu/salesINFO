@@ -176,7 +176,7 @@ function packDesignEditor(v) {
 function packContactEditor(visit, due = '') {
   const next = due && packPurchases(visit).length ? '다음 발주 수량과 납품 일정 확인'
     : visitSchedule(visit)?.status==='완료' ? '' : visit.nextAction;
-  openDialog('재방문·통화 기록', visit.purpose, packForm('contact', visit, `<div class="form-grid">
+  openDialog(visit.disposition==='진행' ? '재방문·통화 기록' : '영업 활동 기록', visit.purpose, packForm('contact', visit, `<div class="form-grid">
     ${field('접촉 경로', select('channel', ['현장 방문', '전화 상담', '이메일']))}
     ${field('접촉일', input('occurredOn', day(), 'type="date" required'))}
     ${field('상담 내용', '<textarea name="note" maxlength="1000" required></textarea>', true)}
@@ -207,7 +207,7 @@ function packVisitExtras(v) {
  ((!quote||['초안','반려'].includes(quote.status))||['고객 확정','금형 진행'].includes(last?.stage));
  const designs=events.map(e=>`<article class="pack-sample"><header><strong>${escapeHtml(e.title)} · ${e.revision}차</strong>${badge(e.stage)}</header><p>${escapeHtml(e.spec)}</p>
  <small>${escapeHtml([e.documentRef, data.fieldSamples.find(s=>s.id===e.sampleId)?.spec.name,ownerName(e.assignee), e.due && '확인 '+e.due].filter(Boolean).join(' · '))}</small>${attachmentPanel('design',e.id,'개발 시안·도면',editable||e.assignee===data.user.id)}</article>`).join('');
- return `<div class="pack-tools">${v.leadId?recordLink('lead',v.leadId,'접수 리드'):''}${editable?action('pack-contact','재방문·통화 기록','',v.id):''}${editable?action('pack-visit-edit','상담 정보 수정','',v.id):''}${editable&&!orders.length?action('pack-disposition','상담 상태 변경','',v.id):''}</div>
+ return `<div class="pack-tools">${v.leadId?recordLink('lead',v.leadId,'접수 리드'):''}${editable?action('pack-visit-edit','상담 정보 수정','',v.id):''}${editable&&!orders.length?action('pack-disposition','상담 상태 변경','',v.id):''}</div>
  ${facts([['관심 모델·파트',v.modelInterest],['예상 월 사용량',v.monthlyQty?number.format(v.monthlyQty)+'개':'미정'],['희망 공급 시작일',v.launchOn||'미정'],...(v.dispositionNote?[['상태 변경 사유',v.dispositionNote]]:[])])}
  ${contacts.length?`<section class="section-stack"><h3 class="subhead">후속 상담·납품 이력 · ${contacts.length}건</h3>
  ${contacts.slice().reverse().map((c,i)=>`<details class="contact-row" ${i?'':'open'}><summary><span class="contact-type">${escapeHtml(c.channel)}</span><strong>${escapeHtml(c.note.slice(0,50))}</strong><time>${titleDate(c.occurredOn)}</time></summary><div class="contact-body"><p>${escapeHtml(c.note)}</p><small>${escapeHtml([ownerName(c.actor),c.nextAction,c.due].filter(Boolean).join(' · '))}</small></div></details>`).join('')}</section>`:''}

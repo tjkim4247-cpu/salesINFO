@@ -513,6 +513,15 @@ assert.deepEqual(afterCall.fieldOrders.find(o=>o.visitId===intakeVisit.id),first
 assert.equal(afterCall.followups.find(f=>f.id===testCall.followupId).due,today);
 assert.equal(afterCall.fieldVisits.find(v=>v.id===intakeVisit.id).due,today);
 assert.equal(afterCall.quickEntries.filter(q=>q.followupId===testCall.followupId).length,3);
+const orderedVisit=afterCall.fieldVisits.find(v=>v.id===intakeVisit.id);
+const separate=await request('/api/quick-entries',{kind:'visit',targetId:orderedVisit.id,requestId:'E-'+'D1'.repeat(16),
+  version:orderedVisit.version,channel:'전화 상담',note:'납품 후 포장 확인',schedule:true,plan:'extra',title:'내부 출고 검토',due},200,'owner');
+const afterExtra=await snapshot();
+const extraContact=afterExtra.packContacts.find(c=>c.visitId===orderedVisit.id && c.note==='납품 후 포장 확인');
+assert.deepEqual([extraContact.nextAction,extraContact.due],['','']);
+assert.equal(afterExtra.quickEntries.find(q=>q.id===separate.id).nextAction,'내부 출고 검토');
+assert.equal(afterExtra.followups.find(t=>t.id===separate.followupId).visitPlan,0);
+assert.equal(afterExtra.fieldVisits.find(v=>v.id===orderedVisit.id).reorderDue,today);
 await ecoAction(intakeVisit.id,'eco-notify',{});
 await ecoAction(intakeVisit.id,'eco-notify',{},409);
 const second=await fromBoard({...ecoPayload,ecoSample:{...ecoPayload.ecoSample,articleNo:'12346',requested:['제한 품목']}},201);
@@ -801,6 +810,25 @@ console.log('두레 현장 영업: 샘플 교체·채택, 변경 견적, 역할�
     assert.deepEqual(recovered.prepare('PRAGMA foreign_key_check').all(),[]);
   } finally {recovered.close();}
   console.log('동일 고객의 샘플 상담별 후속 업무, 별도 추가, 양방향 수정·완료·재개 및 이전 일정 중복 방지 통과');
+
+  // A completed appointment and two pending internal tasks must not block a new promise.
+  await change('complete');
+  const createAppointment=async (suffix,status=200)=>request('/api/quick-entries',{
+    kind:'visit',targetId:one.id,version:(await byLead(one.leadId)).version,requestId:'E-'+suffix.repeat(16),
+    channel:'전화 상담',note:'고객과 샘플 평가 일정 협의',schedule:true,plan:'create',title:'샘플 평가 결과 확인',due:today
+  },status);
+  const fresh=await createAppointment('A1');
+  const state=await snapshot();
+  const updatedVisit=state.fieldVisits.find(v=>v.id===one.id);
+  assert.deepEqual([updatedVisit.nextAction,updatedVisit.due],['샘플 평가 결과 확인',today]);
+  assert.equal(state.leads.find(l=>l.id===one.leadId).followUp,today);
+  assert.deepEqual((await appointment(one.id)).map(t=>[t.id,t.targetId,t.due]),[[fresh.followupId,one.leadId,today]]);
+  for(const t of related.filter(t=>!t.visitPlan)) assert.deepEqual(state.followups.find(f=>f.id===t.id),t);
+  assert.equal(state.packContacts.filter(c=>c.visitId===one.id && c.note==='고객과 샘플 평가 일정 협의').length,1);
+  await createAppointment('A2',409);
+  assert.equal((await appointment(one.id)).length,1);
+  assert.equal((await appointment(two.id))[0].title,two.nextAction);
+  console.log('별도 업무 유지, 완료된 고객 약속의 새 일정 등록 및 중복 방지 통과');
 }
 
 // The model and the requested part have separate catalog identities.

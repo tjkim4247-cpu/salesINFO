@@ -256,7 +256,10 @@ function showPackVisit(id) {
   const current = visitSchedule(visit);
   const actionTitle = current?.status==='완료' ? '완료 · '+current.title : current?.title || visit.nextAction;
   const contactDue = visitContactDue(visit);
-  openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${quickLink('visit',visit,{showTasks:false})}${packFlowHeader(visit)}
+  // Paused and closed consultations still accept contacts through the existing form.
+  const activity = editable ? quickLink('visit',visit,{showTasks:false,label:'＋ 영업 활동 기록'})
+    : canEdit(visit) ? action('pack-contact','＋ 영업 활동 기록','primary',id) : '';
+  openDialog(visit.purpose, customer(visit.accountId) + ' · ' + visit.contact, `${activity ? `<div class="record-head">${activity}</div>` : ''}${packFlowHeader(visit)}
     ${recordFollowups('visit',visit)}
     <section class="pack-visit-facts" aria-label="상담 정보">
     ${facts([['상담 내용', visit.needs], ['상담 시 정한 행동', actionTitle], ['다음 연락일', contactDue || '미정'], ['영업 담당', ownerName(visit.owner)], ['상담 채널', visit.channel], ['고객 연락처', visit.contactPhone || '미등록']])}</section>

@@ -323,7 +323,7 @@ function recordFollowups(kind, item, leadVisit = null) {
   const rows = tasks => tasks.map(task=>`<div class="record-task">${badge(taskLabel(task))}
     ${recordLink('followup',task.id,task.title)}<small>${task.visitPlan?'상담 일정 · ':''}${escapeHtml(ownerName(task.owner))}</small><time>${titleDate(task.due)}</time></div>`).join('');
   return `<section class="record-work"><div class="record-head"><h3 class="subhead">후속 업무 · 대기 ${pending.length}건</h3>
-    ${canEdit(item)?action('new-followup',['deal','lead','account'].includes(kind)?'＋ 업무 추가':'＋ 후속 업무 추가','text',kind+'|'+item.id):''}</div>
+    ${canEdit(item)?action('new-followup',['deal','lead','account','visit'].includes(kind)?'＋ 업무 추가':'＋ 후속 업무 추가','text',kind+'|'+item.id):''}</div>
     ${rows(pending.slice(0,3))}
     ${pending.length>3?`<details class="record-fold" data-fold="pending"><summary>다른 대기 업무 ${pending.length-3}건</summary>${rows(pending.slice(3))}</details>`:''}
     ${done.length?`<details class="record-fold" data-fold="done"><summary>완료한 업무 ${done.length}건</summary>${rows(done)}</details>`:''}
