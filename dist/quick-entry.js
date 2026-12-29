@@ -12,7 +12,7 @@ function quickMasterPage() {
     badge(item.active ? '사용 중' : '사용 중지'),
     `${item.sortOrder}`,
     recordLink('quick-edit', item.id, item.name) + `<span class="row-sub">${escapeHtml(item.channel)}</span>`,
-    escapeHtml([item.stage, item.part].filter(Boolean).join(' · ')),
+    escapeHtml([stageLabel(item.stage), item.part].filter(Boolean).join(' · ')),
     escapeHtml(item.nextAction || '—') + `<span class="row-sub">${quickDayLabel(item.days)}</span>`,
     escapeHtml(item.guide),
     quickUsage(item.id).length + '회',
@@ -35,7 +35,7 @@ function quickMasterEditor(item) {
   const fields = [
     field('버튼 이름', input('name', row.name, 'maxlength="14" required')),
     field('표시 순서', input('sortOrder', row.sortOrder, 'type="number" min="1" max="999" required')),
-    field('노출 단계', select('stage', quickStages, row.stage)),
+    field('노출 단계', select('stage', quickStages.map(stageOption), row.stage)),
     field('접촉 경로', select('channel', quickChannels, row.channel)),
     field('관련 파트', select('part', ['몸체','뚜껑','내피','소스컵','기타'], row.part, '', '제한 없음')),
     field('사용 상태', select('active', [{value:'1',label:'사용 중'},{value:'0',label:'사용 중지'}], String(row.active))),
@@ -61,7 +61,7 @@ function quickMasterEditor(item) {
     const date = draft.days === '' ? '기존 일정 유지' : fullDate(shiftCalendarDate(day(),Number(draft.days)));
     form.querySelector('.quick-preview').innerHTML = `<h3>영업사원 화면 미리보기</h3>
       <div class="quick-phone"><strong>한결도시락 · 이지은 과장</strong>
-        <small>${escapeHtml(draft.stage)} · ${escapeHtml(draft.channel)}</small>
+        <small>${escapeHtml(stageLabel(draft.stage))} · ${escapeHtml(draft.channel)}</small>
         ${Number(draft.active) ? `<span class="quick-chip is-chosen">✓ ${escapeHtml(draft.name || '버튼 이름')}</span>
         <p>${escapeHtml(text || '상담 내용')}</p>
         ${facts([['다음 행동', draft.nextAction || '직접 입력'],['추천 연락일', date],['연결 업무', draft.guide]])}` :
@@ -97,7 +97,7 @@ async function quickHistory(id, control) {
     openDialog('빠른 입력 변경 이력', item.name, rows.map(entry=>`<section class="section-stack">
       <h3>${escapeHtml(entry.name)} · ${entry.version}판 ${badge(entry.active?'사용 중':'사용 중지')}</h3>
       <small>${escapeHtml([entry.date,entry.actor].filter(Boolean).join(' · '))}</small>
-      <p>${escapeHtml(entry.body)}</p>${facts([['노출 단계', [entry.stage,entry.part].filter(Boolean).join(' · ')],
+      <p>${escapeHtml(entry.body)}</p>${facts([['노출 단계', [stageLabel(entry.stage),entry.part].filter(Boolean).join(' · ')],
         ['접촉 경로',entry.channel],['표시 순서',entry.sortOrder],['다음 행동',entry.nextAction],
         ['추천 연락일',quickDayLabel(entry.days)],['연결 업무',entry.guide]])}</section>`).join(''));
   } catch (error) { notify(error.message,'error'); }
@@ -223,7 +223,7 @@ function quickEntryTrail(activity) {
     ${visit ? recordLink('pack-visit',visit.id,visit.purpose) : ''}
     ${entry.sourceTaskId && entry.sourceTaskId!==entry.followupId ? consultationTask(entry,entry.sourceTaskId,true):''}
     ${consultationTask(entry,entry.followupId)}
-    ${entry.stageChange?`<span class="contact-stage">거래 단계 · ${escapeHtml(entry.stageChange)}</span>`:''}`;
+    ${entry.stageChange?`<span class="contact-stage">거래 단계 · ${escapeHtml(stageChangeLabel(entry.stageChange))}</span>`:''}`;
 }
 
 function quickVisitTasks(id) {
@@ -278,7 +278,7 @@ function rememberQuickTarget(kind, row) {
 
 function quickDisplayStage(kind,row) {
   if(kind==='visit') return packStage(row);
-  if(kind==='deal') return row.stage;
+  if(kind==='deal') return stageLabel(row.stage);
   if(kind==='lead') return packLeadStatus(row);
   return '공통 기록';
 }
@@ -321,7 +321,7 @@ function quickChoose(restore=false) {
     const detail=[contact,phone && '끝번호 '+phone.replace(/\D/g,'').slice(-4),'영업 '+owner].filter(Boolean).join(' · ');
     const extra=(a?.extraContacts||[]).map(c=>({label:[c.name,c.responsibility,c.phone&&'끝번호 '+c.phone.replace(/\D/g,'').slice(-4)].filter(Boolean).join(' · '),
       terms:normalizeSearch([c.name,c.phone,c.phone?.replace(/\D/g,''),c.email,c.responsibility,c.position].join(' '))}));
-    const terms=normalizeSearch([company,name,stage,quickKinds[kind],owner,contact,phone,phone?.replace(/\D/g,''),
+    const terms=normalizeSearch([company,name,stageSearchTerms(kind==='deal'?row.stage:stage),quickKinds[kind],owner,contact,phone,phone?.replace(/\D/g,''),
       row.email,a?.email,row.modelInterest,row.id,shortId(row.id),...extra.map(e=>e.terms)].join(' '));
     const last=contacts.get(row.id)||'';
     const isRecent=last.slice(0,10)>=recentStart;
@@ -510,10 +510,10 @@ function quickEditor(key, restore=false) {
     form.querySelector('.quick-stage').hidden=memo;
     controls.outcome.disabled=controls.outcome.parentElement.hidden=!closing;
     controls.outcome.required=closing && stage==='실주';
-    controls.outcome.previousElementSibling.textContent=stage==='실주'?'실주 사유 필수':row.outcome?'비워 두면 기존 메모 유지':'선택 입력';
+    controls.outcome.previousElementSibling.textContent=stage==='실주'?'거래 무산 사유 필수':row.outcome?'비워 두면 기존 메모 유지':'선택 입력';
     const notice=form.querySelector('[data-stage-notice]');
     notice.hidden=!changed;
-    notice.textContent=row.stage+' → '+stage+(closing?' · 대기 업무는 자동 완료되지 않습니다.':'');
+    notice.textContent=stageLabel(row.stage)+' → '+stageLabel(stage)+(closing?' · 대기 업무는 자동 완료되지 않습니다.':'');
   }
   for (const radio of form.querySelectorAll('[name=stage]')) radio.onchange=refreshStage;
   refreshStage();

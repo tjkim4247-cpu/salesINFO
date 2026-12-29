@@ -566,7 +566,7 @@ await DB.prepare('UPDATE leads SET date = ? WHERE id = ?').bind('2025-12-29T00:0
 await DB.prepare('UPDATE leads SET date = ? WHERE id = ?').bind('2025-12-28T23:59:59', lead.id).run();
 await DB.prepare('UPDATE deals SET closedAt = ? WHERE id = ?').bind('2025-12-28T23:59:59', deal.id).run();
 await DB.prepare('UPDATE deals SET closedAt = ? WHERE id = ?').bind('2026-01-04T23:59:59', staffDeal.id).run();
-const lostFields = { ...dealFields, name: '주간 실주 검증', amount: 30, stage: '실주', outcome: '고객 일정 보류' };
+const lostFields = { ...dealFields, name: '주간 거래 무산 검증', amount: 30, stage: '실주', outcome: '타사 제안 채택' };
 const lost = await mutate('create', 'deal', lostFields, { expected: 201 });
 await mutate('update', 'deal', lostFields, { id: lost.id, version: 1 });
 await DB.prepare('UPDATE deals SET closedAt = ? WHERE id = ?').bind('2026-01-04T23:59:59', lost.id).run();
@@ -674,6 +674,17 @@ assert.equal(workbookBefore.readUInt32LE(0), 0x04034B50);
 for (const text of ['담당자별 실적', '리드·거래', '수정한 회의록', '후속 업무', '제안서 후속 연락', '이월 업무', '400000']) {
   assert.ok(workbookBefore.includes(Buffer.from(text)), text);
 }
+
+// The stored snapshot keeps its original stage. Both the metric and stage in Excel use the display name.
+assert.equal(finalReport.records.find(item => item.id === lost.id).state, '실주');
+const weeklySheets = await readExcelFile(new Blob([workbookBefore]), { worker: false });
+const metricHeaders = weeklySheets.find(sheet => sheet.sheet === '담당자별 실적').data[0];
+for (const period of ['선택 주', '전주']) {
+  assert.ok(metricHeaders.includes(period + ' 거래 무산(건)'));
+  assert.ok(metricHeaders.includes(period + ' 거래 무산 금액(원)'));
+}
+const lostRow = weeklySheets.find(sheet => sheet.sheet === '리드·거래').data.find(row => row[2] === lost.id);
+assert.deepEqual([lostRow[1], lostRow[6], lostRow[8], lostRow[11]], ['거래 무산', '거래 무산', 300000, lostFields.outcome]);
 
 const liveLead = crmBefore.leads.find(item => item.id === weekLead.id);
 const liveDeal = crmBefore.deals.find(item => item.id === staffDeal.id);

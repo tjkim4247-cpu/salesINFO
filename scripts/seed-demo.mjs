@@ -306,7 +306,7 @@ function generateDemo(db) {
     const metrics = weeklyMetrics.get(week) || new Map();
     const previous = weeklyMetrics.get(day(offset - 7)) || new Map();
     const totals = [...metrics.values()].reduce((sum, row) => ({ leads: sum.leads + row.leads, won: sum.won + row.won, lost: sum.lost + row.lost }), { leads: 0, won: 0, lost: 0 });
-    const minutes = `신규 리드 ${totals.leads}건, 수주 ${totals.won}건, 실주 ${totals.lost}건을 점검했습니다.\n- 담당자별 연락 지연 건부터 확인합니다.\n- ${pick(actions)} 및 갱신 예정 계약을 다음 회의에서 검토합니다.`;
+    const minutes = `신규 리드 ${totals.leads}건, 수주 ${totals.won}건, 거래 무산 ${totals.lost}건을 점검했습니다.\n- 담당자별 연락 지연 건부터 확인합니다.\n- ${pick(actions)} 및 갱신 예정 계약을 다음 회의에서 검토합니다.`;
     put('weekly_meeting_minutes', { weekStart: week, minutes, updatedBy: admin.id, updatedAt: meetingTime });
     for (let j = 0; j < 6; j++) {
       const owner = enabled[(i * 5 + j) % enabled.length].id;

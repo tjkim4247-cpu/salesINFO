@@ -1,6 +1,6 @@
 const meetingExportMetrics = [
-  ['leads', '신규 리드(건)', 1], ['won', '수주(건)', 1], ['lost', '실주(건)', 1],
-  ['wonAmount', '수주액(원)', 10_000], ['lostAmount', '실주액(원)', 10_000],
+  ['leads', '신규 리드(건)', 1], ['won', '수주(건)', 1], ['lost', '거래 무산(건)', 1],
+  ['wonAmount', '수주액(원)', 10_000], ['lostAmount', '거래 무산 금액(원)', 10_000],
 ];
 
 function meetingExportSheets(report, archive, actions) {
@@ -8,10 +8,10 @@ function meetingExportSheets(report, archive, actions) {
   const totals = Object.fromEntries(periods.map(([key]) => [key, Object.fromEntries(meetingExportMetrics.map(([metric]) =>
     [metric, report.members.reduce((sum, member) => sum + (member[key]?.[metric] ?? 0), 0)]))]));
   const values = member => periods.flatMap(([key]) => meetingExportMetrics.map(([metric, , units]) => Math.round((member[key]?.[metric] ?? 0) * units)));
-  const recordTypes = { leads: '신규 리드', won: '수주', lost: '실주' };
+  const recordTypes = { leads: '신규 리드', won: '수주', lost: '거래 무산' };
   const evidence = [[report.records, '선택 주'], [report.previousRecords, '전주']];
   const records = evidence.flatMap(([items, period]) => (items ?? []).map(item => [
-    period, recordTypes[item.metric], item.id, item.company, item.title, item.ownerName, item.state,
+    period, recordTypes[item.metric], item.id, item.company, item.title, item.ownerName, stageLabel(item.state),
     xlsxDate(item.happened), item.metric === 'leads' ? null : Math.round(item.amount * 10_000), item.source, xlsxDate(item.nextDate), item.note,
   ]));
   const minutes = report.minutes?.minutes;
@@ -19,7 +19,7 @@ function meetingExportSheets(report, archive, actions) {
   return [
     {
       name: '담당자별 실적', headers: ['담당자', '확정 당시 계정 상태', ...periods.flatMap(([, label]) => meetingExportMetrics.map(([, metric]) => `${label} ${metric}`))],
-      widths: [24, 22, 18, 16, 16, 20, 20, 18, 16, 16, 20, 20],
+      widths: [24, 22, 18, 16, 22, 20, 28, 18, 16, 22, 20, 28],
       rows: [['팀 합계', null, ...values(totals)], ...report.members.map(member => [member.name, member.active ? '활성' : '비활성', ...values(member)])],
     },
     {

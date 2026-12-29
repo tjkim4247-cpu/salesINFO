@@ -5,7 +5,7 @@ let visibleMeetingReport = null;
 let meetingEvidenceSelection = '';
 const minutesDrafts = new Map();
 const meetingMetrics = ['leads', 'won', 'lost', 'wonAmount', 'lostAmount'];
-const meetingMetricLabels = { leads: '신규 리드', won: '수주', lost: '실주' };
+const meetingMetricLabels = { leads: '신규 리드', won: '수주', lost: '거래 무산' };
 
 function meetingWeekAction(stamp) {
   return action('meeting-week', '해당 주간회의 보기', 'text', calendarMonday(stamp.slice(0, 10)));
@@ -81,11 +81,11 @@ function meetingResults(report) {
     `<tr><th scope="row">${escapeHtml(row.name)}${row.active ? '' : '<span class="row-sub">비활성</span>'}</th>${cells(row)}</tr>`).join('');
   const dates = periods.map(([, label, range]) => `<span><strong>${label}</strong> ${range}</span>`).join('');
   return `<section class="panel meeting-results">
-    ${panelHead('담당자별 영업 실적', '리드는 접수일, 수주·실주는 거래 종료일을 기준으로 집계합니다.')}
+    ${panelHead('담당자별 영업 실적', '리드는 접수일을 기준으로, 수주와 거래 무산은 거래 종료일을 기준으로 집계합니다.')}
     <div class="meeting-dates">${dates}<span>월요일–일요일 · 한국 시간</span></div>
-    <div class="table-scroll"><table aria-label="담당자별 신규 리드·수주·실주 주간 비교">
+    <div class="table-scroll"><table aria-label="담당자별 신규 리드·수주·거래 무산 주간 비교">
       <colgroup span="1"></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup>
-      <thead><tr><th scope="col" rowspan="2">담당자</th><th scope="colgroup" colspan="2">신규 리드</th><th scope="colgroup" colspan="2">수주</th><th scope="colgroup" colspan="2">실주</th></tr>
+      <thead><tr><th scope="col" rowspan="2">담당자</th><th scope="colgroup" colspan="2">신규 리드</th><th scope="colgroup" colspan="2">수주</th><th scope="colgroup" colspan="2">거래 무산</th></tr>
       <tr>${['leads', 'won', 'lost'].map(() => periods.map(([, label], index) => `<th scope="col" class="${index ? 'meeting-previous' : 'meeting-selected'}">${label}</th>`).join('')).join('')}</tr></thead>
       <tbody><tr class="meeting-total"><th scope="row">팀 합계</th>${cells(totals)}</tr>${rows}</tbody>
     </table></div>

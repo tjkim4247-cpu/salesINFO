@@ -400,14 +400,15 @@ function quoteReplyEditor(q,delivery) {
     const schedule=next && next!=='변경 견적 작성' && result.value!=='견적 수락';
     const options=form.querySelector('[data-reply-options]');
     options.innerHTML=(next==='변경 견적 작성'?field('변경 요청자',input('requestedBy',q.customerContact,'required maxlength="100"')):'')+
-      (result.value==='구매 거절'?field('처리 방법',select('refusal',['재협의','실주'],'재협의')):'')+
+      (result.value==='구매 거절'?field('처리 방법',select('refusal',['재협의',stageOption('실주')],'재협의')):'')+
       (schedule?field(next+' 예정일',input('replyDue',shiftCalendarDate(day(),1),'type="date" required')):'');
     const hint=form.querySelector('[aria-live=polite]');
     hint.textContent=next?'다음 업무 · '+next:'';
     if(form.elements.refusal) form.elements.refusal.onchange=()=>{
       const lost=form.elements.refusal.value==='실주';
       form.elements.replyDue.disabled=lost;
-      hint.textContent=lost?'거래를 실주로 종료합니다.':'다음 업무 · 재협의';
+      form.elements.replyDue.closest('label').hidden=lost;
+      hint.textContent=lost ? (visit ? '‘거래 무산’으로 처리하면 연결된 상담도 종료됩니다.' : '‘거래 무산’으로 종료합니다.') : '다음 업무 · 재협의';
     };
     save.textContent=next==='변경 견적 작성'?'저장 후 변경 견적 작성':'회신 저장';
     if (result.value!=='견적 수락') return;

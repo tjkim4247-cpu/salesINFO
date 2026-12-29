@@ -66,7 +66,7 @@ function quoteNextStep(quote) {
   if (order) return packOrderNextStep(order);
   const deal = getRecord('deal', quote.dealId);
   if (!deal) return { title: '연결 거래 확인' };
-  if (deal?.stage === '실주') return { title: '거래 종료' };
+  if (deal?.stage === '실주') return { title: '거래 무산 처리 완료' };
   const visit = data.fieldVisits.find(item => item.dealId === deal.id);
   if (visit?.quoteId && visit.quoteId !== quote.id) return { title: '이전 견적 · 최신 견적 확인' };
   if (visit?.disposition === '보류') return packNextStep(visit);

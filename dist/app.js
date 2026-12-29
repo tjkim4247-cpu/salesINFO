@@ -203,6 +203,15 @@ const byOwner = (list, owner) => owner ? list.filter(item => item.owner === owne
 const titleDate = date => escapeHtml(shortDate(date));
 const activeClass = active => active ? ' aria-pressed="true"' : ' aria-pressed="false"';
 
+function stageSearchTerms(value) {
+  const label = stageLabel(value);
+  return label === value ? label : [label, label.replaceAll(' ', ''), value].join(' ');
+}
+
+function stageOption(value) {
+  return { value, label: stageLabel(value) };
+}
+
 function options(list, selected, emptyLabel, statusColors = false) {
   const blank = emptyLabel ? `<option value="">${escapeHtml(emptyLabel)}</option>` : '';
   return blank + list.map(item => {
@@ -236,7 +245,7 @@ const statusTones = {
   olive: ['채택 후 미발주', '양산 준비'],
   green: ['초도 발주', '수주', '해결', '승인', '전환 완료', '확정본', '채택', '완료', '유효', '납품 완료', '납품 확인', '수령 확인', '수령 완료', '고객 확정', '사용 중', '사용 허용', '신청 허용', '허용', '메일 발송 설정 완료', '메일 발송 설정 확인', '등록 가능', '추가', '변경 가능', '모의 발송 완료', '응대 완료', '가능'],
   teal: ['재주문', '상담 진행', '처리 중', '발주 확인', '출고 완료'],
-  red: ['긴급', '실주', '응답 지연', '기한 경과', '반려', '거절', '만료', '제공 불가', '오류', '이메일 발송 실패', '불가'],
+  red: ['긴급', '실주', '거래 무산', '응답 지연', '기한 경과', '반려', '거절', '만료', '제공 불가', '오류', '이메일 발송 실패', '불가'],
   rose: ['변경 요청', '취소'],
   steel: ['초안', '대기', '준비', '전달 대기', '일정 미정', '보통'],
   slate: ['종료', '상담 종료', '중단', '탈락', '중지', '사용 중지', '신청 중지', '기록 없음', '이후 일정'],
@@ -248,7 +257,7 @@ const statusHeaders = new Set(['단계', '상태', '진행 상태', '접수 처�
 
 function badge(label) {
   const tone = toneByStatus.get(label) || 'tone-neutral';
-  return `<span class="badge ${tone}">${escapeHtml(label)}</span>`;
+  return `<span class="badge ${tone}">${escapeHtml(stageLabel(label))}</span>`;
 }
 
 // A page shows the operator. A record with an assignee shows that person's actual role.
@@ -319,7 +328,7 @@ function dealNextStep(deal) {
   const { next, task, completed } = salesProgressFor(data, { deal, lead: data.leads.find(item => item.dealId === deal.id) }, day());
   const quote = data.quotes.filter(item => item.dealId === deal.id && currentQuote(item)).sort(byNewest('createdAt'))[0];
   const context = { owner: deal.owner, due: deal.close, dealId: deal.id };
-  if (deal.stage === '실주') return { title: '실주 처리 완료' };
+  if (deal.stage === '실주') return { title: '거래 무산 처리 완료' };
   if (task) return { ...context, ...next, owner: task.owner, command: canEdit(task) ? 'finish-followup' : '', id: task.id };
   if (deal.stage !== '수주' && quote) return quoteNextStep(quote);
   if (next.record?.kind === 'contract') return contractNextStep(contractById(next.record.id));
@@ -547,9 +556,9 @@ function pipelinePage() {
     const matches = list.filter(deal => deal.stage === stage.name);
     const cards = matches.map(deal => {
       const next = dealNextStep(deal);
-      return `<button class="deal-card" data-action="deal" data-id="${escapeHtml(deal.id)}"><strong>${escapeHtml(deal.name)}</strong>${dealStageLabel(deal)===packAcceptanceStage ? badge(packAcceptanceStage) : ''}<small>${escapeHtml(customer(deal.accountId))}</small><strong class="deal-amount">${money(deal.amount)}</strong><small>${titleDate(deal.close)} · ${escapeHtml(ownerName(deal.owner))}</small><small class="deal-next">다음 · ${escapeHtml(next.title)}</small></button>`;
+      return `<button class="deal-card" data-action="deal" data-id="${escapeHtml(deal.id)}"><strong>${escapeHtml(deal.name)}</strong>${dealStageLabel(deal)===packAcceptanceStage ? badge(packAcceptanceStage) : ''}<small>${escapeHtml(customer(deal.accountId))}</small><strong class="deal-amount">${money(deal.amount)}</strong><small>${titleDate(deal.close)} · ${escapeHtml(ownerName(deal.owner))}</small><small class="deal-next">${deal.stage === '실주' ? '' : '다음 · '}${escapeHtml(next.title)}</small></button>`;
     }).join('');
-    return `<section class="lane ${toneByStatus.get(stage.name)}"><div class="lane-head"><strong>${stage.name}</strong><span>${matches.length}건</span></div>${cards || '<p class="empty">거래 없음</p>'}</section>`;
+    return `<section class="lane ${toneByStatus.get(stage.name)}"><div class="lane-head"><strong>${stageLabel(stage.name)}</strong><span>${matches.length}건</span></div>${cards || '<p class="empty">거래 없음</p>'}</section>`;
   }).join('');
   return heading('파이프라인', '샘플 채택 후 작성한 견적과 확정 발주를 거래별로 확인하세요.', action('new-deal', '일반 거래 등록') + action('pack-new', '+ 방문 상담', 'primary')) +
     `<div class="board-controls"><div class="filters"><button class="button" data-action="field-board"${activeClass(boardView === 'field-board')}>용기 영업</button><button class="button" data-action="board"${activeClass(boardView === 'board')}>거래 보드</button><button class="button" data-action="list"${activeClass(boardView === 'list')}>목록</button></div>${select('pipeline', owners(), filters.pipeline, 'data-filter aria-label="거래 담당자"', '전체 담당자')}</div>${boardView === 'field-board' ? packPipeline(filters.pipeline) : boardView === 'board' ? `<div class="board">${lanes}</div>` : `<section class="panel">${dealTable(list)}</section>`}`;
@@ -573,7 +582,7 @@ function activitiesPage() {
   const list = byOwner(data.activities, filters.activities).slice().sort((a,b)=>activityWhen(b).localeCompare(activityWhen(a)));
   return heading('활동', '상담 내용과 각 기록의 변경 이력을 확인하세요.', data.user.role === 'admin' ? '<a class="button" href="/api/export" download>데이터 내보내기</a>' : '') +
     `<section class="panel"><div class="view-top"><span class="muted">활동 ${list.length}건</span>${select('activities', owners(), filters.activities, 'data-filter aria-label="활동 기록자"', '전체 기록자')}</div>${table(['유형', '내용', '고객사', '기록자', '활동 시각', '등록 시각'], list.map(item => [
-      escapeHtml(item.type), escapeHtml(item.text) + quickEntryTrail(item), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(activityWhen(item)), titleDate(item.date),
+      escapeHtml(item.type), escapeHtml(activityText(item)) + quickEntryTrail(item), item.accountId ? recordLink('account', item.accountId, customer(item.accountId)) : '—', escapeHtml(ownerName(item.owner)), titleDate(activityWhen(item)), titleDate(item.date),
     ]))}</section>`;
 }
 
@@ -808,9 +817,18 @@ function newTicket(order) {
   ].join(''), '티켓 저장'));
 }
 
+// Only system-generated stage transitions use these labels. Keep free-form notes intact.
+function stageChangeLabel(text) {
+  return text.replace(/^(.+?) → (.+?)(?= · |$)/, (_, from, to) => `${stageLabel(from)} → ${stageLabel(to)}`);
+}
+
+function activityText(item) {
+  return item.type === '상태 변경' ? stageChangeLabel(item.text) : item.text;
+}
+
 function timeline(list, entryAction = () => '') {
   if (!list.length) return '<p class="panel-caption">등록된 활동이 없습니다.</p>';
-  const rows = list.slice().sort((a, b) => b.date.localeCompare(a.date)).map(item => `<li><small>${escapeHtml(item.type)} · ${escapeHtml(ownerName(item.owner))} · ${titleDate(item.date)}</small><span>${escapeHtml(item.text)}</span>${entryAction(item)}</li>`).join('');
+  const rows = list.slice().sort((a, b) => b.date.localeCompare(a.date)).map(item => `<li><small>${escapeHtml(item.type)} · ${escapeHtml(ownerName(item.owner))} · ${titleDate(item.date)}</small><span>${escapeHtml(activityText(item))}</span>${entryAction(item)}</li>`).join('');
   return `<ul class="timeline">${rows}</ul>`;
 }
 
@@ -974,7 +992,7 @@ function accountContactsReadOnly(contacts) {
 function dealStagePicker(stage) {
   return `<fieldset class="deal-stages full"><legend>단계</legend><div>
       ${stages.map(({name})=>`<label class="${toneByStatus.get(name)}">
-        <input type="radio" name="stage" value="${name}" required ${name===stage?'checked':''}><span>${name}</span>
+        <input type="radio" name="stage" value="${name}" required ${name===stage?'checked':''}><span>${stageLabel(name)}</span>
       </label>`).join('')}</div></fieldset>`;
 }
 
@@ -992,7 +1010,7 @@ function dealEditForm(item, stage = item.stage) {
     dealStagePicker(stage), ownerField(item.owner),
     field('거래 금액 (만원)',input('amount',item.amount,item.wonAmount?'type="number" readonly step="0.0001"':'required type="number" min="1" max="99999999" step="1"')),
     field('예상 마감일', input('close', item.close, 'required type="date"')), nextField,
-    memo('종료 메모 (실주 시 필수)', 'outcome', item.outcome),
+    memo('종료 메모 (거래 무산 시 필수)', 'outcome', item.outcome),
   ].join(''), '거래 저장');
 }
 
@@ -1019,7 +1037,7 @@ function showDeal(item) {
   openDialog(item.name, `${customer(item.accountId)} · ${shortId(item.id)}`, `<div class="record-head">${badge(item.stage)}<span>${escapeHtml(ownerName(item.owner))} · ${money(item.amount)}</span>${quickLink('deal',item,{label:'＋ 영업 활동 기록'})}</div>
     ${recordHistory('deal',item)}
     <details class="record-fold record-edit" data-fold="deal"><summary>거래 정보${canEdit(item)?' 수정':''} · 마감 ${titleDate(item.close)}</summary>${detail}</details>
-    <div class="record-links">${links}</div>${quotes}${item.closedAt ? facts([['수주·실주 확정일', shortDate(item.closedAt)]]) : ''}${attachmentPanel('deal',item.id,'제안·협상 자료',canEdit(item))}${relatedContracts('deal', item)}`,item.owner);
+    <div class="record-links">${links}</div>${quotes}${item.closedAt ? facts([[item.stage === '수주' ? '수주 확정일' : '거래 무산 확정일', shortDate(item.closedAt)]]) : ''}${attachmentPanel('deal',item.id,'제안·협상 자료',canEdit(item))}${relatedContracts('deal', item)}`,item.owner);
   if (isProposal) window.addDemoRecordPicker?.('deal', item.id);
 }
 
@@ -1072,7 +1090,7 @@ function searchItems(term, selectedKind = '') {
     'pack-visit':[data.fieldVisits.map(v=>({...v,title:v.purpose})),v=>[customer(v.accountId),v.modelInterest,...samplePlanSearch(v.samplePlan),...packSamplesFor(v.id).map(s=>sampleItemSearch(s.spec)),...packPurchases(v).map(o=>o.reference),...packDesignFor(v).map(e=>e.title+' '+e.documentRef)]],
     lead: [data.leads, item => [item.company, item.email,item.phone,item.application,item.modelInterest]],
     account: [data.accounts, accountSearchFields],
-    deal: [data.deals, item => [customer(item.accountId)]],
+    deal: [data.deals, item => [customer(item.accountId), stageSearchTerms(item.stage)]],
     quote: [data.quotes, item => [item.customerName, item.dealName]],
     contract: [data.contracts, item => [customer(item.accountId), item.reference]],
     ticket: [data.tickets, item => [customer(item.accountId)]],

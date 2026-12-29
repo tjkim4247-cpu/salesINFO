@@ -58,7 +58,7 @@ function salesProgressFor(workspace, { deal, lead }, today, flow = 'sample') {
       : deal ? (firstContact?.status === '대기' ? '첫 연락 업무 대기' : '첫 연락 완료 기록 없음') : lead.status,
     source('followup', firstContact, '첫 연락 업무 열기') || leadSource) : noRecord,
     deal && lead ? step('완료', '리드 전환 완료', dealSource) : deal ? step('해당 없음', '연결된 리드 없음', dealSource) : upcoming,
-    deal ? step(lost ? '실주' : activeIndex > 3 ? '완료' : '현재', deal.stage, dealSource) : upcoming,
+    deal ? step(lost ? stageLabel(deal.stage) : activeIndex > 3 ? '완료' : '현재', lost ? '' : deal.stage, dealSource) : upcoming,
     quote ? step(approved ? '완료' : won || lost ? '미완료' : quote.status === '반려' || expired ? '재검토' : '현재',
       expired ? `${quote.status} · 유효일 경과` : quote.status, quoteSource)
       : activeIndex === 4 ? step('현재', '견적 미등록', dealSource) : won ? step('기록 없음', '연결된 견적 없음') : upcoming,
@@ -70,7 +70,7 @@ function salesProgressFor(workspace, { deal, lead }, today, flow = 'sample') {
 
   const activeTitle = [
     '', lead?.status === '신규' && !contacted ? '첫 연락 대기' : '리드 검토',
-    flow === 'general' ? '일반 거래 전환 대기' : '용기 상담 시작 대기', deal?.stage,
+    flow === 'general' ? '일반 거래 전환 대기' : '용기 상담 시작 대기', stageLabel(deal?.stage),
     expired ? '견적 유효일 경과' : quote?.status === '승인 대기' ? '견적 승인 대기' : quote?.status === '반려' ? '견적 반려' : '견적 작성',
     '고객 수락 확인·수주 대기',
     contract ? ({ 준비: '계약 준비', 종료: '계약 종료', 만료: '계약 만료', '시작 예정': '계약 시작 예정', '갱신 검토': '계약 갱신 검토' }[contractState] || '계약 등록 완료') : '계약 등록 대기',
@@ -91,7 +91,7 @@ function salesProgressFor(workspace, { deal, lead }, today, flow = 'sample') {
   if (task) {
     next = nextAction(task.title, '등록된 후속 업무', source('followup', task, '후속 업무 열기'), task.due, ownerName(task.owner));
   } else if (lost) {
-    next = nextAction('실주 처리 완료', deal.outcome || '거래에서 종료 메모를 확인하세요.', dealSource, '', '');
+    next = nextAction('거래 무산 처리 완료', deal.outcome || '거래에서 종료 메모를 확인하세요.', dealSource, '', '');
   } else if (contract) {
     if (contractState === '종료' || contractState === '만료') {
       next = nextAction('등록된 후속 업무 없음', '계약 종료 상태를 확인하세요.', contractSource, '', '');
@@ -286,7 +286,7 @@ function salesProgress(tab) {
   const selected = records.find(item => item.id === filters.salesProgressRecord || item.lead?.id === filters.salesProgressRecord) || records[0];
   const recordOptions = records.map(item => ({
     value: item.id,
-    label: `${item.name} · ${item.visit ? packStage(item.visit) : item.deal?.stage || `리드 ${item.lead.status}`} · ${shortDate(item.date.slice(0, 10))}`,
+    label: `${item.name} · ${item.visit ? packStage(item.visit) : stageLabel(item.deal?.stage) || `리드 ${item.lead.status}`} · ${shortDate(item.date.slice(0, 10))}`,
   }));
   const visit = selected?.visit;
   const visitProgress = visit && visitFlowProgress(visit, tab);

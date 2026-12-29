@@ -692,5 +692,5 @@ function reportsPage() {
     ${metric('월간 수주액', money(report.revenue), '해당 월에 수주한 거래 금액', 'wallet')}
     ${metric('첫 응대 기한 준수율', ratio(report.onTime, report.measured), `판정 대상 ${report.measured}건 · 지연 ${report.breaches}건`, 'timer')}</section>
     ${packMetrics(month,reportOwner)}<section class="panel">${panelHead('담당자별 지표', '영업과 지원 기록을 같은 기간으로 확인합니다.')}${table(['담당자', '리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'], rows, undefined, ['리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'])}</section>
-    <details class="report-help"><summary>지표 집계 기준</summary><div class="report-notes"><p>리드 전환율은 선택 월에 접수된 리드 중 현재 거래로 전환된 비율입니다. 수주율은 선택 월에 수주 또는 실주로 종료된 거래를 기준으로 계산합니다.</p><p>첫 응대 기한은 응대 시점에 기록된 기한으로 판정합니다. 기존 기록에 당시 기한이 없으면 현재 저장된 기한을 사용합니다. 선택 월에 접수된 티켓 중 최초 응대가 기록됐거나 기한이 지난 티켓을 집계합니다.</p></div></details>`;
+    <details class="report-help"><summary>지표 집계 기준</summary><div class="report-notes"><p>리드 전환율은 선택 월에 접수된 리드 중 현재 거래로 전환된 비율입니다. 수주율은 선택 월에 ‘수주’ 또는 ‘거래 무산’으로 종료한 거래 중 수주한 비율입니다.</p><p>첫 응대 기한은 응대 시점에 기록된 기한으로 판정합니다. 기존 기록에 당시 기한이 없으면 현재 저장된 기한을 사용합니다. 선택 월에 접수된 티켓 중 최초 응대가 기록됐거나 기한이 지난 티켓을 집계합니다.</p></div></details>`;
 }

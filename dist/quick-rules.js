@@ -8,6 +8,11 @@ const quickChannelsForEntry = ['전화 상담','현장 방문','이메일','미�
 const quickGuides = ['없음', '용기 상담 시작', '샘플 전달', '샘플 평가', '견적 확인', '발주 확인'];
 const quickDays = ['', '0', '1', '3', '7'];
 
+// Keep the stored deal stage for API requests, template matching and historical records.
+function stageLabel(value) {
+  return value === '실주' ? '거래 무산' : value;
+}
+
 function quickStage(kind, row, ordered, samples) {
   if (kind === 'deal') return row.stage;
   if (kind === 'lead') return '신규 리드';
