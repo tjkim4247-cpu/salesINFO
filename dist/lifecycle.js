@@ -663,34 +663,3 @@ document.addEventListener('submit', async event => {
     if (savedWithoutRefresh) submit.disabled = true;
   }
 });
-
-function ratio(part, whole) { return whole ? `${(part * 100 / whole).toFixed(1)}%` : '—'; }
-
-function reportCounts(month, owner) {
-  const leads = byOwner(data.leads, owner).filter(item => item.date.startsWith(month));
-  const closed = byOwner(data.deals, owner).filter(item => item.closedAt?.startsWith(month) && ['수주', '실주'].includes(item.stage));
-  const won = closed.filter(item => item.stage === '수주');
-  const tickets = byOwner(data.tickets, owner).filter(item => item.createdAt.startsWith(month));
-  const responded = tickets.filter(item => item.firstResponseAt);
-  const unrespondedLate = tickets.filter(item => !item.firstResponseAt && item.due <= now());
-  const onTime = responded.filter(item => item.firstResponseAt.slice(0, 16) <= (item.firstResponseDue || item.due));
-  return { leads: leads.length, converted: leads.filter(item => item.dealId).length, closed: closed.length, won: won.length, revenue: total(won),
-    tickets: tickets.length, responded: responded.length, breaches: responded.length - onTime.length + unrespondedLate.length, onTime: onTime.length, measured: responded.length + unrespondedLate.length };
-}
-
-function reportsPage() {
-  const month = reportMonth || day().slice(0, 7);
-  const report = reportCounts(month, reportOwner);
-  const controls = `<input class="select month-input" type="month" name="reportMonth" value="${escapeHtml(month)}" data-report-filter aria-label="보고 월">${select('reportOwner', owners(), reportOwner, 'data-report-filter aria-label="보고 담당자"', '전체 담당자')}`;
-  const rows = data.members.filter(item => !reportOwner || item.id === reportOwner).map(item => {
-    const r = reportCounts(month, item.id);
-    return [escapeHtml(item.name), `${r.leads}건`, ratio(r.converted, r.leads), `${r.won} / ${r.closed}`, money(r.revenue), `${r.tickets}건`, `${r.breaches}건`, ratio(r.onTime, r.measured)];
-  });
-  return heading('운영 리포트', '월과 담당자를 선택해 영업 전환과 고객 응대 품질을 확인하세요.', controls) + `<section class="metrics" aria-label="월간 운영 지표">
-    ${metric('리드 전환율', ratio(report.converted, report.leads), `접수 ${report.leads}건 중 전환 ${report.converted}건`, 'target', true)}
-    ${metric('수주율', ratio(report.won, report.closed), `종료 ${report.closed}건 중 수주 ${report.won}건`, 'chart-no-axes-combined')}
-    ${metric('월간 수주액', money(report.revenue), '해당 월에 수주한 거래 금액', 'wallet')}
-    ${metric('첫 응대 기한 준수율', ratio(report.onTime, report.measured), `판정 대상 ${report.measured}건 · 지연 ${report.breaches}건`, 'timer')}</section>
-    ${packMetrics(month,reportOwner)}<section class="panel">${panelHead('담당자별 지표', '영업과 지원 기록을 같은 기간으로 확인합니다.')}${table(['담당자', '리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'], rows, undefined, ['리드 접수', '전환율', '수주 / 종료', '수주액', '티켓 접수', '기한 지연', '기한 준수율'])}</section>
-    <details class="report-help"><summary>지표 집계 기준</summary><div class="report-notes"><p>리드 전환율은 선택 월에 접수된 리드 중 현재 거래로 전환된 비율입니다. 수주율은 선택 월에 ‘수주’ 또는 ‘거래 무산’으로 종료한 거래 중 수주한 비율입니다.</p><p>첫 응대 기한은 응대 시점에 기록된 기한으로 판정합니다. 기존 기록에 당시 기한이 없으면 현재 저장된 기한을 사용합니다. 선택 월에 접수된 티켓 중 최초 응대가 기록됐거나 기한이 지난 티켓을 집계합니다.</p></div></details>`;
-}

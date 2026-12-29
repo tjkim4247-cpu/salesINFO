@@ -1,23 +1,17 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import initSqlJs from 'sql.js';
 import crm from '../dist/server/index.js';
 import { applyDemoMigrations } from '../cloudflare/screen-demo-db.mjs';
-import { seedProposal } from '../cloudflare/seed-proposal.mjs';
+import { createDemoBaseline } from './screen-demo-baseline.mjs';
+import { reportSampleMigration, reportQuoteMigration, acceptedExampleMigration } from './report-samples.mjs';
 
 const root = new URL('../', import.meta.url);
 const output = new URL('.salesinfo-local/browser-demo/', root);
-const migrationDirectory = new URL('drizzle/', root);
-const migrations = await Promise.all((await readdir(migrationDirectory)).filter(name => name.endsWith('.sql')).sort()
-  .map(async filename => ({ filename, sql: await readFile(new URL(filename, migrationDirectory), 'utf8') })));
-migrations.push({ filename: 'demo:field-sample-parts', sql: await readFile(new URL('cloudflare/seed-pack-demo.sql', root), 'utf8') });
-const SQL = await initSqlJs();
-const database = new SQL.Database();
-applyDemoMigrations(database, migrations);
-seedProposal(database);
+const {database, migrations} = await createDemoBaseline(await initSqlJs());
 assert.equal(database.exec('PRAGMA foreign_key_check').length, 0);
 assert.deepEqual(database.exec(`SELECT (SELECT count(DISTINCT nameKey) FROM accounts),
   (SELECT count(*) FROM members WHERE active=1), (SELECT count(*) FROM deals)`)[0].values, [[20, 10, 10]]);
@@ -53,6 +47,14 @@ assert.match(html, /screen-preview-banner/);
 const assets = [...html.matchAll(/(?:href|src)="([a-z-]+\.(?:js|css))"/g)].map(match => match[1]);
 assets.push('app.js', 'catalog-import-xlsx.js');
 await mkdir(output, { recursive: true });
+// Seed fresh browsers and deliver exactly the same additions to existing snapshots.
+const examples = [reportSampleMigration(database), reportQuoteMigration(database), acceptedExampleMigration(database)];
+migrations.push(...examples);
+applyDemoMigrations(database, examples);
+assert.deepEqual(database.exec('PRAGMA foreign_key_check'), []);
+assert.deepEqual(database.exec(`SELECT (SELECT count(*) FROM accounts), (SELECT count(*) FROM deals),
+  (SELECT count(*) FROM field_orders), (SELECT count(*) FROM pack_reorders), (SELECT count(*) FROM quotes)`)[0].values,
+  [[31,48,10,17,27]]);
 const sampleBytes = database.export();
 await writeFile(new URL('screen-demo-samples.sqlite', output), sampleBytes);
 database.close();
