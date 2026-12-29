@@ -52,8 +52,8 @@ function syncIntakeFollowup(db, user, lead, version, stamp) {
 }
 
 const meetingActionFields = `id, weekStart AS targetId, 'meeting' AS targetKind, NULL AS accountId,
-  owner, title, due, note, status, completedAt, NULL AS originKey, version, createdAt`;
-const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, title, due, note, status, completedAt, originKey, version, createdAt, visitId, visitPlan, processRef
+  owner, title, due, note, status, completedAt, NULL AS originKey, version, createdAt, separateFrom`;
+const followupRowsSql = `SELECT id, targetId, targetKind, accountId, owner, title, due, note, status, completedAt, originKey, version, createdAt, '' AS separateFrom, visitId, visitPlan, processRef
   FROM followups UNION ALL SELECT ${meetingActionFields}, NULL, 0, '' FROM weekly_meeting_actions ORDER BY due, createdAt, id`;
 // Record changes append to history. Meeting actions carry their own versions.
 const followupRevisionSql = `SELECT (SELECT COALESCE(MAX(rowid), 0) FROM followups) || ':' ||
@@ -223,11 +223,20 @@ async function handleFollowup(db, user, payload) {
       const weekStart = meetingWeek(values.targetId);
       const item = { ...followupFields(values), id: idFor('MW'), weekStart,
         owner: await ownerFor(db, user, values.owner), createdAt: time(), status: '대기' };
+      // Check all weeks in the INSERT itself so racing requests cannot both create the same task.
+      // An intentional copy must refer to the exact still-pending row the user compared.
+      const separate=values.separateFrom || '';
+      if (separate && (!isMeetingAction(separate) || !Number.isSafeInteger(values.separateVersion)))
+        fail(422,'비교할 기존 회의 업무를 다시 확인해 주세요.');
+      const match="status='대기' AND owner=? AND due=? AND lower(replace(title,' ',''))=lower(replace(?,' ',''))";
+      const reference=separate
+        ? `(SELECT coalesce(nullif(separateFrom,''),id) FROM weekly_meeting_actions WHERE ${match} AND id=? AND version=?)`
+        : `CASE WHEN NOT EXISTS (SELECT 1 FROM weekly_meeting_actions WHERE ${match}) THEN '' END`;
       await db.batch([
-        statement(db,`INSERT INTO weekly_meeting_actions(id,weekStart,title,owner,due,note,status,createdAt)
-          SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM weekly_meeting_actions WHERE weekStart=? AND status='대기'
-            AND owner=? AND due=? AND lower(replace(title,' ',''))=lower(replace(?,' ',''))) THEN ? END,
-            ?,?,?,?,?,'대기',?`,[weekStart,item.owner,item.due,item.title,item.id,weekStart,item.title,item.owner,item.due,item.note,item.createdAt]),
+        statement(db,`INSERT INTO weekly_meeting_actions(id,weekStart,title,owner,due,note,status,createdAt,separateFrom)
+          VALUES(?,?,?,?,?,?,'대기',?,${reference})`,
+          [item.id,weekStart,item.title,item.owner,item.due,item.note,item.createdAt,item.owner,item.due,item.title,
+            ...(separate?[separate,values.separateVersion]:[])]),
         logEntry(db, user, { id: weekStart }, 'meeting', '후속 업무', `${item.title} 업무를 등록했습니다.`, item.createdAt),
       ]);
       return item.id;
@@ -328,6 +337,9 @@ async function lifecycleSnapshot(db, user) {
     ...(teamEditor(user)?[db.prepare(`WITH postponed AS (
       SELECT h.followupId,h.changedAt,h.reason,h.version FROM followup_history h
         JOIN followups f ON f.id=h.followupId WHERE f.status='대기' AND h.dueAfter>h.dueBefore
+      UNION ALL
+      SELECT h.followupId,h.changedAt,h.reason,h.version FROM meeting_followup_history h
+        JOIN weekly_meeting_actions m ON m.id=h.followupId WHERE m.status='대기' AND h.dueAfter>h.dueBefore
     ) SELECT followupId,COUNT(*) AS times,MAX(version) AS latest,changedAt,reason
       FROM postponed GROUP BY followupId`)]:[]),
   ]);

@@ -342,7 +342,8 @@ async function syncFollowupViews(fromAnotherTab = false) {
   if (typeof currentRoute !== 'function') return;
   const route = currentRoute();
   const content = main.querySelector('[data-live-followups]');
-  const summary = route === 'overview' || route === 'alerts';
+  const detail=dialog.open ? dialog.querySelector('[data-meeting-detail]') : null;
+  const summary = route === 'overview' || route === 'alerts' || route === 'weekly' || Boolean(detail);
   if ((!content && !summary && !fromAnotherTab) || content?.querySelector('.sales-followup-editor[open]') || workspaceState !== 'ready' ||
       (!fromAnotherTab && document.hidden) || workspaceLoads || workdayDrag || workdayMovePending) return;
   if (followupSyncPending) {
@@ -355,6 +356,20 @@ async function syncFollowupViews(fromAnotherTab = false) {
   try {
     const result = await api(`/api/followups/sync?revision=${encodeURIComponent(snapshot.followupRevision || '')}`);
     if (snapshot !== data || workspaceLoads || currentRoute() !== route) return;
+    if ((route==='weekly' || detail) && result.followups &&
+        result.viewer.id===snapshot.user.id && result.viewer.role===snapshot.user.role) {
+      // Preserve unsaved minutes. Only redraw an unchanged detail view, never
+      // replace an editor the user opened while the refresh was in flight.
+      if (document.querySelector('[data-pending]')) return;
+      const id=detail?.dataset.meetingDetail;
+      const before=id && workById(id);
+      const ok=await refreshWorkspace();
+      if (ok && id && dialog.open && detail.isConnected && !changedForms(dialog).length &&
+          !dialog.querySelector('[data-pending]') && before?.version!==workById(id)?.version) {
+        showFollowup(id);
+      }
+      return;
+    }
     const relatedChanged = result.revision.split(':')[3] !== snapshot.followupRevision?.split(':')[3];
     if (relatedChanged || snapshot.date.slice(0,10)!==day() ||
         result.viewer.id !== snapshot.user.id || result.viewer.role !== snapshot.user.role ||

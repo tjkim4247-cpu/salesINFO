@@ -570,7 +570,7 @@ export default {
       }
       return new Response(request.method === 'HEAD' ? null : body, { headers: { ...baseHeaders, 'Content-Type': asset.type } });
     } catch (error) {
-      if (/duplicate_meeting_action|NOT NULL constraint failed: weekly_meeting_actions\.id/i.test(error.message)) return json({error:'같은 주 회의에 업무명·담당자·기한이 같은 대기 업무가 있습니다.'},409);
+      if (/duplicate_meeting_action|NOT NULL constraint failed: weekly_meeting_actions\.separateFrom/i.test(error.message)) return json({error:'업무명·담당자·기한이 같은 대기 업무가 있거나 비교한 업무가 변경되었습니다. 기존 회의 업무를 확인해 주세요.'},409);
       if (/duplicate_pending_schedule|NOT NULL constraint failed: followups\.id/i.test(error.message)) return json({error:'동일 고객에 업무명·기한·담당자가 같은 대기 업무가 있습니다. 기존 업무를 확인해 주세요.'},409);
       if (/NOT NULL constraint failed: (deals|quotes)\.version|UNIQUE constraint failed: (quotes\.previousId|field_orders\.)/i.test(error.message))
         return json({error:'거래 또는 견적이 변경됐습니다. 최신 기록을 다시 열어 주세요.'},409);

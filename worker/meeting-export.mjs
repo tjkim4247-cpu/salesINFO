@@ -52,13 +52,12 @@ async function exportWeeklyMeeting(db, week) {
   const [archives, evidence, tasks] = await db.batch([
     statement(db, meetingArchiveQuery, [week]),
     statement(db, `SELECT ${meetingRecordColumns} FROM weekly_meeting_records WHERE weekStart = ? ORDER BY happened DESC, recordId`, [week]),
-    statement(db, `SELECT actionId, sourceWeek, title, ownerName, due, status, completedAt, note
-      FROM weekly_meeting_archive_actions WHERE archiveWeek = ? ORDER BY sourceWeek DESC, due, actionId`, [week]),
+    statement(db, meetingActionSnapshotQuery, [week]),
   ]);
   const archive = archives.results[0];
   if (!archive) fail(409, '확정된 주간 영업회의만 내려받을 수 있습니다.');
-  const report = meetingReport(week, { archive, evidence: evidence.results });
-  const actions = archive.actionSnapshotId ? tasks.results : [];
+  const report = meetingReport(week, { archive, evidence: evidence.results, actions: tasks.results });
+  const actions = report.archivedActions || [];
   return new Response(makeXlsx(meetingExportSheets(report, archive, actions)), {
     headers: { ...baseHeaders, 'Content-Type': xlsxMime, 'Content-Disposition': `attachment; filename="salesinfo-weekly-${week}.xlsx"` },
   });

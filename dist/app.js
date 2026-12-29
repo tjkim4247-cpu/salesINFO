@@ -603,7 +603,14 @@ const views = { 'pack-orders': packOrdersPage, 'field-sales': packPage, overview
 
 function render() {
   const route = currentRoute();
-  if (route === renderedRoute && changedForms(main).length) return;
+  if (route === renderedRoute && changedForms(main).length) {
+    // Keep the minutes textarea and its selection intact while a task is saved.
+    if (route==='weekly' && workspaceState==='ready') {
+      refreshMeetingTasks();
+      updateAlertBadge();
+    }
+    return;
+  }
   const loginView = !isProposal && (['login', 'signup', 'signup-pending'].includes(route) || Boolean(emailAccessLink()) || workspaceState === 'signed-out' || workspaceState === 'forbidden');
   document.body.classList.toggle('auth-surface', loginView);
   const showAdminNavigation = !loginView && workspaceState === 'ready' && data.user?.role === 'admin';

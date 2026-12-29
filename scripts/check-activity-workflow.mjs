@@ -85,11 +85,54 @@ const delays=(await snapshot()).postponed;
 assert.equal(delays.find(h=>h.followupId===shifted.id).times,2);
 assert.equal(delays.find(h=>h.followupId===shifted.id).reason,'개발 일정 조정');
 assert.deepEqual((await request('/api/workspace',null,200,'staff')).postponed,[]);
+// Re-registering a carried task must not create another pending ID. Verify
+// conflicting edits, intentional independent copies and archived evidence.
+const monday=day(-((new Date(today).getUTCDay()+6)%7));
+const lastMonday=new Date(Date.parse(monday)-7*86400000).toISOString().slice(0,10);
+const meeting={targetKind:'meeting',targetId:monday,owner:'owner',title:'샘플 회신 확인',due:today};
+const addMeeting=(fields={},expected=201)=>request(tasks,{action:'create',values:{...meeting,...fields}},expected);
+const changeMeeting=(id,version,action,values={},expected=200)=>request(tasks,{id,version,action,values},expected);
+const {id:carried}=await addMeeting({targetId:lastMonday,due:day(-2)});
+await changeMeeting(carried,1,'reschedule',{due:day(-1),reason:'연락 연기'});
+await changeMeeting(carried,2,'reschedule',{due:today,reason:'일정 재확인'});
+const beforeMeeting=await snapshot();
+const delay=beforeMeeting.postponed.find(row=>row.followupId===carried);
+assert.deepEqual([delay.times,delay.reason],[2,'일정 재확인']);
+await addMeeting({title:'샘플회신확인'},409);
+await addMeeting({separateFrom:carried,separateVersion:2},409);
+const {id:later}=await addMeeting({due:day(1)});
+await changeMeeting(later,1,'reschedule',{due:today},409);
+const {id:delegated}=await addMeeting({owner:'staff'});
+await changeMeeting(delegated,1,'reassign',{owner:'owner'},409);
+assert.equal((await snapshot()).followups.find(t=>t.id===later).version,1);
+const {id:separate}=await addMeeting({separateFrom:carried,separateVersion:3,note:'별도 확인'});
+const reportPath='/api/weekly-meetings';
+const frozen=(await request(reportPath,{action:'finalize',week:monday,version:0})).report.archivedActions;
+assert.equal(frozen.filter(t=>t.actionId===carried && t.sourceWeek===lastMonday && t.status==='대기').length,1);
+await changeMeeting(carried,3,'complete');
+await changeMeeting(carried,4,'reopen');
+await changeMeeting(separate,1,'cancel');
+const afterMeeting=await snapshot();
+assert.notEqual(beforeMeeting.followupRevision,afterMeeting.followupRevision);
+assert.equal(afterMeeting.followups.filter(t=>t.id===carried && t.targetId===lastMonday && t.status==='대기').length,1);
+assert.equal(afterMeeting.followups.find(t=>t.id===separate).status,'취소');
+assert.deepEqual((await request(reportPath+'?week='+monday)).archivedActions,frozen);
+await changeMeeting(later,1,'complete');
+const {id:replacement}=await addMeeting({due:day(1)});
+await changeMeeting(later,2,'reopen',{},409);
+assert.equal((await snapshot()).followups.find(t=>t.id===replacement).status,'대기');
+console.log('주간회의 이월·중복 방지·기한 및 담당자 변경·별도 업무·재개·확정본 보존 통과');
+
 const backup=await request('/api/admin/backup');
-assert.equal(backup.format,'salesinfo-portable-v37');
-for(const version of [37,36,35,34,33,32,31,30]) {
+assert.equal(backup.format,'salesinfo-portable-v38');
+for(const version of [38,37,36,35,34,33,32,31,30]) {
   const db=openLocalSqlite();
   try {
+    if(version===37){
+      backup.format='salesinfo-portable-v37';
+      for(const row of backup.tables.weekly_meeting_actions)delete row.separateFrom;
+      backup.sha256=createHash('sha256').update(JSON.stringify(backup.tables)).digest('hex');
+    }
     if(version===36){
       backup.format='salesinfo-portable-v36';
       for(const row of backup.tables.followups)delete row.processRef;
@@ -123,12 +166,14 @@ for(const version of [37,36,35,34,33,32,31,30]) {
       backup.format='salesinfo-portable-v30';
       for(const row of backup.tables.activities){delete row.occurredAt;delete row.replyDeliveryId;}
       for(const row of backup.tables.quick_entries)delete row.independent;
-      for(const row of backup.tables.followup_history)delete row.reason;
+      for(const row of [...backup.tables.followup_history,...backup.tables.meeting_followup_history])delete row.reason;
       backup.sha256=createHash('sha256').update(JSON.stringify(backup.tables)).digest('hex');
     }
     restoreIntoEmptyDatabase(db,backup);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM quick_entries').get().n,4);
+    assert.equal(db.prepare('SELECT separateFrom FROM weekly_meeting_actions WHERE id=?').get(separate).separateFrom,version>=38?carried:'');
+    assert.equal(db.prepare('SELECT status FROM weekly_meeting_actions WHERE id=?').get(carried).status,'대기');
     const link=db.prepare('SELECT sourceTaskId,stageChange FROM quick_entries WHERE id=?').get(next.id);
     assert.equal(link.sourceTaskId,version>=32?first.followupId:null);
     assert.equal(link.stageChange,version>=32?'발굴 → 제안':'');
@@ -196,4 +241,4 @@ assert.equal(receipt.followupId,follow.followupId);
 assert.equal(final.activities.filter(a=>a.id===receipt.id).length,1);
 assert.deepEqual(final.followups.filter(t=>t.targetId===ownDeal.id).map(t=>t.status),['완료']);
 assert.equal((await getDeal()).next,'');
-console.log('상담·업무 권한, 일정 충돌과 원복, v30~37 복구, 영업담당자 상담 연결·기한 변경·완료만·단계 변경 통과');
+console.log('상담·업무 권한, 일정 충돌과 원복, v30~38 복구, 영업담당자 상담 연결·기한 변경·완료만·단계 변경 통과');

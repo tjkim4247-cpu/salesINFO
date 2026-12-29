@@ -78,9 +78,12 @@ export const meetingInsertArchiveActions = `INSERT INTO weekly_meeting_archive_a
   JOIN members ON members.id = item.owner
   WHERE archive.weekStart = ? AND archive.actionSnapshotId = ? AND item.createdAt <= archive.finalizedAt`;
 
+const meetingActionSnapshotQuery = `SELECT actionId, sourceWeek, title, ownerName, due, status, completedAt, note
+  FROM weekly_meeting_archive_actions WHERE archiveWeek = ? ORDER BY sourceWeek DESC, due, actionId`;
+
 const meetingBounds = week => [week, dayOffset(week, -7), dayOffset(week, 7)];
 
-function meetingReport(week, { rows, minutes, archive, evidence, prior }) {
+function meetingReport(week, { rows, minutes, archive, evidence, prior, actions }) {
   const members = new Map();
   for (const { id, name, active, selected, ...metrics } of archive ? JSON.parse(archive.countsJson) : rows) {
     if (!members.has(id)) members.set(id, { id, name, active, selected: null, previous: null });
@@ -91,6 +94,7 @@ function meetingReport(week, { rows, minutes, archive, evidence, prior }) {
   for (const { selected, recordId: id, ...details } of evidence) records[selected].push({ id, ...details });
   return { week, previous: dayOffset(week, -7), weekEnd: dayOffset(week, 6), previousEnd: dayOffset(week, -1),
     members: [...members.values()], minutes: archive ? (archive.minutesJson ? JSON.parse(archive.minutesJson) : null) : minutes,
+    archivedActions: archive?.actionSnapshotId ? actions : null,
     finalized: archive ? { at: archive.finalizedAt, by: archive.finalizedByName } : null,
     records: coverage & 1 ? records[1] : null, previousRecords: coverage & 2 ? records[0] : null,
     previousArchived: Boolean(archive || prior) };
@@ -98,15 +102,16 @@ function meetingReport(week, { rows, minutes, archive, evidence, prior }) {
 
 async function weeklyReport(db, week) {
   const bounds = meetingBounds(week);
-  const [archives, counts, notes, evidence, prior] = await db.batch([
+  const [archives, counts, notes, evidence, prior, actions] = await db.batch([
     statement(db, meetingArchiveQuery, [week]),
     statement(db, `SELECT * FROM (${meetingCountsQuery}) WHERE NOT EXISTS (SELECT 1 FROM weekly_meeting_archives WHERE weekStart = ?)`,
       [...bounds, week]),
     statement(db, meetingMinutesQuery, [week]),
     statement(db, meetingReadEvidence, [...bounds, week, week]),
     statement(db, 'SELECT evidenceCoverage FROM weekly_meeting_archives WHERE weekStart = ?', [bounds[1]]),
+    statement(db, meetingActionSnapshotQuery, [week]),
   ]);
-  return meetingReport(week, { rows: counts.results, minutes: notes.results[0] ?? null, archive: archives.results[0], evidence: evidence.results, prior: prior.results[0] });
+  return meetingReport(week, { rows: counts.results, minutes: notes.results[0] ?? null, archive: archives.results[0], evidence: evidence.results, prior: prior.results[0], actions: actions.results });
 }
 
 function minutesVersion(version) {
@@ -118,7 +123,7 @@ async function finalizeMeeting(db, user, week, version) {
   if (user.role !== 'admin') fail(403, '관리자만 주간 영업회의를 확정할 수 있습니다.');
   const bounds = meetingBounds(week);
   const actionSnapshotId = idFor('WS');
-  const [saved, , , archives, evidence] = await db.batch([
+  const [saved, , , archives, evidence, actions] = await db.batch([
     statement(db, `INSERT INTO weekly_meeting_archives (weekStart, finalizedAt, finalizedBy, finalizedByName, countsJson, minutesJson, evidenceCoverage, actionSnapshotId)
       SELECT ?, ?, ?, ?,
         (SELECT json_group_array(json_object('id', id, 'name', name, 'active', active, 'selected', selected,
@@ -134,10 +139,11 @@ async function finalizeMeeting(db, user, week, version) {
     statement(db, meetingInsertArchiveActions, [week, actionSnapshotId]),
     statement(db, meetingArchiveQuery, [week]),
     statement(db, `SELECT ${meetingRecordColumns} FROM weekly_meeting_records WHERE weekStart = ? ORDER BY happened DESC, recordId`, [week]),
+    statement(db, meetingActionSnapshotQuery, [week]),
   ]);
   const archive = archives.results[0];
   if (!archive) fail(409, '회의록이 변경되었습니다. 최신 회의록을 확인한 뒤 확정해 주세요.');
-  return { report: meetingReport(week, { archive, evidence: evidence.results }), created: saved.meta.changes === 1 };
+  return { report: meetingReport(week, { archive, evidence: evidence.results, actions: actions.results }), created: saved.meta.changes === 1 };
 }
 
 async function saveMinutes(db, user, week, payload) {

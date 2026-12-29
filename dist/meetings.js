@@ -113,25 +113,136 @@ function meetingMinutes(report) {
   </section>`;
 }
 
+// Match the SQLite guard. The week is provenance, not part of a pending task's identity.
+function meetingTaskKey(item) {
+  return JSON.stringify([item.owner,item.due,item.title.replaceAll(' ','').replace(/[A-Z]/g,c=>c.toLowerCase())]);
+}
+function meetingTaskGroup(item) {
+  return item.separateFrom || item.id;
+}
+function meetingTaskMatches(values, original) {
+  const key=meetingTaskKey(values);
+  return data.followups.filter(t=>t.targetKind==='meeting' && t.status==='대기' &&
+    (!original || meetingTaskGroup(t)!==meetingTaskGroup(original)) && meetingTaskKey(t)===key);
+}
+
+// Keep the draft in place while comparing a matching task. A deliberate
+// separate registration carries the ID and version that were actually shown.
+function showMeetingMatches(form) {
+  const host=form.querySelector('[data-meeting-matches]');
+  if (!host) return [];
+  const fields=Object.fromEntries(new FormData(form));
+  const original=workById(form.dataset.id);
+  const title=fields.title?.trim(),owner=fields.owner||original?.owner||data.user.id,due=fields.due;
+  const candidate={title,owner,due};
+  const changed=title && due && (!original || meetingTaskKey(original)!==meetingTaskKey(candidate));
+  const matches=changed ? meetingTaskMatches(candidate,original) : [];
+  host.hidden=!matches.length;
+  if (!matches.length) { host.replaceChildren();return matches; }
+  host.innerHTML=`<strong>같은 업무명·담당자·기한의 대기 업무 ${matches.length}건</strong>
+    <p>이월 업무는 기존 업무에서 계속 처리하세요.</p>
+    ${matches.map(t=>`<div class="meeting-match">
+      <span>${fullDate(t.targetId)} 주 · ${escapeHtml(ownerName(t.owner))} · ${shortDate(t.due)} 기한</span>
+      <details><summary>기존 업무 보기</summary>
+        <strong>${escapeHtml(t.title)}</strong>
+        <p>${escapeHtml(shortId(t.id))} · ${fullDate(t.createdAt)} 등록${t.separateFrom?' · 별도 업무':''}</p>
+        <p>${escapeHtml(t.note||'메모 없음')}</p>
+        ${action('meeting-existing','업무 상세 열기','text',t.id)}
+      </details>
+      ${canMoveCalendarFollowup(t)?action('meeting-move','기한 변경','',t.id):''}
+    </div>`).join('')}
+    ${!original?`<p>서로 다른 일일 때만 별도로 등록하세요. 완료와 이력이 각각 관리됩니다.</p>
+      ${action('meeting-separate','별도 업무로 등록','',matches[0].id+'|'+matches[0].version)}`:''}`;
+  return matches;
+}
+
+function checkMeetingRegistration(form,values) {
+  const matches=showMeetingMatches(form);
+  if (!matches.length && !form.dataset.separateMeeting) return true;
+  const compared=matches.find(t=>t.id+'|'+t.version===form.dataset.separateMeeting);
+  if (compared && form.dataset.step==='create') {
+    values.separateFrom=compared.id;
+    values.separateVersion=compared.version;
+    return true;
+  }
+  form.querySelector('.form-error').textContent=matches.length?'기존 업무를 확인해 주세요.':'비교한 업무가 변경되었습니다. 다시 확인해 주세요.';
+  form.querySelector('[data-meeting-matches] summary')?.focus();
+  return false;
+}
+
+document.addEventListener('input',event=>{
+  const form=event.target.form;
+  if (!form?.querySelector('[data-meeting-matches]') || !['title','due','owner'].includes(event.target.name)) return;
+  form.querySelector('.form-error').textContent='';
+  showMeetingMatches(form);
+});
+
+function meetingDuplicates(pending) {
+  const groups=Map.groupBy(pending,meetingTaskKey);
+  const conflicts=[...groups.values()].filter(group=>new Set(group.map(meetingTaskGroup)).size>1);
+  if(!conflicts.length)return '';
+  return `<details class="meeting-compare"><summary>중복 의심 ${conflicts.length}묶음 · 비교하기</summary>
+    <p>같은 담당자·업무명·기한의 대기 업무입니다. 유지할 업무를 확인하고, 불필요한 업무만 열어 취소하세요.</p>
+    ${conflicts.map(group=>`<section><strong>${escapeHtml(group[0].title)}</strong>
+      <p>${escapeHtml(ownerName(group[0].owner))} · 기한 ${fullDate(group[0].due)}</p>
+      ${group.map(t=>`<div>${recordLink('followup',t.id,shortDate(t.targetId)+' 주 · '+shortId(t.id))}
+        ${t.separateFrom?badge('별도 업무'):''}<small>${fullDate(t.createdAt)} 등록${t.note?' · '+escapeHtml(t.note):''}</small></div>`).join('')}
+    </section>`).join('')}</details>`;
+}
+
 function meetingFollowups(week) {
-  const linked = data.followups.filter(item => item.targetKind === 'meeting');
-  const visible = linked.filter(item => item.targetId === week ? item.status !== '취소' : item.targetId < week && item.status === '대기');
-  const cancelled = linked.filter(item => item.targetId === week && item.status === '취소');
-  const columns = ['업무명', '담당자', '기한', '상태'];
-  const rows = items => items.map(item => [
-    recordLink('followup', item.id, item.title) + (item.targetId === week ? '' : `<span class="row-sub">${titleDate(item.targetId)} 주에서 이월</span>`),
-    escapeHtml(ownerName(item.owner)), titleDate(item.due), badge(taskLabel(item)),
+  const linked=data.followups.filter(t=>t.targetKind==='meeting');
+  const own=linked.filter(t=>t.targetId===week);
+  const pending=linked.filter(t=>t.targetId<=week && t.status==='대기');
+  const carried=pending.filter(t=>t.targetId<week).length;
+  const columns=['상태','업무명','담당자','기한'];
+  const rows=items=>items.map(t=>[
+    badge(taskLabel(t)),recordLink('followup',t.id,t.title) +
+      (t.targetId===week?'':`<span class="row-sub">${titleDate(t.targetId)} 주에서 이월</span>`) +
+      (t.separateFrom?`<span class="row-sub">별도 업무 · ${escapeHtml(shortId(t.id))}</span>`:''),
+    escapeHtml(ownerName(t.owner)),titleDate(t.due)
   ]);
+  function history(status,css) {
+    const items=own.filter(t=>t.status===status);
+    return items.length?`<details class="${css}"><summary>선택 주 ${status} 업무 ${items.length}건</summary>${table(columns,rows(items))}</details>`:'';
+  }
   return `<section class="panel meeting-followups">
-    ${panelHead('회의 후속 업무', '선택 주 업무와 이전 회의의 미완료 업무', action('new-followup', '업무 추가', 'primary', `meeting|${week}`))}
-    ${table(columns, rows(visible), '등록된 회의 후속 업무가 없습니다.')}
-    ${cancelled.length ? `<details class="meeting-cancelled"><summary>취소된 업무 ${cancelled.length}건</summary>${table(columns, rows(cancelled))}</details>` : ''}
+    ${panelHead('현재 후속 업무 · 대기 '+pending.length+'건','선택 주 '+(pending.length-carried)+'건 · 이전 주 이월 '+carried+'건',
+      action('new-followup','업무 추가','primary','meeting|'+week))}
+    ${meetingDuplicates(pending)}
+    ${table(columns,rows(pending),'대기 중인 회의 업무가 없습니다.')}
+    ${history('완료','meeting-completed')}${history('취소','meeting-cancelled')}
+    <p class="meeting-hint">이월 업무는 원래 업무를 계속 사용합니다. 완료·취소 이력은 등록한 주에서 확인하세요.</p>
   </section>`;
+}
+
+function meetingArchivedActions(report) {
+  if (!report.finalized) return '';
+  const items=report.archivedActions;
+  if (!items) return '<p class="meeting-hint">이 확정본에는 당시 업무 내역이 보관되지 않았습니다.</p>';
+  const rows=items.map(t=>[badge(t.status),escapeHtml(t.title)+
+    `<span class="row-sub">${fullDate(t.sourceWeek)} 주${t.sourceWeek===report.week?'':' · 이월'} · ${escapeHtml(shortId(t.actionId))}</span>`,
+    escapeHtml(t.ownerName),escapeHtml(fullDate(t.due)),escapeHtml(fullDate(t.completedAt)),escapeHtml(t.note)]);
+  return `<details class="panel meeting-archive-actions"><summary>확정 당시 후속 업무 ${items.length}건 · 읽기 전용</summary>
+    <p class="meeting-hint">엑셀과 동일한 확정 당시 기록입니다. 이후 변경 사항은 현재 후속 업무에 반영됩니다.</p>
+    ${table(['상태','업무명','당시 담당자','기한','완료 시각','메모'],rows,'확정 당시 업무가 없습니다.')}</details>`;
+}
+
+function refreshMeetingTasks() {
+  const host=main.querySelector('#weekly-meeting-content');
+  const panel=host?.querySelector('.meeting-followups');
+  if (!panel) return;
+  const open=[...panel.querySelectorAll('details[open]')].map(el=>el.className);
+  const focused=panel.contains(document.activeElement) ? document.activeElement.dataset.id : '';
+  panel.outerHTML=meetingFollowups(host.dataset.week);
+  const updated=host.querySelector('.meeting-followups');
+  for(const details of updated.querySelectorAll('details')) details.open=open.includes(details.className);
+  if(focused) updated.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
 }
 
 function drawWeeklyMeeting(host, report) {
   visibleMeetingReport = report;
-  host.innerHTML = `${meetingStatus(report)}${meetingResults(report)}<div class="meeting-workspace">${meetingMinutes(report)}${meetingFollowups(report.week)}</div>`;
+  host.innerHTML = `${meetingStatus(report)}${meetingResults(report)}<div class="meeting-workspace">${meetingMinutes(report)}${meetingFollowups(report.week)}</div>${meetingArchivedActions(report)}`;
   rememberForms(host);
 }
 
@@ -193,6 +304,18 @@ async function loadWeeklyMeeting() {
 }
 
 function handleMeetingClick(command, week) {
+  if (command==='meeting-separate') {
+    const form=dialog.querySelector('form[data-workflow="followup"][data-step="create"]');
+    if (form && !form.querySelector('[data-pending]')) {
+      form.dataset.separateMeeting=week;
+      try { form.requestSubmit(); } finally { delete form.dataset.separateMeeting; }
+    }
+    return true;
+  }
+  if (command==='meeting-move' || command==='meeting-existing') {
+    afterDraftCheck(dialog,()=>command==='meeting-move'?editWorkdayFollowupDue(week):showFollowup(week));
+    return true;
+  }
   if (command === 'meeting-records') {
     showMeetingRecords(week);
     return true;
@@ -235,7 +358,7 @@ function openMeetingFinalization(week) {
   const noteState = notes.elements.minutes.value ? '' : '<p class="panel-caption">저장된 회의록 내용이 비어 있습니다.</p>';
   openDialog('주간 영업회의 확정', calendarDateRange(week, shiftCalendarDate(week, 6)),
     `<form data-meeting-finalize data-week="${week}" data-version="${version}">
-      <p>지금 집계한 실적, 확인할 수 있는 건별 기록과 저장된 회의록을 함께 보관합니다. 확정 후에는 당시 기록을 읽기 전용으로 열 수 있습니다.</p>
+      <p>지금 집계한 실적과 건별 기록, 저장된 회의록, 이월을 포함한 후속 업무를 함께 보관합니다. 확정 당시 업무는 읽기 전용이며 현재 업무는 계속 처리할 수 있습니다.</p>
       ${noteState}
       <p class="form-error" role="alert"></p>
       <div class="form-end">${action('close', '돌아가기')}<button class="button primary" type="submit">확정하여 보관</button></div>
@@ -317,6 +440,8 @@ document.addEventListener('submit', async event => {
       form.dataset.version = result.minutes.version;
       input.value = result.minutes.minutes;
       rememberForm(form);
+      refreshMeetingTasks();
+      updateAlertBadge();
       form.closest('.panel').querySelector('.panel-caption').textContent =
         `마지막 저장 · ${shortDate(result.minutes.updatedAt)} · ${result.minutes.updatedByName}`;
       notify('회의록을 저장했습니다.', 'success', form.querySelector('[data-form-feedback]'));

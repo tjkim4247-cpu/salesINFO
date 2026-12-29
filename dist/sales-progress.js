@@ -401,10 +401,16 @@ function salesReviewRows(owner,today,days) {
     const delay=delays.get(task.id);
     if(task.due && task.due<today) lists.late.push({...row,detail:reply?.note ||
       (delay && delay.times+'회 연기 · '+(delay.reason||'최근 사유 미입력'))});
-    if(task.kind || task.targetKind==='meeting')continue;
-    const group=JSON.stringify([task.visitId||task.accountId||task.targetId,task.owner,task.due,normalizeSearch(task.title).replace(/\s+/g,'')]);
+    if(task.kind)continue;
+    const meeting=task.targetKind==='meeting';
+    const group=meeting?'meeting:'+meetingTaskKey(task):
+      JSON.stringify([task.visitId||task.accountId||task.targetId,task.owner,task.due,normalizeSearch(task.title).replace(/\s+/g,'')]);
     if(!same.has(group))same.set(group,[]);
-    same.get(group).push(row);
+    const members=same.get(group);
+    if (!meeting || !members.some(r=>r.meetingGroup===meetingTaskGroup(task))) {
+      if(meeting)row.meetingGroup=meetingTaskGroup(task);
+      members.push(row);
+    }
     if(delay?.times>=2)lists.postponed.push({...row,note:delay.times+'회 연기',detail:delay.reason||'최근 사유 미입력'});
   }
   for(const group of same.values())if(group.length>1)lists.duplicate.push({
@@ -460,9 +466,9 @@ function salesReview(owner) {
   const labels={unscheduled:'상담 후 대기 업무나 다음 연락일이 없는 진행 건',
     inactive:`마지막 연락 후 ${reviewDays}일 이상 · 첫 연락 전은 등록일 기준 · 메모와 부재중 제외`,
     waiting:'최근 전달 후 회신 대기, 검토 중, 재연락 예정 견적 · 모의 발송 포함',
-    duplicate:'고객·담당자·업무명·기한이 같은 대기 업무를 묶었습니다.',
+    duplicate:'같은 고객 또는 주간회의에서 업무명·담당자·기한이 겹치는 대기 업무입니다. 별도 등록한 회의 업무는 제외합니다.',
     postponed:'기한을 두 번 이상 연기한 대기 업무 · 최근 변경 사유 표시',
-    late:'오늘 이전에 기한이 지난 대기 업무'};
+    late:'오늘 이전에 기한이 지난 대기 업무 · 회의 이월 업무 포함'};
   const count=key=>number.format(lists[key].length)+(key==='duplicate'?'묶음':'건');
   return `<section class="panel review-panel" aria-label="영업 점검">
     <header><h2>영업 점검</h2><label>미접촉 기준 ${select('reviewDays',['7','14','30','60'].map(value=>({value,label:value+'일'})),reviewDays,'data-review-days')}</label></header>

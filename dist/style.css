@@ -605,14 +605,32 @@ button.profile-signout { padding: 0; border: 0; background: none; }
 .meeting-saved-notes { max-height: 10rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .meeting-followups table { table-layout: fixed; min-width: 0; }
 .meeting-followups th, .meeting-followups td { padding: 10px 8px; white-space: normal; overflow-wrap: anywhere; }
-.meeting-followups th:first-child { width: 38%; padding-left: 13px; }
+.meeting-followups th:first-child { width: 21%; padding-left: 13px; }
 .meeting-followups td:first-child { padding-left: 13px; }
-.meeting-followups th:nth-child(2) { width: 24%; }
+.meeting-followups th:nth-child(2) { width: 39%; }
 .meeting-followups th:nth-child(3) { width: 20%; }
-.meeting-followups th:last-child { width: 18%; }
+.meeting-followups th:last-child { width: 20%; }
 .meeting-followups .row-link { white-space: normal; }
-.meeting-cancelled { font-size: .875rem; color: var(--muted); }
-.meeting-cancelled summary { padding: 11px 17px; cursor: pointer; }
+.meeting-hint { padding:10px 16px; color:var(--muted); font-size:.82rem; line-height:1.55; }
+.meeting-followups > details, .meeting-archive-actions { border-top:1px solid var(--line); font-size:.875rem; }
+.meeting-followups > details > summary, .meeting-archive-actions > summary { padding:12px 16px; cursor:pointer; font-weight:650; }
+.meeting-archive-actions { margin-top:16px; }
+.meeting-archive-actions td { white-space:normal; overflow-wrap:anywhere; }
+.meeting-archive-actions table { min-width:700px; }
+.meeting-matches, .meeting-compare { padding:12px 14px; background:#fff8ec; border:1px solid #edcf98; border-radius:8px; color:#744114; font-size:.88rem; line-height:1.55; overflow-wrap:anywhere; }
+.meeting-matches { margin-top:12px; }
+.meeting-compare { margin:0 14px 12px; }
+.meeting-followups .meeting-compare > summary { padding:0; }
+.meeting-matches p, .meeting-compare p, .meeting-match details { margin:6px 0; }
+.meeting-match, .meeting-compare section { border-top:1px solid #edcf98; margin-top:10px; padding-top:10px; }
+.meeting-match summary { cursor:pointer; color:var(--accent); font-weight:650; }
+.meeting-compare small { display:block; margin:2px 0 8px; }
+@media(max-width:560px) {
+  .meeting-followups th:first-child, .meeting-followups td:first-child { padding-left:6px; }
+  .meeting-followups th, .meeting-followups td { padding:9px 4px; font-size:.82rem; }
+  .meeting-followups .badge { white-space:normal; }
+  .meeting-followups .panel-head { flex-wrap:wrap; }
+}
 .meeting-load-error { padding: 15px 17px; }
 .meeting-load-error .button { margin-top: 8px; }
 .workflow-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: end; }

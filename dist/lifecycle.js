@@ -284,7 +284,7 @@ document.addEventListener('change', event => {
 function followupTargetTitle(item) {
   const visit = item.visitId ? packVisitById(item.visitId) : quickVisitForTask(item.id);
   if (visit) return [customer(visit.accountId),visit.contact,visit.purpose].filter(Boolean).join(' · ');
-  return item.targetKind === 'meeting' ? `${shortDate(item.targetId)} 주간 영업회의`
+  return item.targetKind === 'meeting' ? `${shortDate(item.targetId)} 주간 영업회의${item.separateFrom?' · 별도 업무 '+shortId(item.id):''}`
     : workflowTitle(workflowTarget(item.targetKind, item.targetId));
 }
 
@@ -374,7 +374,11 @@ function followupEditor(target = '', item = null, calendarDue = '') {
   const caption = visit ? [customer(visit.accountId),visit.contact,visit.purpose].filter(Boolean).join(' · ')
     : item?.visitPlan ? '업무명과 기한은 상담 일정에 함께 반영됩니다. 담당자는 상담 정보 수정에서 변경하세요.'
     : automatic ? '담당자와 기한은 리드의 담당자와 다음 연락일을 따릅니다.' : calendarDue ? shortDate(calendarDue) : '';
-  openDialog(item ? '후속 업무 수정' : '후속 업무 추가', caption, workflowForm('followup', item ? 'update' : 'create', item, fields, '업무 저장'));
+  const matchPanel=meeting?'<section class="meeting-matches" data-meeting-matches aria-live="polite" hidden></section>':'';
+  const meetingWeek=meeting && (item?.targetId||target.split('|')[1]);
+  openDialog(item ? '후속 업무 수정' : '후속 업무 추가', meeting?fullDate(meetingWeek)+' 주간 영업회의':caption,
+    workflowForm('followup', item ? 'update' : 'create', item, fields+matchPanel, '업무 저장'));
+  if (meeting) showMeetingMatches(dialog.querySelector('form'));
   if (!item && !meeting) {
     const selector=dialog.querySelector('[name=target]');
     const independent=dialog.querySelector('[data-independent-task]');
@@ -421,10 +425,16 @@ function showFollowup(id) {
   const note=item.note && !logs.some(a=>a.text===item.note)?[['업무 메모',item.note]]:[];
   const edit = editable && item.status === '대기' ? action('edit-followup', '업무 수정', '', id) : '';
   const transition = editable && (item.status==='대기' || canReopenTask(item)) ? sampleTaskAction(item) || workflowForm('followup', item.status === '대기' ? 'complete' : 'reopen', item, '', item.status === '대기' ? '완료 처리' : '다시 열기') : '';
-  const cancel = editable && item.targetKind === 'meeting' && item.status === '대기'
-    ? workflowForm('followup', 'cancel', item, '', '업무 취소', 'button') : '';
+  const activeMeeting=item.targetKind==='meeting' && item.status==='대기';
+  const peers=activeMeeting?meetingTaskMatches(item,item):[];
+  const comparison=peers.length?`<section class="meeting-matches"><strong>중복 의심 · 같은 조건의 다른 업무 ${peers.length}건</strong>
+    <p>${editable?'취소하기 전에 유지할 업무를 확인하세요. 취소는 현재 열어 둔 '+shortDate(item.targetId)+' 주 업무에만 적용됩니다.':'등록한 주와 메모를 비교해 담당자에게 확인하세요.'}</p>
+    ${peers.map(t=>`<p>${recordLink('followup',t.id,shortDate(t.targetId)+' 주 · '+shortId(t.id))} ${escapeHtml(t.note)}</p>`).join('')}</section>`:'';
+  const cancel = editable && activeMeeting
+    ? workflowForm('followup', 'cancel', item, '', peers.length?'이 중복 업무 취소':'업무 취소', 'button') : '';
   const label = item.visitId ? '샘플 상담' : item.targetKind === 'meeting' ? '주간 영업회의' : workflowNames[item.targetKind];
-  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ...note])}</section><section class="section-stack">${linked}</section>${related}${followupHistory(item)}<div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`,item.owner);
+  openDialog(item.title, `${label}의 후속 업무 · ${shortId(id)}`, `${quickFollowupLink(item)}${badge(taskLabel(item))}<section class="section-stack">${facts([['기한', shortDate(item.due)], ['담당자', ownerName(item.owner)], ['완료 시각', shortDate(item.completedAt)], ...note])}</section><section class="section-stack">${linked}</section>${comparison}${related}${followupHistory(item)}<div class="form-end">${edit}</div><div class="workflow-actions">${cancel}${transition}</div>`,item.owner);
+  if (item.targetKind==='meeting') dialog.querySelector('.dialog-body').dataset.meetingDetail=id;
   if (isProposal) window.addDemoRecordPicker?.('followup', id);
 }
 
@@ -593,9 +603,10 @@ document.addEventListener('submit', async event => {
   const salesPanel = salesCard?.dataset.salesFollowupPanel;
   const workdayReopen = step === 'reopen' && form.closest('.workday-completed-actions');
   if (salesPanel) salesCard.querySelector('[data-sales-followup-feedback]').textContent = '';
+  const values = Object.fromEntries(new FormData(form));
+  if (form.querySelector('[data-meeting-matches]') && !checkMeetingRegistration(form,values)) return;
   const finish = beginPendingAction(submit, workdayReopen ? '대기로 돌리는 중…' : salesPanel && step === 'complete' ? '완료 처리 중…' : '저장 중…');
   let savedWithoutRefresh = false;
-  const values = Object.fromEntries(new FormData(form));
   if (values.target) [values.targetKind, values.targetId] = values.target.split('|');
   if (salesPanel && step === 'update') {
     const item = workById(form.dataset.id);
@@ -636,7 +647,11 @@ document.addEventListener('submit', async event => {
       showDialogSave(form, refreshed, () => (kind === 'contract' ? showContract : showFollowup)(result.id), message);
     }
   } catch (error) {
-    if (salesPanel && error.status === 409) {
+    if (error.status===409 && form.querySelector('[data-meeting-matches]')) {
+      await refreshWorkspace();
+      if(form.isConnected) showMeetingMatches(form);
+      showActionError(errorSlot,error);
+    } else if (salesPanel && error.status === 409) {
       await refreshWorkspace();
       salesFollowupFeedback(salesPanel, error.message, 'error');
     } else if (workdayReopen && error.status === 409) {
