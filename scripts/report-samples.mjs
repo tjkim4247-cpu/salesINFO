@@ -201,7 +201,7 @@ export function reportQuoteMigration(db) {
 
 // In older proposal databases the original tray quote had no customer acceptance.
 // Never change its status. Add an independent second-store example only to an
-// untouched legacy scenario with no other current accepted quote.
+// legacy account with an open approval and no current accepted quote.
 export function acceptedExampleMigration(db) {
   const {sql,put}=sampleInserts(db);
   const old='Q-C0000000000000000000000000000008';
@@ -211,19 +211,22 @@ export function acceptedExampleMigration(db) {
   const dealId=id('D'),quoteId=id('Q'),visitId=id('V');
   const name='반찬 배달 트레이 · 2호점 공급';
   const items=JSON.parse(source.itemsJson).map((line,i)=>({...line,sampleId:id('S',i+1)}));
-  const missing=`EXISTS (SELECT 1 FROM quotes q JOIN deals d ON d.id=q.dealId
-      JOIN field_visits v ON v.quoteId=q.id JOIN accounts a ON a.id=v.accountId
-      WHERE q.id='${old}' AND q.acceptedOn='' AND q.status='승인' AND q.version=1
-      AND d.stage='협상' AND d.version=1 AND v.disposition='진행' AND v.version=1
-      AND a.id='${accountId}' AND a.name='[샘플] 담아찬'
+  // Versions can change independently of the workflow, including during schema upgrades.
+  const missing=`NOT EXISTS (SELECT 1 FROM deals WHERE id='${dealId}')
+    AND EXISTS (SELECT 1 FROM quotes q JOIN deals d ON d.id=q.dealId
+      WHERE q.id='${old}' AND d.accountId='${accountId}' AND q.customerName='[샘플] 담아찬'
+      AND q.acceptedOn='' AND q.status='승인' AND d.stage NOT IN ('수주','실주')
+      AND NOT EXISTS (SELECT 1 FROM quotes child WHERE child.previousId=q.id)
       AND NOT EXISTS (SELECT 1 FROM quote_events WHERE quoteId=q.id AND action IN ('고객 전달','고객 수락'))
-      AND NOT EXISTS (SELECT 1 FROM quote_deliveries WHERE quoteId=q.id))
+      AND NOT EXISTS (SELECT 1 FROM quote_deliveries WHERE quoteId=q.id AND status IN ('accepted','simulated')))
     AND NOT EXISTS (SELECT 1 FROM quotes q JOIN deals d ON d.id=q.dealId
-      LEFT JOIN field_visits v ON v.dealId=d.id
+      LEFT JOIN field_visits v ON v.quoteId=q.id
       WHERE q.acceptedOn<>'' AND d.stage NOT IN ('수주','실주')
-      AND (v.id IS NULL OR (v.quoteId=q.id AND v.disposition='진행'))
+      AND (v.id IS NULL OR v.disposition='진행')
       AND NOT EXISTS (SELECT 1 FROM quotes child WHERE child.previousId=q.id))`;
-  const exists=`EXISTS (SELECT 1 FROM deals WHERE id='${dealId}')`;
+  // Each statement inserts one row or none. Chain the results so a skipped deal
+  // also skips all its children, including when v1 already added the example.
+  const exists='changes()=1';
   const due='2026-12-30',next='발주서 수령 확인';
   put('deals',{id:dealId,accountId,owner,name,stage:'협상',amount:Math.round(total/10000),
     close:due,next,outcome:'',createdAt:'2026-12-17T10:00:00'},missing);
@@ -246,5 +249,5 @@ export function acceptedExampleMigration(db) {
   }
   put('activities',{id:id('E'),accountId,recordId:accountId,type:'전화 상담',owner,date:'2026-12-28T10:00:00',
     occurredAt:'2026-12-28T10:00:00',text:'2호점 견적 수락, 12월 30일 발주서 확인 예정',replyDeliveryId:id('QE',4),replyResult:'견적 수락'},exists);
-  return {filename:'demo:legacy-tray-acceptance-v1',sql:sql.join('\n')};
+  return {filename:'demo:legacy-tray-acceptance-v2',sql:sql.join('\n')};
 }

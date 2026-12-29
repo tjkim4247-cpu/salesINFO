@@ -19,12 +19,21 @@ assert.equal(applyDemoMigrations(clean,migrations),false);
 const legacy = new SQL.Database(db.export());
 const original = 'Q-C0000000000000000000000000000008';
 legacy.run("DELETE FROM quote_events WHERE quoteId=? AND action='고객 수락'",[original]);
-legacy.run("UPDATE quotes SET acceptedOn='' WHERE id=?",[original]);
+legacy.run("UPDATE quotes SET acceptedOn='',version=2 WHERE id=?",[original]);
+legacy.run("UPDATE field_visits SET version=3 WHERE quoteId=?",[original]);
+legacy.run("INSERT INTO local_migrations VALUES ('demo:legacy-tray-acceptance-v1')");
 legacy.run("UPDATE accounts SET name='[샘플] 봄들한끼',nameKey='[샘플] 봄들한끼' WHERE name='[샘플] 아람베이크'");
 const legacyQuote=()=>legacy.exec('SELECT * FROM quotes WHERE id=?',[original])[0].values;
 const priorQuote=legacyQuote();
 assert.equal(applyDemoMigrations(legacy,migrations),true);
 assert.equal(applyDemoMigrations(legacy,migrations),false);
+// An earlier release may have added the second-store example already.
+const previous = new SQL.Database(legacy.export());
+previous.run("UPDATE deals SET stage='실주' WHERE id LIKE 'D-D628%'");
+assert.equal(applyDemoMigrations(previous,[{...migrations[2],filename:'test:rerun'}]),true);
+assert.deepEqual(previous.exec("SELECT stage FROM deals WHERE id LIKE 'D-D628%'")[0].values,[['실주']]);
+assert.deepEqual(previous.exec("SELECT count(*) FROM quote_events WHERE id LIKE 'QE-D628%'")[0].values,[[5]]);
+previous.close();
 assert.deepEqual(legacyQuote(),priorQuote);
 assert.equal(legacy.exec("SELECT count(*) FROM accounts WHERE name LIKE '%봄들한끼%'")[0].values[0][0],2);
 assert.deepEqual(legacy.exec(`SELECT q.id FROM quotes q JOIN deals d ON q.dealId=d.id
