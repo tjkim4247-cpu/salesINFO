@@ -277,9 +277,7 @@ function visitFlowProgress(visit, flow) {
   return { recommended, activeIndex, rows };
 }
 
-function salesProgress() {
-  const requested = new URLSearchParams(location.hash.split('?', 2)[1]).get('flow');
-  const tab = Object.hasOwn(salesFlows, requested) ? requested : '';
+function salesProgress(tab) {
   const companies = salesProgressCompanies(data);
   const company = companies.get(filters.salesProgressCompany);
   const companyOptions = [...companies].sort(([, a], [, b]) => a.name.localeCompare(b.name, 'ko-KR'))
