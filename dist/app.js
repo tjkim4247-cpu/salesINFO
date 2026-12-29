@@ -12,7 +12,7 @@ const routes = {
   'pack-orders': '고객 발주·재주문',
   'field-sales': '방문·샘플 영업',
   overview: '영업 현황', workday: '오늘 할 일', leads: '리드', accounts: '고객사', pipeline: '파이프라인',
-  tickets: '지원 티켓', activities: '활동', analysis: 'Salesforce 기능 분석',
+  tickets: '지원 티켓', activities: '활동',
   intake: '웹 문의', quotes: '견적·승인', alerts: '업무 알림',
   followups: '후속 업무', contracts: '계약·갱신', reports: '운영 리포트', weekly: '주간 영업회의', admin: '운영 관리', staff: '사용자 관리', login: '이메일 로그인',
   enrollment: '가입 관리', 'contact-duties': '담당 업무 마스터', 'contact-positions': '직책 마스터',
@@ -35,11 +35,14 @@ let renderedRoute = '';
 let accountQuery = '';
 let reportingMonth = '';
 let boardView = 'list';
-let analysisGroup = '';
-let analysisQuery = '';
 let toastTimer;
 let dialogTrigger;
-let renderedHash = location.hash;
+function workspaceHash() {
+  return location.hash === '#design-flow' ? '#sales-flow?flow=design' : location.hash;
+}
+
+let renderedHash = workspaceHash();
+if (renderedHash !== location.hash) history.replaceState(history.state, '', renderedHash);
 
 function notify(message, tone = 'info', output = dialog.open ? dialog.querySelector('[data-dialog-feedback]') : feedback) {
   output.dataset.tone = tone;
@@ -224,11 +227,11 @@ function recordLink(kind, id, label) {
 
 const statusTones = {
   indigo: ['고객 수락 · 발주 대기'],
-  blue: ['방문 상담', '신규', '접수', '상담', '진행', '현재', '시작 예정', '운영 필수', '작성 중', '요청', '기본', '발송 요청 처리 중', '확인함'],
+  blue: ['방문 상담', '신규', '접수', '상담', '진행', '현재', '시작 예정', '작성 중', '요청', '기본', '발송 요청 처리 중', '확인함'],
   cyan: ['샘플 협의', '연락 중', '배송 중', '금형 진행', '향후 7일', '발굴', '이메일 발송 접수'],
   violet: ['견적 협의', '검토 완료', '제안', '시안 등록', '방문 예약', '예약 확정', '일정·승인 확인'],
   plum: ['맞춤 개발', '시제품 평가', '협상', '직접 상담'],
-  amber: ['회신 대기', '승인 대기', '고객 답변 대기', '평가 대기', '출고 대기', '납품 대기', '첫 로그인 대기', '메일 발송 설정 대기', '응답 대기', '기한 임박', '높음', '검토 대기', '업무 확장', '중복', '재검토', '갱신 검토'],
+  amber: ['회신 대기', '승인 대기', '고객 답변 대기', '평가 대기', '출고 대기', '납품 대기', '첫 로그인 대기', '메일 발송 설정 대기', '응답 대기', '기한 임박', '높음', '검토 대기', '중복', '재검토', '갱신 검토'],
   orange: ['오늘', '오늘 마감', '보류', '상담 보류', '보완 요청', '미완료', '이메일 발송 결과 확인 필요'],
   olive: ['채택 후 미발주', '양산 준비'],
   green: ['초도 발주', '수주', '해결', '승인', '전환 완료', '확정본', '채택', '완료', '유효', '납품 완료', '납품 확인', '수령 확인', '수령 완료', '고객 확정', '사용 중', '사용 허용', '신청 허용', '허용', '메일 발송 설정 완료', '메일 발송 설정 확인', '등록 가능', '추가', '변경 가능', '모의 발송 완료', '응대 완료', '가능'],
@@ -236,7 +239,7 @@ const statusTones = {
   red: ['긴급', '실주', '응답 지연', '기한 경과', '반려', '거절', '만료', '제공 불가', '오류', '이메일 발송 실패', '불가'],
   rose: ['변경 요청', '취소'],
   steel: ['초안', '대기', '준비', '전달 대기', '일정 미정', '보통'],
-  slate: ['종료', '상담 종료', '중단', '탈락', '중지', '사용 중지', '신청 중지', '기록 없음', '이후 일정', '별도 범위'],
+  slate: ['종료', '상담 종료', '중단', '탈락', '중지', '사용 중지', '신청 중지', '기록 없음', '이후 일정'],
   neutral: ['해당 없음', '상태 미입력'],
 };
 const toneByStatus = new Map(Object.entries(statusTones).flatMap(([tone, labels]) => labels.map(label => [label, `tone-${tone}`])));
@@ -574,24 +577,7 @@ function activitiesPage() {
     ]))}</section>`;
 }
 
-function sources(links) {
-  return links.map(([label, key]) => `<a class="source-link" href="${researchSources[key]}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`).join(' ');
-}
-
-function featureResults() {
-  const query = analysisQuery.trim().toLocaleLowerCase();
-  const matches = featureGroups.filter(item => (!analysisGroup || item.group === analysisGroup) && `${item.title} ${item.summary} ${item.items.flat().join(' ')}`.toLocaleLowerCase().includes(query));
-  return matches.map(item => `<details class="feature"${query ? ' open' : ''}><summary><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.summary)}</small></summary>${table(['기능', 'Salesforce 제공 기능', '자체 CRM 적용안', '구현 단계'], item.items.map(row => row.map((cell, index) => index === 3 ? badge(cell) : escapeHtml(cell))))}<div class="feature-sources">${sources(item.links)}</div></details>`).join('') || '<p class="empty">검색 조건에 맞는 제품군이 없습니다.</p>';
-}
-
-function analysisPage() {
-  const groups = ['', '영업·지원', '업무 확장', '플랫폼·운영'];
-  const controls = groups.map(group => `<button class="button" data-action="analysis-group" data-id="${group}"${activeClass(group === analysisGroup)}>${group || '전체'}</button>`).join('');
-  return heading('Salesforce 기능 분석', '공개 제품군의 기능과 salesINFO 적용 범위를 비교합니다.', '', '2026년 12월 13일 조사') +
-    `<div class="analysis-intro"><p>15개 제품 영역의 비교 자료입니다. <strong>MVP</strong> 표시가 있는 기능은 이 워크스페이스에서 사용할 수 있습니다. Salesforce 에디션과 애드온은 공식 비교 자료에서 확인할 수 있습니다.</p><div>${sources([['전체 제품 목록', 'portfolio'], ['세일즈 에디션 비교', 'salesPlans'], ['공식 서비스 목록', 'operations']])}</div></div>${benchmarkPanel()}<div class="analysis-tools"><div class="filters">${controls}</div><input class="filter-search" type="search" data-input="analysis" value="${escapeHtml(analysisQuery)}" placeholder="제품 또는 기능 검색" aria-label="제품 또는 기능 검색"></div><section class="groups" id="feature-results" aria-label="Salesforce 기능 매핑">${featureResults()}</section>`;
-}
-
-const views = { 'pack-orders': packOrdersPage, 'field-sales': packPage, overview, workday: workdayPage, leads: leadPage, accounts: accountPage, pipeline: pipelinePage, tickets: ticketsPage, activities: activitiesPage, analysis: analysisPage, intake: intakePage, quotes: quotesPage, alerts: alertsPage, followups: followupsPage, contracts: contractsPage, reports: reportsPage, weekly: weeklyMeetingPage, admin: adminPage, staff: staffPage, enrollment: enrollmentPage,
+const views = { 'pack-orders': packOrdersPage, 'field-sales': packPage, overview, workday: workdayPage, leads: leadPage, accounts: accountPage, pipeline: pipelinePage, tickets: ticketsPage, activities: activitiesPage, intake: intakePage, quotes: quotesPage, alerts: alertsPage, followups: followupsPage, contracts: contractsPage, reports: reportsPage, weekly: weeklyMeetingPage, admin: adminPage, staff: staffPage, enrollment: enrollmentPage,
   'contact-duties': () => referenceMasterPage('duty'), 'contact-positions': () => referenceMasterPage('position'),
   'catalog-categories': () => referenceMasterPage('category'), 'catalog-units': () => referenceMasterPage('unit'),
   'catalog-items': catalogItemsPage, 'catalog-prices': () => catalogItemsPage(true), 'catalog-history': catalogHistoryPage,
@@ -1316,11 +1302,6 @@ document.addEventListener('click', async event => {
       render();
       main.querySelector(`[data-action="${command}"]`)?.focus();
       break;
-    case 'analysis-group':
-      analysisGroup = id;
-      document.querySelectorAll('[data-action="analysis-group"]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.id === id)));
-      document.querySelector('#feature-results').innerHTML = featureResults();
-      break;
   }
 });
 
@@ -1328,10 +1309,6 @@ document.addEventListener('input', event => {
   const input = event.target;
   if (input.dataset.addressField === 'baseAddress') queueAddressMap(input);
   if (input.dataset.input === 'global') refreshSearchResults();
-  if (input.dataset.input === 'analysis') {
-    analysisQuery = input.value;
-    document.querySelector('#feature-results').innerHTML = featureResults();
-  }
   if (input.dataset.input === 'account-search') {
     accountQuery = input.value;
     document.querySelector('#account-results').innerHTML = accountResults();
@@ -1357,10 +1334,17 @@ document.addEventListener('change', event => {
     return;
   }
   if (!select.hasAttribute('data-filter')) return;
-  if (select.name === 'salesProgressCompany') filters.salesProgressRecord = '';
-  filters[select.name] = select.value;
-  render();
-  main.querySelector(`[name="${select.name}"]`)?.focus();
+  const { name, value } = select;
+  const applyFilter = () => {
+    if (name === 'salesProgressCompany') filters.salesProgressRecord = '';
+    filters[name] = value;
+    render();
+    main.querySelector(`[name="${name}"]`)?.focus();
+  };
+  if (select.closest('.sales-progress-filters')) {
+    select.value = select.querySelector('option[selected]')?.value || '';
+    afterDraftCheck(main, applyFilter);
+  } else applyFilter();
 });
 
 document.addEventListener('submit', event => {
@@ -1403,7 +1387,7 @@ dialog.addEventListener('cancel', event => {
 });
 
 window.addEventListener('hashchange', () => {
-  const requestedHash = location.hash;
+  const requestedHash = workspaceHash();
   const navigate = () => {
     if (location.hash !== requestedHash) history.replaceState(history.state, '', location.pathname + location.search + requestedHash);
     renderedHash = requestedHash;

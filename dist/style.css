@@ -429,8 +429,8 @@ tbody tr:hover, tbody tr:focus-within { background: var(--surface); }
 .next-step.row-link { min-height: 28px; }
 .next-work-context { margin-bottom: 18px; }
 .deal-card .deal-next { margin-top: 6px; color: #324f77; }
-.row-link, .source-link { border: 0; background: transparent; color: var(--accent); padding: 2px 0; text-align: left; font-weight: 700; font-size: inherit; text-decoration: none; }
-.row-link:hover, .source-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.row-link { border: 0; background: transparent; color: var(--accent); padding: 2px 0; text-align: left; font-weight: 700; font-size: inherit; text-decoration: none; }
+.row-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .row-sub { display: block; margin-top: 3px; font-size: .75rem; color: var(--muted); }
 .number { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { padding: 23px 16px; color: var(--muted); font-size: .9rem; line-height: 1.6; }
@@ -547,8 +547,10 @@ tbody tr:hover, tbody tr:focus-within { background: var(--surface); }
   .workday-calendar-details .workday-row > :is(.badge, .workday-completed-actions) { grid-column: 2; grid-row: 3; justify-self: end; }
 }
 @media (min-width: 641px) and (max-width: 1000px) { .workday-week-grid .workday-day-count { display: none; } }
-.report-help { margin-top: 14px; }
-.report-notes { display: grid; gap: 6px; line-height: 1.55; }
+.report-help { margin-top: 14px; background: white; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+.report-help summary { padding: 13px 15px; cursor: pointer; }
+.report-help[open] summary { border-bottom: 1px solid var(--line); }
+.report-notes { padding: 10px 15px; font-size: .81rem; display: grid; gap: 6px; line-height: 1.55; }
 .profile-signout { display: inline-block; margin-top: 3px; color: var(--accent); font-size: .8rem; text-underline-offset: 2px; }
 button.profile-signout { padding: 0; border: 0; background: none; }
 .demo-profile-switch { margin: 3px 7px 9px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; text-align: center; text-decoration: none; flex-shrink: 0; }
@@ -635,10 +637,6 @@ button.profile-signout { padding: 0; border: 0; background: none; }
 .meeting-load-error .button { margin-top: 8px; }
 .workflow-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: end; }
 @media (max-width: 900px) { .meeting-workspace { grid-template-columns: 1fr; } }
-.benchmark-panel { margin-bottom: 17px; }
-.benchmark-panel td { white-space: normal; min-width: 200px; line-height: 1.55; vertical-align: top; }
-.benchmark-panel td:first-child { min-width: 125px; }
-.benchmark-caption { padding: 8px 17px 15px; }
 @media (max-width: 820px) { .operations-grid { grid-template-columns: 1fr; } }
 @media (max-width: 420px) { .quote-line-grid { grid-template-columns: repeat(2,minmax(0, 1fr)); } .topbar .alert-link { padding-inline: 7px; } }
 input, textarea { width: 100%; padding: 9px 10px; font-size: .92rem; }
@@ -657,29 +655,13 @@ textarea { resize: vertical; min-height: 70px; }
 .deal-card strong { font-size: .85rem; line-height: 1.45; display: block; }
 .deal-card small { color: var(--muted); display: block; font-size: .76rem; margin-top: 3px; }
 .deal-card .deal-amount { margin-top: 10px; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
-.analysis-intro { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; padding: 14px 17px; margin-bottom: 15px; font-size: .92rem; line-height: 1.65; }
-.analysis-intro .source-link { margin-right: 12px; }
-.analysis-tools { display: flex; justify-content: space-between; gap: 9px; flex-wrap: wrap; margin-bottom: 12px; }
-.groups { display: grid; gap: 8px; }
-.feature { background: white; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
-.feature summary { padding: 13px 15px; cursor: pointer; }
-.feature summary strong { font-size: .94rem; }
-.feature summary small { display: block; margin: 4px 0 0 17px; color: var(--muted); line-height: 1.5; font-size: .81rem; }
-.feature[open] summary { border-bottom: 1px solid var(--line); }
-.feature table td { white-space: normal; min-width: 155px; vertical-align: top; line-height: 1.5; }
-.feature table td:first-child { font-weight: 700; }
-.feature table td:last-child { min-width: 100px; }
-.feature-sources { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: .81rem; padding: 10px 15px; }
 .flow-intro {
   padding: clamp(16px, 2.5vw, 26px); margin-bottom: 24px; border: 1px solid var(--line);
   border-radius: var(--radius); background: linear-gradient(105deg, #fbfcfe, #e8eff7);
   box-shadow: var(--shadow);
 }
 .flow-intro .page-heading { margin: 0; }
-.sales-progress { padding: 17px 18px; margin-bottom: 22px; }
-.sales-progress-filters, .sales-progress-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 12px; margin-top: 12px; }
-.sales-progress-filters label { display: grid; gap: 5px; min-width: 0; font-size: .85rem; font-weight: 700; }
-.sales-progress-filters .select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.sales-progress-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 12px; margin-top: 12px; }
 .sales-progress-summary > div { min-width: 0; border: 1px solid var(--line); border-radius: 9px; padding: 11px 13px; background: var(--surface); overflow-wrap: anywhere; }
 .sales-progress-summary > div:first-child { background: var(--accent-soft); border-color: var(--accent-line); }
 .sales-progress-summary h3 { margin: 0 0 4px; font-size: .82rem; color: var(--muted); }
@@ -734,7 +716,6 @@ textarea { resize: vertical; min-height: 70px; }
 .workday-record .followup-history > summary { min-height: 30px; margin-top: 4px; padding: 4px 8px; font-size: .8rem; color: var(--accent); }
 .workday-record [data-followup-history-results] { max-height: 17rem; overflow-y: auto; }
 .sales-progress-order { margin-top: 6px; font-size: .79rem; }
-.sales-progress-empty { margin-top: 12px; }
 .flow-sequence { margin-bottom: 22px; }
 .flow-sequence > h2 { margin: 0 0 11px; }
 .flow-step-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; padding: 0; margin: 0; list-style: none; }
@@ -772,10 +753,95 @@ textarea { resize: vertical; min-height: 70px; }
 }
 @media (max-width: 740px) {
   .flow-intro { margin-bottom: 18px; }
-  .flow-step-list, .flow-reference, .sales-progress-filters, .sales-progress-summary { grid-template-columns: minmax(0, 1fr); }
+  .flow-step-list, .flow-reference, .sales-progress-summary { grid-template-columns: minmax(0, 1fr); }
   .flow-step:not(:last-child)::after { inset: auto auto -12px 25px; transform: rotate(45deg); }
   .flow-link { min-height: 39px; }
 }
+/* 영업 업무 흐름 */
+.sales-flow { container: sales-flow / inline-size; }
+.sales-flow .page-heading { margin-bottom: 18px; }
+.sales-flow .page-heading p { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; font-size: .9rem; }
+.sales-path-step:not(:last-child)::after { content: '›'; margin-left: 9px; color: #7086a8; font-weight: 700; }
+.sales-flow-nav {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+  padding: 5px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+}
+.sales-flow-nav a {
+  display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 45px;
+  text-decoration: none; padding: 8px 5px; border-radius: 8px; font-size: .93rem;
+  font-weight: 700; color: var(--muted); word-break: keep-all; text-align: center;
+}
+.sales-flow-nav a:hover { background: var(--accent-soft); color: var(--accent); }
+.sales-flow-nav a[aria-current] { color: white; background: var(--accent); }
+.sales-flow-nav a .ui-icon { width: 18px; height: 18px; flex: none; }
+.sales-progress { margin: 14px 0 20px; padding: 14px 18px; }
+.sales-progress-filters {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 12px 22px; align-items: center;
+}
+.sales-progress-filters h2 { font-size: .98rem; }
+.sales-progress-filters label { display: flex; align-items: center; white-space: nowrap; gap: 10px; min-width: 0; font-size: .85rem; font-weight: 700; }
+.sales-progress-filters .select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.sales-progress .sales-progress-empty { margin: 0; }
+.sales-progress > .table-scroll { margin-top: 12px; }
+.sales-flow-content { display: grid; align-items: start; grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr); gap: 18px; }
+.sales-flow .flow-sequence {
+  margin: 0; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden; box-shadow: var(--shadow);
+}
+.sales-flow .flow-sequence h2 {
+  display: flex; align-items: baseline; gap: 10px; padding: 17px 20px;
+  border-bottom: 1px solid var(--line); margin: 0; letter-spacing: -.03em;
+}
+.sales-flow .flow-sequence h2 span { color: var(--accent); font-size: .83rem; }
+.sales-flow .flow-step-list { display: block; }
+.sales-flow .flow-step {
+  flex-flow: row wrap; gap: 6px 12px; align-items: center; background: transparent;
+  padding: 18px 22px 18px 68px; border: none; border-radius: 0; box-shadow: none;
+}
+.sales-flow .flow-step:not(:last-child)::after {
+  display: block; border: none; inset: 44px auto auto 34px; width: 2px; height: calc(100% - 26px);
+  background: var(--line); transform: none; z-index: 1;
+}
+.sales-flow .flow-number { position: absolute; left: 19px; top: 15px; width: 32px; height: 32px; z-index: 2; font-size: .9rem; }
+.sales-flow .flow-step h3 { order: -1; font-size: 1rem; word-break: keep-all; }
+.sales-flow .flow-step-meta { font-weight: 500; }
+.sales-flow .flow-step p { flex: 0 0 100%; font-size: .9rem; line-height: 1.65; }
+.sales-flow .flow-step-links { padding-top: 4px; }
+.sales-flow .flow-link { font-size: .8rem; }
+.sales-flow .flow-next { background: var(--accent-soft); border-color: var(--accent-line); }
+.sales-flow .flow-next:hover { color: var(--accent-hover); border-color: var(--accent); }
+.sales-flow .sales-step-progress { flex-basis: 100%; border-top: 0; padding: 2px 0; }
+.sales-flow .flow-step[aria-current] { background: #f1f6ff; box-shadow: inset 3px 0 var(--accent); }
+.sales-flow .flow-step[aria-current] .flow-number { color: white; background: var(--accent); }
+.sales-flow .flow-reference { grid-template-columns: minmax(0, 1fr); }
+.sales-flow .flow-support h2 { font-size: 1rem; margin-bottom: 14px; }
+.sales-flow .flow-exceptions dt { font-size: .9rem; }
+.sales-flow .flow-exceptions > div + div { margin-top: 13px; padding-top: 13px; }
+@container sales-flow (max-width: 820px) {
+  .sales-flow-content { grid-template-columns: minmax(0, 1fr); }
+  .sales-flow .flow-reference { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sales-progress-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 10px; }
+  .sales-progress-filters h2 { grid-column: 1 / -1; }
+  .sales-flow-nav a { font-size: .84rem; gap: 5px; }
+}
+@container sales-flow (max-width: 675px) {
+  .sales-flow-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sales-progress-filters, .sales-flow .flow-reference, .sales-progress-summary { grid-template-columns: minmax(0, 1fr); }
+  .sales-progress { padding: 14px; margin: 12px 0; }
+  .sales-progress-filters label { display: grid; grid-template-columns: 4rem minmax(0, 1fr); }
+  .sales-progress-filters .select { min-height: 42px; }
+  .sales-flow .flow-step { padding: 15px 14px 15px 49px; gap: 5px 8px; }
+  .sales-flow .flow-step:not(:last-child)::after { left: 24px; top: 39px; }
+  .sales-flow .flow-number { left: 11px; top: 13px; width: 28px; height: 28px; }
+  .sales-flow .flow-sequence h2 { padding: 14px; }
+  .sales-flow .flow-link { min-height: 39px; }
+}
+@container sales-flow (max-width: 375px) {
+  .sales-flow-nav a .ui-icon { display: none; }
+  .sales-flow-nav a { font-size: .8rem; letter-spacing: -.035em; }
+}
+
 dialog { max-height: calc(100dvh - 28px); width: min(680px, calc(100% - 26px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); box-shadow: 0 24px 72px #11264b42; }
 :root:has(dialog:modal) { overflow: hidden; overscroll-behavior: none; }
 dialog:modal { overscroll-behavior: contain; }
@@ -1545,12 +1611,12 @@ dialog { scroll-padding-block: 85px 72px; }
 
 /* Keep the quick action clear of task controls on small screens. */
 @media(max-width:740px) {
-  body:has([data-workday-view], [data-followup-search]) .topbar .quick-launch {
+  body:has([data-workday-view], [data-followup-search], .sales-flow) .topbar .quick-launch {
     position:static;min-width:36px;width:36px;height:36px;box-shadow:none;border-radius:7px;padding:0;
   }
 }
 @media(max-width:410px) {
-  body:has([data-workday-view], [data-followup-search]) .topbar .breadcrumb {visibility:hidden;}
+  body:has([data-workday-view], [data-followup-search], .sales-flow) .topbar .breadcrumb {visibility:hidden;}
 }
 
 /* Quote review and role-specific work queues */

@@ -27,7 +27,7 @@ function salesProgressRecords(workspace, company) {
   return records.sort(byNewest('date'));
 }
 
-function salesProgressFor(workspace, { deal, lead }, today) {
+function salesProgressFor(workspace, { deal, lead }, today, flow = 'sample') {
   const won = deal?.stage === '수주';
   const lost = deal?.stage === '실주';
   const contract = won ? workspace.contracts.filter(item => item.dealId === deal.id).sort(byNewest('createdAt'))[0] : null;
@@ -70,7 +70,7 @@ function salesProgressFor(workspace, { deal, lead }, today) {
 
   const activeTitle = [
     '', lead?.status === '신규' && !contacted ? '첫 연락 대기' : '리드 검토',
-    deal ? '영업 기회 전환 대기' : '용기 상담 시작 대기', deal?.stage,
+    flow === 'general' ? '일반 거래 전환 대기' : '용기 상담 시작 대기', deal?.stage,
     expired ? '견적 유효일 경과' : quote?.status === '승인 대기' ? '견적 승인 대기' : quote?.status === '반려' ? '견적 반려' : '견적 작성',
     '고객 수락 확인·수주 대기',
     contract ? ({ 준비: '계약 준비', 종료: '계약 종료', 만료: '계약 만료', '시작 예정': '계약 시작 예정', '갱신 검토': '계약 갱신 검토' }[contractState] || '계약 등록 완료') : '계약 등록 대기',
@@ -116,7 +116,7 @@ function salesProgressFor(workspace, { deal, lead }, today) {
     next = nextAction(deal.next || (deal.stage === '상담' ? '고객 요구사항과 도입 범위 확인' : '고객에게 연락해 도입 가능성 확인'),
       deal.next ? '거래에 등록된 다음 조치' : '단계 기준 안내', dealSource);
   } else {
-    const title = reviewed ? '포장 용도 확인 후 용기 상담 시작'
+    const title = reviewed ? (flow === 'general' ? '일반 거래로 전환' : '포장 용도 확인 후 용기 상담 시작')
       : lead.status === '신규' && !contacted ? '고객에게 첫 연락' : '요구사항 및 리드 검토 결과 기록';
     next = nextAction(title, lead.followUp ? '리드에 등록된 다음 연락일' : '단계 기준 안내', leadSource, lead.followUp);
   }
@@ -202,7 +202,7 @@ function refreshSalesFollowupSummary(container) {
   const recordId = container.querySelector('[data-sales-followup-panel]').dataset.salesFollowupPanel;
   const deal = getRecord('deal', recordId);
   const lead = getRecord('lead', container.dataset.salesLead);
-  const progress = salesProgressFor(data, { deal, lead }, day());
+  const progress = salesProgressFor(data, { deal, lead }, day(), container.dataset.salesFlow);
   if (container.dataset.salesVersions === progress.versions) return false;
   const histories = openedFollowupHistories(container);
   const completedWasClosed = container.querySelector('[data-sales-completed]')?.open === false;
@@ -212,7 +212,7 @@ function refreshSalesFollowupSummary(container) {
   if (completed && completedWasClosed) completed.open = false;
   restoreFollowupHistories(container, histories);
 
-  if (!deal) return true;
+  if (!deal && container.dataset.salesFlow !== 'general') return true;
   main.querySelectorAll('.flow-step-list .flow-step').forEach((step, index) => {
     const current = index === progress.activeIndex;
     if (current) step.setAttribute('aria-current', 'step');
@@ -232,7 +232,54 @@ function salesFollowupFeedback(panelId, message, tone, taskId) {
   notify(message, tone, output || feedback);
 }
 
+function visitFlowProgress(visit, flow) {
+  const samples = packSamplesFor(visit.id);
+  const design = packDesignFor(visit).at(-1);
+  const quote = data.quotes.find(q => q.id === visit.quoteId);
+  const orders = packPurchases(visit);
+  const adopted = samples.some(s => s.status === '채택');
+  const recommended = packDesignPending(visit) ? 'design' : orders.length || quote || adopted ? 'order' : 'sample';
+  const section = flow || recommended;
+  const current = visit.disposition === '진행';
+  const row = (done, detail = '') => ({ status: done ? '완료' : current ? '대기' : visit.disposition, detail });
+  let rows = [];
+  if (section === 'sample') {
+    const plan = pendingSamplePlan(visit);
+    rows = [
+      visit.leadId ? row(true) : { status: '직접 상담' },
+      row(true, visit.visitedOn),
+      row(Boolean(samples.length || plan?.confirmed), plan && samplePlanStage(plan)),
+      row(samples.some(s => s.deliveredOn)),
+      row(adopted),
+    ];
+  } else if (section === 'design' && design) {
+    const stage = design.stage;
+    // A revision request sends the next action back to the drawing step.
+    const done = { 요청: 1, '시안 등록': 2, '보완 요청': 1, '시제품 평가': 3, '고객 확정': 4, '금형 진행': 4, '양산 준비': 5 }[stage];
+    if (done) {
+      rows = salesFlows.design.steps.map((_, i) => row(i < done));
+      const index = ['보완 요청', '금형 진행'].includes(stage) ? done : done - 1;
+      rows[index].detail = stage;
+    }
+  } else if (section === 'order') {
+    const latest = orders.at(-1);
+    const delivered = latest && data.packContacts.some(item => item.orderId === latest.id);
+    rows = [
+      row(quote?.status === '승인', quote?.status),
+      orders.length && !quote?.acceptedOn ? { status: '미기록' } : row(quote?.acceptedOn, quote?.acceptedOn),
+      row(orders.length, orders[0]?.orderedOn),
+      row(delivered, latest && '최근 발주 ' + latest.orderedOn),
+      row(orders.length > 1, orders.length > 1 && (orders.length - 1) + '회'),
+    ];
+  }
+  const activeIndex = current && section === recommended ? rows.findIndex(item => item.status === '대기') : -1;
+  if (activeIndex >= 0) rows[activeIndex].status = '현재';
+  return { recommended, activeIndex, rows };
+}
+
 function salesProgress() {
+  const requested = new URLSearchParams(location.hash.split('?', 2)[1]).get('flow');
+  const tab = Object.hasOwn(salesFlows, requested) ? requested : '';
   const companies = salesProgressCompanies(data);
   const company = companies.get(filters.salesProgressCompany);
   const companyOptions = [...companies].sort(([, a], [, b]) => a.name.localeCompare(b.name, 'ko-KR'))
@@ -243,37 +290,48 @@ function salesProgress() {
     value: item.id,
     label: `${item.name} · ${item.visit ? packStage(item.visit) : item.deal?.stage || `리드 ${item.lead.status}`} · ${shortDate(item.date.slice(0, 10))}`,
   }));
-  const progress = selected && !selected.visit ? salesProgressFor(data, selected, day()) : null;
-  const body = selected?.visit ? packVisitList([selected.visit]) : progress ? `<div class="sales-progress-summary" data-live-followups data-sales-lead="${escapeHtml(selected.lead?.id)}"
-    data-sales-versions="${escapeHtml(progress.versions)}">${salesProgressSummary(progress, selected.id)}</div>`
-    : `<p class="sales-progress-empty">${company ? '이 고객사에 연결된 리드 또는 거래가 없습니다.' : companyOptions.length ? '고객사를 선택하면 영업 기록의 진행 상태를 볼 수 있습니다.' : '등록된 고객사 또는 리드가 없습니다.'}</p>`;
+  const visit = selected?.visit;
+  const visitProgress = visit && visitFlowProgress(visit, tab);
+  const general = selected?.deal || (selected?.lead && tab === 'general');
+  const recommended = visitProgress?.recommended || (general ? 'general' : 'sample');
+  const flow = tab || recommended;
+  const matches = flow === recommended || (visit && flow !== 'general');
+  let body = '';
+  let rows = [];
+  let activeIndex = -1;
+  if (!selected) {
+    body = `<p class="sales-progress-empty">${company ? '연결된 상담·거래·리드가 없습니다.' : companyOptions.length ? '고객사를 선택하면 현재 단계와 다음 업무를 확인할 수 있습니다.' : '등록된 고객사 또는 리드가 없습니다.'}</p>`;
+  } else if (matches && visit) {
+    body = packVisitList([visit]);
+    ({ rows, activeIndex } = visitProgress);
+  } else if (matches) {
+    const progress = salesProgressFor(data, selected, day(), flow);
+    body = `<div class="sales-progress-summary" data-live-followups data-sales-flow="${flow}" data-sales-lead="${escapeHtml(selected.lead?.id)}"
+      data-sales-versions="${escapeHtml(progress.versions)}">${salesProgressSummary(progress, selected.id)}</div>`;
+    if (general) {
+      ({ rows, activeIndex } = progress);
+    } else {
+      activeIndex = 1;
+      rows = salesFlows.sample.steps.map((_, i) => ({ status: i === 0 ? '완료' : i === 1 ? '현재' : '대기' }));
+    }
+    if (!selected.deal && canEdit(selected.lead)) {
+      body += `<div class="pack-tools">${flow === 'general' ? action('convert', '일반 거래로 전환', 'primary', selected.lead.id)
+        : action('pack-lead-visit', '용기 상담 시작', 'primary', selected.lead.id)}</div>`;
+    }
+  }
+  if (selected && flow !== recommended) {
+    body += `<p class="sales-progress-order">선택한 기록의 진행 단계 보기 ${flowDestination(recommended)}</p>`;
+  }
   const markup = `<section class="panel sales-progress" aria-labelledby="sales-progress-heading">
-    <h2 id="sales-progress-heading">고객사별 영업 진행</h2>
     <div class="sales-progress-filters">
+      <h2 id="sales-progress-heading">고객사별 영업 진행</h2>
       <label>고객사 ${select('salesProgressCompany', companyOptions, company ? filters.salesProgressCompany : '', 'data-filter', '고객사 선택')}</label>
-      ${records.length ? `<label>영업 기록 ${select('salesProgressRecord', recordOptions, selected.id, records.length > 1 ? 'data-filter aria-describedby="sales-progress-order"' : 'data-filter')}</label>` : ''}
+      ${records.length ? `<label>영업 기록 ${select('salesProgressRecord', recordOptions, selected.id, records.length > 1 ? 'data-filter aria-describedby="sales-progress-order"' : 'data-filter')}</label>` : body}
     </div>
     ${records.length > 1 ? '<p id="sales-progress-order" class="sales-progress-order">최근 상담·거래·리드 순으로 표시됩니다.</p>' : ''}
-    ${body}
+    ${selected ? body : ''}
   </section>`;
-  if (selected?.visit) {
-    const visit=selected.visit, samples=packSamplesFor(visit.id), purchased=packPurchases(visit);
-    const quote=data.quotes.find(q=>q.id===visit.quoteId);
-    const completed=[Boolean(visit.leadId),true,samples.some(s=>s.deliveredOn),samples.some(s=>s.status==='채택'),quote?.status==='승인',Boolean(quote?.acceptedOn),Boolean(purchased.length),purchased.length>1];
-    let activeIndex = completed.findIndex((ok,i)=>i>0 && !ok);
-    if (quote?.status==='승인') activeIndex=5;
-    if (purchased.length) activeIndex=purchased.length===1 ? 7 : -1;
-    if (visit.disposition!=='진행') activeIndex=-1;
-    const rows=completed.map((ok,i)=>({status:i===5&&!ok&&purchased.length?'미기록':i===0&&!ok?'직접 상담':i===activeIndex?'현재':ok?'완료':visit.disposition==='진행'?'대기':visit.disposition,detail:i===5 ? quote?.acceptedOn || '' : i===2 ? packDesignFor(visit).at(-1)?.stage || '' : ''}));
-    const steps=packSalesSteps.map((step,i)=>i===5 && !quote?.acceptedOn ? [step[0],'고객 수락 확인',...step.slice(2)] : step);
-    return {markup,visit,steps,rows,activeIndex};
-  }
-  if (selected?.deal) return {markup,selected,steps:legacySalesSteps,rows:progress.rows,activeIndex:progress.activeIndex};
-  if (selected?.lead) {
-    const rows=packSalesSteps.map((_,i)=>({status:i===0?'완료':i===1?'현재':'대기',detail:''}));
-    return {markup:markup+(canEdit(selected.lead)?action('pack-lead-visit','용기 상담 시작','primary',selected.lead.id):''),selected,steps:packSalesSteps,rows,activeIndex:1};
-  }
-  return {markup,steps:packSalesSteps,rows:[]};
+  return { markup, flow, rows, activeIndex, visit: matches && visit, selected: matches && !visit && selected };
 }
 
 function salesStepProgress(item) {

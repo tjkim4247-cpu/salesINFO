@@ -1,87 +1,77 @@
 'use strict';
 
-const legacySalesSteps = [
-      ['접수 담당자·연동 시스템', '문의 접수와 배정', '회사, 문의자, 유형과 내용을 접수합니다. 자동 배정으로 리드와 첫 연락 업무가 생깁니다.', ['intake']],
-      ['영업사원', '첫 연락과 리드 검토', '고객 요구를 확인하고 연락 결과와 다음 연락일을 남깁니다. 구매 목적이 확인되면 거래로 전환합니다.', ['leads']],
-      ['영업사원', '고객사 연결과 영업 기회 전환', '리드를 전환하면 같은 이름의 고객사를 찾아 연결하거나 새 고객사를 등록합니다. 예상 금액, 마감일과 다음 행동을 정합니다.', ['leads', 'accounts']],
-      ['영업사원·영업관리자', '거래 단계 관리', '발굴·상담·제안·협상 단계에서 예상 금액과 마감일을 갱신하고 고객 의사와 다음 행동을 기록합니다.', ['pipeline']],
-      ['거래 담당자 → 영업관리자·관리자', '견적 작성과 승인', '품목·금액·유효일을 입력해 승인을 요청합니다. 검토자는 승인하거나 사유를 남겨 반려합니다.', ['quotes']],
-      ['거래 담당자', '고객 수락 확인과 수주', '고객 수락을 확인한 후 승인 견적에서 수주를 기록합니다. 거래 종료일이 영업 실적에 반영됩니다.', ['quotes', 'pipeline']],
-      ['거래·계약 담당자', '계약 등록과 갱신', '수주 거래에 계약 기간과 갱신 검토일을 등록합니다. 승인 견적을 연결하면 견적 총액을 계약 금액으로 적용합니다.', ['contracts']],
-    ];
-const packSalesSteps = [
-  [
-    "영업사원",
-    "문의 접수",
-    "일반 문의는 첫 연락을 배정합니다. 에코두레 샘플 게시글은 원문 번호로 접수하고, 샘플실 방문 희망은 전화 예약으로 접수합니다.",
-    [
-      "intake",
-      "leads"
-    ]
-  ],
-  [
-    "영업사원",
-    "샘플 모델 선정",
-    "웹 문의의 용기 샘플 신청 접수에서 모델 지정, 모델 추천 요청, 미등록 모델, 맞춤 개발 검토 중 하나를 선택합니다. 미확정 건은 방문·샘플 영업에서 상담 후 모델 확정으로 품목을 지정하고 전달 계획을 등록합니다.",
-    ["intake","field-sales"]
-  ],
-  [
-    "영업사원",
-    "고객사·방문 상담",
-    "리드에서 용기 상담을 시작합니다. 빠른 입력에서 전화·방문 결과와 다음 행동을 저장하고 오늘 할 일에서 확인합니다. 메모는 일정을 유지합니다.",
-    [
-      "leads",
-      "accounts",
-      "field-sales",
-      "workday"
-    ]
-  ],
-  [
-    "영업사원·개발 담당자",
-    "후보 샘플 전달",
-    "에코두레 신청은 재고와 옵션을 확인해 제공·제외 품목을 기록합니다. 택배는 출고와 수령을, 샘플실은 예약과 실제 전달을 각각 기록합니다. 전달한 파트에서 고객 평가로 이어갑니다.",
-    [
-      "field-sales",
-      "design-flow"
-    ]
-  ],
-  [
-    "고객·영업사원",
-    "샘플 평가와 채택",
-    "빠른 입력에서 몸체나 뚜껑을 선택해 고객 의견을 남깁니다. 샘플 평가에서 밀폐·규격·사용성을 확인하고 파트별 채택, 보류 또는 교체를 기록합니다.",
-    [
-      "field-sales"
-    ]
-  ],
-  [
-    "영업사원·승인자",
-    "채택 조합 견적",
-    "채택한 조합에서 거래와 견적을 작성합니다. 파이프라인에서 진행 단계를 확인하고 견적·승인에서 박스 수, 낱개 단가와 세액을 검토합니다.",
-    [
-      "pipeline",
-      "quotes"
-    ]
-  ],
-  ["영업사원", "고객 수락 · 발주 대기", "승인 견적에 고객이 동의한 실제 날짜를 기록합니다. 유효기간 안에 수락한 견적은 이후 발주 접수에도 적용됩니다.", ["field-sales", "quotes", "workday"]],
-  [
-    "영업사원",
-    "초도 발주 확정",
-    "승인된 용기 견적에서 초도 발주를 등록합니다. 고객이 확정한 품목과 박스 수, 발주 근거, 납품 요청일을 저장하면 거래가 수주로 바뀝니다.",
-    [
-      "quotes",
-      "pack-orders"
-    ]
-  ],
-  [
-    "영업사원·지원 담당자",
-    "납품 확인과 재주문",
-    "발주 상세에서 실제 납품일과 수령 근거를 기록합니다. 같은 조건으로 다시 주문하면 직전 단가를 이어받아 별도 수주로 저장하고, 품질 문의는 해당 발주와 품목에 연결합니다.",
-    [
-      "pack-orders",
-      "tickets"
-    ]
-  ]
-];
+const salesFlows = {
+  sample: {
+    title: '방문·샘플 영업', icon: 'briefcase-business',
+    path: ['문의 접수', '용기 상담', '모델·파트 선정', '샘플 전달', '평가·채택'],
+    steps: [
+      ['접수 담당자', '문의 접수와 배정', '웹 문의에 회사명과 연락처, 요청 내용을 남깁니다. 에코두레 샘플 신청은 게시글 번호로, 샘플실 방문은 전화 예약으로 접수합니다.', ['intake', 'leads']],
+      ['영업사원', '고객사 확인과 용기 상담', '리드에서 ‘용기 상담 시작’을 누릅니다. 용도와 예상 사용량, 고객 요구를 확인하고 다음 행동과 연락일을 정합니다.', ['leads', 'accounts', 'field-sales']],
+      ['영업사원', '모델과 파트 선정', '원하는 모델과 몸체·뚜껑 조합을 확인합니다. 모델 추천이나 미등록 품목은 ‘상담 후 모델 확정’에서 지정하고, 전용 규격이 필요하면 맞춤 개발을 요청합니다.', ['field-sales', 'design']],
+      ['영업사원', '후보 샘플 전달', '재고와 옵션을 확인하고 ‘샘플 전달 기록’에 품목과 일정을 남깁니다. 택배는 출고와 수령을, 샘플실은 예약과 실제 전달을 구분합니다.', ['field-sales', 'workday']],
+      ['고객·영업사원', '파트별 평가와 채택', '고객에게 밀폐 상태와 규격, 사용성을 확인합니다. 몸체와 뚜껑별로 채택·보류·변경 요청을 기록하고 채택한 조합으로 견적을 작성합니다.', ['field-sales', 'order']],
+    ],
+    exceptions: [
+      ['규격이나 밀폐가 맞지 않을 때', '해당 파트에 변경 사유와 다음 확인일을 남기고 대체 샘플을 연결합니다.'],
+      ['검토가 보류되거나 끝났을 때', '상담 상태와 사유를 기록합니다. 보류 건은 지정한 날짜에 ‘오늘 할 일’에서 확인합니다.'],
+    ],
+    example: '배달용 용기의 몸체는 채택됐지만 뚜껑에서 국물이 샙니다. 뚜껑만 교체해 재평가하고 최종 조합을 견적에 넣습니다.',
+    sample: ['lead', 'visit'],
+  },
+  design: {
+    title: '맞춤 용기·설계 자료', icon: 'ruler',
+    path: ['개발 요청', '시안·도면 등록', '시제품 평가', '고객 확정', '금형·양산 준비'],
+    steps: [
+      ['영업사원', '맞춤 개발 요청', '방문·샘플 영업에서 상담을 열고 ‘맞춤 개발 요청’을 누릅니다. 개발명과 포장할 음식, 목표 치수·재질을 적고 개발 담당자와 다음 확인일을 지정합니다.', ['field-sales']],
+      ['개발 담당자', '시안 등록과 도면 첨부', '‘개발 단계 기록’에서 시안 등록을 선택합니다. 도면 번호와 버전, 변경 사양을 저장한 뒤 해당 판본에 시안과 도면을 첨부합니다.', ['field-sales']],
+      ['영업·개발 담당자', '시제품 평가', '실제 전달한 파트를 ‘평가할 시제품’에서 선택하고 고객 의견을 기록합니다. 보완이 필요하면 사유를 남기고 새 시안을 등록합니다.', ['field-sales', 'workday']],
+      ['고객·영업사원', '고객 확정과 견적 연결', '고객이 확인한 사양과 근거를 저장하면 해당 시제품이 채택됩니다. 견적에 넣을 파트와 확정 도면의 버전을 확인합니다.', ['field-sales', 'order']],
+      ['개발 담당자', '금형 진행과 양산 준비', '확정 사양을 기준으로 금형 진행 상황과 양산 준비 결과를 같은 상담의 개발 이력에 기록합니다.', ['field-sales']],
+    ],
+    exceptions: [
+      ['시제품이 목록에 없을 때', '해당 상담에 실제 전달일을 기록한 뒤 평가할 시제품을 다시 선택합니다.'],
+      ['개발을 중단할 때', '중단 사유와 기존 도면을 보관합니다. 개발을 재개할 때는 새 요청으로 시작합니다.'],
+    ],
+    example: '뚜껑의 결합력을 보완해 두 번째 시안을 등록합니다. 고객이 확정한 도면 번호와 시제품을 연결해 견적에 반영합니다.',
+    sample: ['visit', 'quote'],
+  },
+  order: {
+    title: '견적·발주·재주문', icon: 'package-check',
+    path: ['견적·승인', '전달·고객 수락', '초도 발주', '납품 확인', '재주문'],
+    steps: [
+      ['영업사원·승인자', '채택 조합 견적과 승인', '상담에서 ‘채택 조합 견적 작성’을 누릅니다. 박스 수와 입수, 낱개 단가와 세액을 확인하고 승인을 요청합니다.', ['field-sales', 'quotes', 'pipeline']],
+      ['영업사원', '견적 전달과 고객 수락', '승인한 견적을 전달하고 ‘외부 전달 기록’에 남깁니다. ‘고객 회신 기록’에서 견적 수락을 선택하고 실제 수락일과 발주서 수령 여부를 기록합니다.', ['quotes', 'workday']],
+      ['영업사원', '초도 발주 확정', '발주서를 받으면 ‘초도 발주 등록’에서 품목, 박스 수, 발주 근거와 납품 요청일을 저장합니다. 거래가 수주로 바뀝니다.', ['quotes', 'pack-orders']],
+      ['영업·지원 담당자', '납품 확인', '발주 상세의 ‘납품 완료 기록’에 실제 납품일과 수령 근거를 남깁니다. 파손이나 누수 문의는 해당 발주와 품목에 연결합니다.', ['pack-orders', 'tickets']],
+      ['영업사원', '재주문과 다음 연락', '같은 조건이면 ‘직전 발주로 재주문’에서 직전 단가와 이번 수량을 확인해 별도 수주로 저장합니다. 다음 연락일을 정합니다.', ['pack-orders', 'field-sales']],
+    ],
+    exceptions: [
+      ['고객이 조건을 바꿀 때', '발주 전에는 변경 견적을 작성해 다시 승인과 고객 수락을 받습니다. 발주 확정 후에는 새 상담에서 견적을 작성합니다.'],
+      ['발주서가 늦게 도착할 때', '견적 유효기간 안에 수락한 기록이 있으면 이후에도 발주를 접수할 수 있습니다. 발주서 수령과 초도 발주를 구분해 기록합니다.'],
+    ],
+    example: '고객이 몸체와 뚜껑 각 10박스의 견적을 수락합니다. 발주서를 받아 초도 발주를 등록하고, 납품 후 같은 조건으로 5박스를 추가 주문받습니다.',
+    sample: ['visit', 'quote', 'order', 'ticket'],
+  },
+  general: {
+    title: '일반 거래·계약', icon: 'files',
+    path: ['문의 접수', '첫 연락', '거래 전환', '단계 관리', '견적·승인', '수주', '계약·갱신'],
+    steps: [
+      ['접수 담당자', '문의 접수와 배정', '회사명과 문의자, 유형과 내용을 접수합니다. 자동 배정된 리드와 첫 연락 업무를 확인합니다.', ['intake', 'leads']],
+      ['영업사원', '첫 연락과 리드 검토', '구매 목적과 요구사항을 확인하고 연락 결과와 다음 연락일을 남깁니다.', ['leads']],
+      ['영업사원', '고객사 연결과 거래 전환', '샘플 평가가 필요 없으면 리드에서 ‘일반 거래로 전환’을 누릅니다. 기존 고객사를 확인하거나 새로 등록하고 예상 금액, 마감일과 다음 조치를 정합니다.', ['leads', 'accounts']],
+      ['영업사원·영업관리자', '거래 단계 관리', '발굴·상담·제안·협상 단계별로 고객 의사와 다음 행동을 남기고 예상 금액과 마감일을 갱신합니다.', ['pipeline']],
+      ['거래 담당자·승인자', '견적 작성과 승인', '품목과 수량, 단가, 유효일을 입력해 승인을 요청합니다. 승인자는 조건을 검토하고 반려할 때 사유를 남깁니다.', ['quotes']],
+      ['거래 담당자', '고객 수락과 수주', '고객에게 전달한 견적에서 수락을 기록합니다. 수주 기준에 따라 ‘수주 등록’ 또는 ‘계약 체결 및 수주’를 진행합니다.', ['quotes', 'pipeline']],
+      ['계약 담당자', '계약 등록과 갱신', '수주 거래에 계약 기간과 갱신 검토일을 등록합니다. 승인 견적을 연결하면 견적 총액이 계약 금액에 반영됩니다.', ['contracts']],
+    ],
+    exceptions: [
+      ['이미 용기 상담이 연결된 리드', '연결된 상담을 열어 샘플 평가와 채택 조합 견적을 진행합니다.'],
+      ['거래가 무산됐을 때', '파이프라인에서 실주 사유를 종료 메모에 기록합니다.'],
+    ],
+    example: '정기 공급 문의를 일반 거래로 전환합니다. 견적 수락 후 계약을 체결하고 갱신 검토일에 맞춰 후속 업무를 등록합니다.',
+    sample: ['lead', 'deal', 'quote', 'contract'],
+  },
+};
 
 const businessFlows = {
   'workspace-flow': {
@@ -101,17 +91,7 @@ const businessFlows = {
     example: '수주 기록을 주간회의에서 확인하고 미회신 샘플과 예정된 재주문 연락에 담당자와 기한을 지정합니다.',
     sample: ['visit', 'meeting'],
   },
-  'sales-flow': {
-    title:'영업 업무 흐름', summary:'문의 고객에게 용기를 제안하고, 채택된 파트를 초도 발주와 재주문까지 추적합니다.',
-    steps:packSalesSteps,
-    exceptions:[
-      ['규격·밀폐 불일치','파트별 변경 사유와 다음 확인일을 기록한 뒤 대체 샘플을 연결합니다.'],
-      ['개발 사양 변경','보완 요청 후 다음 시안을 등록하고 전달한 시제품에 고객 확정 근거를 남깁니다.'],
-      ['검토 보류·종료','상담 상태와 사유를 기록합니다. 보류 건은 지정한 날짜에 오늘 할 일에 표시됩니다.'],
-      ['가격·구성 변경','승인된 견적에서 변경 견적 초안을 만들 수 있습니다. 발주 확정 후 조건이 달라지면 새 상담에서 견적을 작성합니다.']
-    ],example:'고객이 채택한 몸체와 뚜껑의 초도 물량을 확정한 뒤 같은 규격으로 재주문을 받습니다.',
-    sample:['lead','visit','quote','order','ticket']
-  },
+  'sales-flow': { title: '영업 업무 흐름' },
   'operations-flow': {
     title: '서비스·운영 업무 흐름', summary: '고객의 첫 응대부터 해결, 운영 지표와 계정·데이터 점검까지 연결합니다.',
     steps: [
@@ -147,20 +127,12 @@ const businessFlows = {
     example: '고객사 연락처에 직책과 담당 업무를 연결하고, 견적에서 등록된 품목을 골라 사용합니다.',
     sample: ['account', 'quote'],
   },
-  'design-flow': {
-    title:'맞춤 용기 개발 흐름',summary:'고객 전용 용기의 요구 사양, 도면 판본, 시제품 평가와 고객 확정 근거를 관리합니다.',
-    steps:[
-      ['영업사원','개발 요청','상담에서 음식, 목표 치수·재질, 개발 담당자와 다음 확인일을 기록합니다.',['field-sales']],
-      ['개발 담당자','시안 등록','판본마다 도면 식별자와 변경 사양을 남깁니다.',['field-sales']],
-      ['영업·개발 담당자','시제품 평가','전달된 시제품을 선택하고 고객 평가를 받습니다. 보완이 필요하면 사유를 기록하고 새 판본으로 진행합니다.',['field-sales','workday']],
-      ['고객·영업사원','고객 확정·견적','확정 근거를 저장하면 해당 시제품이 채택됩니다. 견적에 포함할 파트를 선택합니다.',['field-sales','quotes']],
-      ['개발 담당자','금형·양산 준비','금형 진행과 양산 준비 결과를 확정 사양에 이어 기록합니다.',['field-sales']]
-    ],exceptions:[['시제품 미전달','상담에서 샘플의 실제 전달을 기록한 후 평가할 시제품을 선택합니다.'],['개발 중단','중단 사유를 보관합니다. 다시 개발할 때에는 새 요청으로 시작합니다.']],
-    example:'시제품 뚜껑의 결합력을 보완해 두 번째 시안을 만들고, 고객이 확정한 도면과 시제품을 저장합니다.',sample:['visit','quote']
-  },
 };
 
 function flowDestination(route) {
+  if (Object.hasOwn(salesFlows, route)) {
+    return `<a class="button flow-link flow-next" href="#sales-flow?flow=${route}">${escapeHtml(salesFlows[route].title)}<span aria-hidden="true">→</span></a>`;
+  }
   const label = escapeHtml(routes[route]);
   return canOpenWorkspaceMenu(route, data.user)
     ? `<a class="button flow-link" href="#${route}">${label}<span aria-hidden="true">→</span></a>`
@@ -171,13 +143,15 @@ function currentFieldCase(progress) {
   const selected = progress?.selected;
   if (selected) {
     const {lead,deal}=selected;
-    const quote=deal && data.quotes.find(q=>q.dealId===deal.id);
+    const contract = deal && data.contracts.filter(c => c.dealId === deal.id).sort(byNewest('createdAt'))[0];
+    const quote = deal && data.quotes.find(q => q.dealId === deal.id && (contract?.quoteId ? q.id === contract.quoteId : currentQuote(q)));
     return {name:deal?customer(deal.accountId):lead.company,
       lead:lead && [recordLink('lead',lead.id,'접수 리드 보기'),lead.name],
-      visit:deal && [recordLink('deal',deal.id,'연결 거래 보기'),deal.name],
+      contract:contract && [recordLink('contract',contract.id,'계약 보기'),contract.reference],
+      deal:deal && [recordLink('deal',deal.id,'연결 거래 보기'),deal.name],
       quote:quote && [recordLink('quote',quote.id,'견적 보기'),quote.title]};
   }
-  const visit = progress?.visit || data.fieldVisits[0];
+  const visit = progress ? progress.visit : data.fieldVisits[0];
   if (!visit) return {};
   const name = customer(visit.accountId);
   const order = packPurchases(visit).at(-1);
@@ -190,12 +164,19 @@ function currentFieldCase(progress) {
     ticket:ticket && link('ticket',ticket.id,'납품·품질 문의 보기',ticket.title)};
 }
 
+function salesFlowNav(active) {
+  return `<nav class="sales-flow-nav" aria-label="영업 업무 유형">${Object.entries(salesFlows).map(([key, flow]) =>
+    `<a href="#sales-flow?flow=${key}"${key === active ? ' aria-current="page"' : ''}>${uiIcon(flow.icon)}${escapeHtml(flow.title)}</a>`
+  ).join('')}</nav>`;
+}
+
 function businessFlowPage() {
   const route = currentRoute();
-  const flow = businessFlows[route];
-  if (!canOpenWorkspaceMenu(route, data.user)) return heading(flow.title, '관리자 권한이 필요합니다.');
+  const page = businessFlows[route];
+  if (!canOpenWorkspaceMenu(route, data.user)) return heading(page.title, '관리자 권한이 필요합니다.');
   const progress = route === 'sales-flow' ? salesProgress() : null;
-  const steps = (progress?.steps || flow.steps).map(([actor, title, detail, destinations], index) => `<li class="flow-step"${progress?.activeIndex === index ? ' aria-current="step"' : ''}>
+  const flow = progress ? salesFlows[progress.flow] : page;
+  const steps = flow.steps.map(([actor, title, detail, destinations], index) => `<li class="flow-step"${progress?.activeIndex === index ? ' aria-current="step"' : ''}>
     <div class="flow-step-meta"><span class="flow-number" aria-hidden="true">${index + 1}</span><span>${escapeHtml(actor)}</span></div>
     <h3>${escapeHtml(title)}</h3><p>${escapeHtml(detail)}</p>
     ${salesStepProgress(progress?.rows[index])}
@@ -206,10 +187,9 @@ function businessFlowPage() {
   const links = flow.sample.map(key => sample[key]).filter(Boolean);
   const caseRecords = links.length ? `<h3 class="subhead">${escapeHtml(sample.name)}</h3><ul class="flow-case-list">${links.map(([link, detail]) =>
     `<li>${link}<span class="row-sub">${escapeHtml(detail)}</span></li>`).join('')}</ul>` : '';
-  return `<div class="flow-intro">${heading(escapeHtml(flow.title), escapeHtml(flow.summary))}</div>
-    ${progress?.markup || ''}
-    <section aria-labelledby="flow-steps-heading" class="flow-sequence">
-      <h2 class="subhead" id="flow-steps-heading">담당자별 단계</h2><ol class="flow-step-list" role="list">${steps}</ol>
+  const content = `<section aria-labelledby="flow-steps-heading" class="flow-sequence">
+      <h2 class="subhead" id="flow-steps-heading">${progress ? escapeHtml(flow.title) + ' <span>' + flow.steps.length + '단계</span>' : '담당자별 단계'}</h2>
+      <ol class="flow-step-list" role="list">${steps}</ol>
     </section>
     <div class="flow-reference">
       <section class="panel flow-support" aria-labelledby="flow-exceptions-heading">
@@ -219,4 +199,9 @@ function businessFlowPage() {
         <h2 id="flow-case-heading">연계 사례</h2><p>${escapeHtml(flow.example)}</p>${caseRecords}
       </section>
     </div>`;
+  const summary = progress ? flow.path.map(label => `<span class="sales-path-step">${escapeHtml(label)}</span>`).join(' ') : escapeHtml(flow.summary);
+  const intro = heading(escapeHtml(page.title), summary);
+  if (!progress) return `<div class="flow-intro">${intro}</div>${content}`;
+  return `<div class="sales-flow">${intro}${salesFlowNav(progress.flow)}${progress.markup}
+    <div class="sales-flow-content">${content}</div></div>`;
 }
